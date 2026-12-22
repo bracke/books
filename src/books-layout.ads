@@ -22,10 +22,21 @@ package Books.Layout is
       X, Y, Baseline, Height, Width : Float;
    end record;
    package Lines is new Ada.Containers.Vectors (Positive, Line);
+   --  A block box with a background or border: the rows inside it, where it
+   --  stands across the page, and how far its edges reach above its first
+   --  row and below its last (padding, border and the spacing of boxes inside
+   --  it). A box over several pages is sliced at each page edge.
+   type Box is record
+      Node : Positive;
+      First_Row, Last_Row : Natural := 0;
+      X, Width, Above, Below : Float := 0.0;
+   end record;
+   package Boxes is new Ada.Containers.Vectors (Positive, Box);
    type Flow is record
       Reservation : Budgets.Lease;
       Items : Glyphs.Vector;
       Rows : Lines.Vector;
+      Decorations : Boxes.Vector;
       Pages : Positive := 1;
    end record;
    Raster_Size : constant := 32;

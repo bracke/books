@@ -163,6 +163,132 @@ package body Books.Layout is
       Metric : Textrender.Glyph_Metric;
       Up, Down : Float;
 
+      --  Vertical spacing of nested block boxes. Margins collapse into Run,
+      --  added when content, padding or a border follows, and dropped at the
+      --  top of a page. Open lists the block boxes entered and not yet left,
+      --  outermost first.
+      Run : Float := 0.0;
+      type Open_Box is record
+         Node : Positive := 1;
+         Index : Natural := 0;  --  Its entry in Result.Decorations; 0 when undecorated.
+         Waiting : Boolean := True;  --  Its top is where the pending margins end.
+         Y : Float := 0.0;
+         Page : Positive := 1;
+      end record;
+      Max_Depth : constant := 64;
+      Open : array (1 .. Max_Depth) of Open_Box;
+      Open_Count : Natural := 0;
+
+      procedure Collapse (Margin : Float) is
+      begin
+         if Margin >= 0.0 and then Run >= 0.0 then
+            Run := Float'Max (Run, Margin);
+         elsif Margin < 0.0 and then Run < 0.0 then
+            Run := Float'Min (Run, Margin);
+         else
+            Run := Run + Margin;
+         end if;
+      end Collapse;
+
+      procedure Flush is
+      begin
+         if Top > 0.0 then
+            Top := Float'Max (0.0, Top + Run);
+         end if;
+         Run := 0.0;
+         for I in 1 .. Open_Count loop
+            if Open (I).Waiting then
+               Open (I) := (Open (I) with delta Waiting => False, Y => Top, Page => Result.Pages);
+            end if;
+         end loop;
+      end Flush;
+
+      --  How far a block box's border edge is from one side of the page: the
+      --  margins, padding and borders of the boxes around it, and its margin.
+      function Inset (A : Positive; Left : Boolean) return Float is
+         Total : Float := (if Left then Doc.Info (A).Style.Margin.Left else Doc.Info (A).Style.Margin.Right);
+         P : Natural := Doc.Tree (A).Parent;
+      begin
+         while P /= 0 loop
+            declare
+               S : Computed renames Doc.Info (P).Style;
+            begin
+               Total := Total + S.Border + (if Left then S.Margin.Left + S.Padding.Left
+                                            else S.Margin.Right + S.Padding.Right);
+            end;
+            P := Doc.Tree (P).Parent;
+         end loop;
+         return Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Total));
+      end Inset;
+
+      --  Leave the innermost open box: its padding and border below, then its
+      --  bottom margin into Run.
+      procedure Leave is
+         E : constant Open_Box := Open (Open_Count);
+         S : Computed renames Doc.Info (E.Node).Style;
+      begin
+         if S.Padding.Bottom + S.Border > 0.0 then
+            Flush;
+            Top := Top + S.Padding.Bottom + S.Border;
+         end if;
+         if E.Index /= 0 then
+            declare
+               B : Box renames Result.Decorations.Reference (E.Index);
+            begin
+               B.Last_Row := Result.Rows.Last_Index;
+               if B.Last_Row >= B.First_Row then
+                  B.Below := Float'Max (0.0, Top - (Result.Rows (B.Last_Row).Y + Result.Rows (B.Last_Row).Height));
+               end if;
+            end;
+         end if;
+         Open_Count := Open_Count - 1;
+         Collapse (S.Margin.Bottom);
+      end Leave;
+
+      --  Enter the block boxes around Block that start with the paragraph at
+      --  Start, outermost first, after leaving those that ended before it.
+      procedure Enter (Block : Positive; Start : Positive) is
+         Chain : array (1 .. Max_Depth) of Positive;
+         Count : Natural := 0;
+         N : Natural := Block;
+         function Is_Open (A : Positive) return Boolean is (for some I in 1 .. Open_Count => Open (I).Node = A);
+         function In_Chain (A : Positive) return Boolean is (for some I in 1 .. Count => Chain (I) = A);
+      begin
+         while N /= 0 and then Count < Max_Depth loop
+            if Doc.Info (N).Style.Display = Block_Box or else N = Block then
+               Count := Count + 1;
+               Chain (Count) := N;
+            end if;
+            N := Doc.Tree (N).Parent;
+         end loop;
+         while Open_Count > 0 and then not In_Chain (Open (Open_Count).Node) loop
+            Leave;
+         end loop;
+         for K in reverse 1 .. Count loop
+            declare
+               A : constant Positive := Chain (K);
+               S : Computed renames Doc.Info (A).Style;
+            begin
+               if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
+                  Collapse (S.Margin.Top);
+                  Open_Count := Open_Count + 1;
+                  Open (Open_Count) := (Node => A, others => <>);
+                  if Length (S.Background) > 0 or else S.Border > 0.0 then
+                     Result.Decorations.Append
+                       (Box'(A, Result.Rows.Last_Index + 1, 0, Inset (A, True),
+                             Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0));
+                     Open (Open_Count).Index := Result.Decorations.Last_Index;
+                  end if;
+                  if S.Padding.Top + S.Border > 0.0 then
+                     Flush;
+                     Top := Top + S.Padding.Top + S.Border;
+                  end if;
+               end if;
+            end;
+         end loop;
+         Flush;
+      end Enter;
+
       function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
       function Advance (Point : Natural; N : Positive; Index : Natural := 0) return Float is
@@ -759,9 +885,7 @@ package body Books.Layout is
          end;
          Align_Cells;
          New_Page := New_Page or else Item.Break_Before;
-         if Top > 0.0 then
-            Top := Top + Float'Max (0.0, Item.Margin.Top + Item.Padding.Top);
-         end if;
+         Enter (Block, Start);
          while First <= Points.Last_Index loop
             declare
                Available : constant Float := W - Item.Margin.Left - Item.Margin.Right
@@ -785,8 +909,18 @@ package body Books.Layout is
                First := Next;
             end;
          end loop;
+         --  The space above each box opened here, now its first row is placed.
+         for I in 1 .. Open_Count loop
+            if Open (I).Index /= 0 and then Result.Decorations (Open (I).Index).First_Row = Initial_Row then
+               Result.Decorations.Reference (Open (I).Index).Above :=
+                 (if Result.Rows (Initial_Row).Page = Open (I).Page
+                  then Float'Max (0.0, Result.Rows (Initial_Row).Y - Open (I).Y) else 0.0);
+            end if;
+         end loop;
          Balance;
-         Top := Top + Float'Max (0.0, Item.Margin.Bottom + Item.Padding.Bottom);
+         while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
+            Leave;
+         end loop;
          New_Page := Item.Break_After;
       end Paragraph;
 
@@ -800,6 +934,7 @@ package body Books.Layout is
          DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
          N : constant Positive := Result.Items.Last_Index + 1;
       begin
+         Flush;
          if Top > 0.0 and then (New_Page or else Top + DY > H) then
             Top := 0.0;
             Result.Pages := Result.Pages + 1;
@@ -847,10 +982,14 @@ package body Books.Layout is
             Start := I + 1;
          end if;
       end loop;
+      while Open_Count > 0 loop
+         Leave;
+      end loop;
       if not Budgets.Reserve
         (Result.Reservation, Budgets.Layouts,
          Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
-         Limits.Size (Result.Rows.Capacity) * (Line'Size / 8))
+         Limits.Size (Result.Rows.Capacity) * (Line'Size / 8) +
+         Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8))
       then
          raise Overflow;
       end if;

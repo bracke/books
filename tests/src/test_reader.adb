@@ -437,6 +437,33 @@ begin
            and then S.Flow.Items (S.Flow.Rows (4).End_Glyph).X = 125.0, "aligned table cells");
    Draw (S'Access, V, Font, Batch);
    Assert (Batch.Glyph_Vertex_Count > 0, "decorated table and list");
+   --  Nested boxes: a box's top margin collapses with the margin before it,
+   --  its padding keeps its first child's margin from collapsing through,
+   --  and its bottom padding and margin follow its last child. The box's
+   --  background is recorded once, reaching over its padding.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>x</p><div style='margin:20px 0;padding:10px;"
+     & "background:#ff0'><p style='margin-top:30px'>a</p><p>b</p></div><p>y</p></body></html>"));
+   Open (S, File, Font, 300, 600);
+   declare
+      Paragraph : constant Float := S.Doc.Info (S.Doc.Tree (S.Flow.Items (1).Node).Parent).Style.Margin.Bottom;
+      Gap : constant Float := Float'Max (20.0, Paragraph);
+      function Bottom (R : Positive) return Float is (S.Flow.Rows (R).Y + S.Flow.Rows (R).Height);
+   begin
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Decorations.Last_Index = 1,
+              "nested box sample");
+      Assert (abs (S.Flow.Rows (2).Y - (Bottom (1) + Gap + 10.0 + 30.0)) < 0.01, "collapsed margin, padding");
+      Assert (abs (S.Flow.Rows (3).Y - (Bottom (2) + Paragraph)) < 0.01, "siblings inside the box");
+      Assert (abs (S.Flow.Rows (4).Y - (Bottom (3) + Paragraph + 10.0 + 20.0)) < 0.01, "after the box");
+      declare
+         D : constant Books.Layout.Box := S.Flow.Decorations (1);
+      begin
+         Assert (D.First_Row = 2 and then D.Last_Row = 3 and then abs (D.Above - 40.0) < 0.01
+                 and then abs (D.Below - (Paragraph + 10.0)) < 0.01 and then D.X = 0.0 and then D.Width = 300.0,
+                 "the box spans its padding");
+      end;
+      Draw (S'Access, V, Font, Batch);
+   end;
    --  Spanning cells: a rowspan covers its column in the next row, whose
    --  cells move past it, and a cell spanning every column fits text wider
    --  than one column.

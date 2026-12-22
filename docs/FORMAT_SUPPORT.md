@@ -66,6 +66,7 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 | Geometry | Block, inline and hidden, shorthand and individual margins and padding, paragraph page breaks. Fitting paragraphs honor break-inside avoidance. Positive integer widows and orphans inherit and default to two. The paginator honors those counts at the first and last split where space permits. Floating point positions round to integer pixels for rectangles. |
 | Fonts | Up to four @font-face rules, local url() source, exact family, weight and italic match. The reader approximates bold with a second slightly offset glyph when no face is selected. |
 | Appearance | Common named colors and three or six digit hex colors map to Guikit palette roles. The high-contrast theme overrides publisher colors. Background tints and uniform border widths apply per line. |
+| Boxes | Margins, padding and borders of nested block boxes apply where each box starts and ends; vertical margins collapse with adjacent and nested margins unless padding or a border separates them, and are dropped at the top of a page. A block box's background and border are drawn once over its padding, sliced at page edges. |
 | Lists and tables | Disc, decimal and none markers. Equal-width columns for rows of up to 32 columns, with colspan and rowspan. Oversized or bidi rows wrap as text. |
 | Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, WOFF, detailed borders, counters, column widths from content, full multi-page fragmentation. |
 

@@ -195,7 +195,7 @@ package body Books.Rendering is
       end Describe;
 
       procedure Page (Second : Boolean) is
-         use type Styles.Marker_Kind;
+         use type Styles.Marker_Kind, Styles.Display_Mode;
          Number : constant Positive := S.Page + Boolean'Pos (Second);
          L : constant Natural := Origin (V, S.Pub.RTL, Second);
          Base : constant Integer := Top + (if V.Display = Continuous then
@@ -235,7 +235,8 @@ package body Books.Rendering is
             First : constant Boolean := Row.First <= N.First + 1;
             Edge : constant Natural := Integer (Style.Border);
          begin
-            if Length (Style.Background) > 0 then
+            --  Block boxes are drawn whole from the layout's decorations.
+            if Style.Display /= Styles.Block_Box and then Length (Style.Background) > 0 then
                declare
                   Paper : constant Render_Color := Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
                begin
@@ -244,7 +245,9 @@ package body Books.Rendering is
                   end if;
                end;
             end if;
-            if Edge > 0 and then X >= L + Edge and then X + W + Edge <= L + Width (V) then
+            if Style.Display /= Styles.Block_Box and then Edge > 0 and then X >= L + Edge
+              and then X + W + Edge <= L + Width (V)
+            then
                Box (X - Edge, A, Edge, B - A, Border_Color);
                Box (X + W, A, Edge, B - A, Border_Color);
                if First and then A = Y then
@@ -268,7 +271,89 @@ package body Books.Rendering is
                end;
             end if;
          end Decorate;
+
+         --  The first row on page Number, or past the last row.
+         function First_On_Page return Positive is
+            Low : Positive := 1;
+            High : Natural := S.Flow.Rows.Last_Index;
+         begin
+            while Low <= High loop
+               declare
+                  Middle : constant Positive := (Low + High) / 2;
+               begin
+                  if S.Flow.Rows (Middle).Page < Number then
+                     Low := Middle + 1;
+                  else
+                     High := Middle - 1;
+                  end if;
+               end;
+            end loop;
+            return Low;
+         end First_On_Page;
+
+         --  Each block box with a background or border, outermost first, as
+         --  the slice of it on this page, clipped to the page.
+         procedure Boxes is
+            Start : constant Positive := First_On_Page;
+         begin
+            if Start > S.Flow.Rows.Last_Index or else S.Flow.Rows (Start).Page /= Number then
+               return;
+            end if;
+            for D of S.Flow.Decorations loop
+               if D.Last_Row >= D.First_Row and then D.Last_Row >= Start
+                 and then S.Flow.Rows (D.First_Row).Page <= Number
+               then
+                  declare
+                     Style : Styles.Computed renames S.Doc.Info (D.Node).Style;
+                     Lo : constant Positive := Positive'Max (D.First_Row, Start);
+                     Hi : Positive := D.Last_Row;
+                     Edge : constant Natural := Natural (Float'Min (64.0, Style.Border));
+                  begin
+                     while Hi > Lo and then S.Flow.Rows (Hi).Page > Number loop
+                        Hi := Hi - 1;
+                     end loop;
+                     if S.Flow.Rows (Lo).Page = Number and then S.Flow.Rows (Hi).Page = Number then
+                        declare
+                           Above : constant Float := (if Lo = D.First_Row then D.Above else 0.0);
+                           Below : constant Float := (if Hi = D.Last_Row then D.Below else 0.0);
+                           Y0 : constant Integer := Base + Integer (Float'Max (0.0, S.Flow.Rows (Lo).Y - Above));
+                           Y1 : constant Integer := Base + Integer (Float'Min
+                             (Float (Height (V)), S.Flow.Rows (Hi).Y + S.Flow.Rows (Hi).Height + Below));
+                           A : constant Integer := Integer'Max (Y0, Top);
+                           B : constant Integer := Integer'Min (Y1, Top + Height (V));
+                           X : constant Integer := L + Integer (D.X);
+                           W : constant Integer := Integer'Min (L + Width (V) - X, Integer (D.Width));
+                        begin
+                           if B > A and then W > 0 then
+                              if Length (Style.Background) > 0 then
+                                 declare
+                                    Paper : constant Render_Color :=
+                                      Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
+                                 begin
+                                    if Paper /= Main_Color then
+                                       Box (X, A, W, B - A, Paper);
+                                    end if;
+                                 end;
+                              end if;
+                              if Edge > 0 and then W > 2 * Edge then
+                                 Box (X, A, Edge, B - A, Border_Color);
+                                 Box (X + W - Edge, A, Edge, B - A, Border_Color);
+                                 if Lo = D.First_Row and then A = Y0 then
+                                    Box (X, A, W, Edge, Border_Color);
+                                 end if;
+                                 if Hi = D.Last_Row and then B = Y1 then
+                                    Box (X, B - Edge, W, Edge, Border_Color);
+                                 end if;
+                              end if;
+                           end if;
+                        end;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end Boxes;
       begin
+         Boxes;
          for Row of S.Flow.Rows loop
             exit when Row.Page > Number;
             if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top
