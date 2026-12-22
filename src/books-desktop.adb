@@ -365,7 +365,7 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if I = V.Current then
+                        if I = V.Current and then Finished.Pending /= Reader.Look_Around then
                            V.Scroll := 0;
                            if Tabs (I).Notice = OK and then Finished.Pending in Reader.Look_Up | Reader.Turn
                              | Reader.Restyle | Reader.Leap and then not Finished.Stop.Requested
@@ -445,6 +445,25 @@ package body Books.Desktop is
          Active.Target_Height := Height (V);
          Pump;
       end Queue_Operation;
+
+      --  In continuous mode, lay out the neighbouring chapter in the background
+      --  when its edge is in view, so scrolling runs on into it.
+      procedure Prefetch is
+      begin
+         if Active /= null and then V.Display = Continuous and then Work = null and then not Active.Loading
+           and then Active.Status = OK and then Active.Pending = Reader.Idle and then V.Input = Reading
+         then
+            if Active.Page = Active.Flow.Pages then
+               Reader.Look_Around (Active.all, True);
+            end if;
+            if Active.Page = 1 then
+               Reader.Look_Around (Active.all, False);
+            end if;
+            if Active.Pending = Reader.Look_Around then
+               Pump;
+            end if;
+         end if;
+      end Prefetch;
 
       procedure Reflow_If_Needed is
       begin
@@ -644,6 +663,8 @@ package body Books.Desktop is
             when others => return False;
          end Safe_Export;
          procedure Do_Action (C : Reader.Command) is
+            --  Continuous scrolling, which runs on into a neighbouring chapter laid out ahead.
+            Flowing : constant Boolean := V.Display = Continuous and then E.Key in K.Up | K.Down;
          begin
             if C in Reader.Larger | Reader.Smaller | Reader.Reset | Reader.Toggle_Styles then
                S.Target_Options := S.Options;
@@ -661,8 +682,10 @@ package body Books.Desktop is
                Queue_Operation (Reader.Restyle);
                return;
             elsif C in Reader.Next_Chapter | Reader.Previous_Chapter
-              or else (C = Reader.Next and then S.Page + Boolean'Pos (Two (V)) >= S.Flow.Pages)
-              or else (C = Reader.Previous and then S.Page = 1 and then V.Scroll = 0)
+              or else (C = Reader.Next and then S.Page + Boolean'Pos (Two (V)) >= S.Flow.Pages
+                       and then not (Flowing and then Reader.Ready (S.all, True)))
+              or else (C = Reader.Previous and then S.Page = 1 and then V.Scroll = 0
+                       and then not (Flowing and then Reader.Ready (S.all, False)))
             then
                declare
                   Delta_Index : constant Integer := (if C in Reader.Next | Reader.Next_Chapter then 1 else -1);
@@ -692,8 +715,21 @@ package body Books.Desktop is
                         V.Scroll := V.Scroll - Height (V);
                         Reader.Execute (S.all, Font, C, Defer => True);
                      end if;
+                  elsif C = Reader.Next and then Reader.Ready (S.all, True) then
+                     --  The next chapter is drawn below this last page: scroll on into it.
+                     V.Scroll := V.Scroll + Step;
+                     if V.Scroll >= Height (V) then
+                        V.Scroll := V.Scroll - Height (V);
+                        Reader.Adopt (S.all, True);
+                        Changed;
+                     end if;
                   elsif C = Reader.Previous and then V.Scroll > 0 then
                      V.Scroll := Integer'Max (0, V.Scroll - Step);
+                  elsif C = Reader.Previous and then S.Page = 1 and then Reader.Ready (S.all, False) then
+                     --  Back into the previous chapter's last page, this one following below it.
+                     Reader.Adopt (S.all, False);
+                     V.Scroll := Height (V) - Step;
+                     Changed;
                   else
                      Reader.Execute (S.all, Font, C, Defer => True);
                      V.Scroll := (if C = Reader.Previous and then Reader.Here (S.all) /= Before
@@ -1020,6 +1056,8 @@ package body Books.Desktop is
             Prompt (Searching);
          elsif S /= null and then (S.Pending /= Reader.Idle or else
              (Work /= null and then S.Request = Running and then Work.Pending /= Reader.Idle))
+           --  Continuous scrolling goes on while a neighbouring chapter is laid out ahead.
+           and then not (S.Pending = Reader.Look_Around and then V.Display = Continuous and then Key in K.Up | K.Down)
          then
             if Key = K.Escape then
                Queue_Operation (Reader.Idle);
@@ -1686,6 +1724,7 @@ package body Books.Desktop is
             Dispatch (Win.Input (I));
          end loop;
          Win.Count := 0;
+         Prefetch;
          W.Get_Framebuffer_Size (Native, FW, FH);
          if not Headless and then FW > 0 then
             declare

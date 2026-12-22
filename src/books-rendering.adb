@@ -194,9 +194,13 @@ package body Books.Rendering is
             Focused => Focused, Selected => Selected, others => <>));
       end Describe;
 
-      procedure Page (Second : Boolean) is
+      --  Draw page Number of Flow in the first or second slot. Own is False
+      --  for a neighbouring chapter shown ahead: the session's marks,
+      --  selection and match belong to its own chapter, and so do the
+      --  publisher fonts in the atlas.
+      procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
+                      Own : Boolean := True) is
          use type Styles.Marker_Kind, Styles.Display_Mode;
-         Number : constant Positive := S.Page + Boolean'Pos (Second);
          L : constant Natural := Origin (V, S.Pub.RTL, Second);
          Base : constant Integer := Top + (if V.Display = Continuous then
                                            Boolean'Pos (Second) * Height (V) - V.Scroll else 0);
@@ -238,7 +242,7 @@ package body Books.Rendering is
          end Picture;
 
          procedure Decorate (Row : Layout.Line; Node : Positive) is
-            N : Documents.Node renames S.Doc.Info (Node);
+            N : Documents.Node renames Doc.Info (Node);
             Style : Styles.Computed renames N.Style;
             X : constant Integer := L + Integer (Row.X);
             Y : constant Integer := Base + Integer (Row.Y);
@@ -288,13 +292,13 @@ package body Books.Rendering is
          --  The first row on page Number, or past the last row.
          function First_On_Page return Positive is
             Low : Positive := 1;
-            High : Natural := S.Flow.Rows.Last_Index;
+            High : Natural := Flow.Rows.Last_Index;
          begin
             while Low <= High loop
                declare
                   Middle : constant Positive := (Low + High) / 2;
                begin
-                  if S.Flow.Rows (Middle).Page < Number then
+                  if Flow.Rows (Middle).Page < Number then
                      Low := Middle + 1;
                   else
                      High := Middle - 1;
@@ -309,29 +313,29 @@ package body Books.Rendering is
          procedure Boxes is
             Start : constant Positive := First_On_Page;
          begin
-            if Start > S.Flow.Rows.Last_Index or else S.Flow.Rows (Start).Page /= Number then
+            if Start > Flow.Rows.Last_Index or else Flow.Rows (Start).Page /= Number then
                return;
             end if;
-            for D of S.Flow.Decorations loop
+            for D of Flow.Decorations loop
                if D.Last_Row >= D.First_Row and then D.Last_Row >= Start
-                 and then S.Flow.Rows (D.First_Row).Page <= Number
+                 and then Flow.Rows (D.First_Row).Page <= Number
                then
                   declare
-                     Style : Styles.Computed renames S.Doc.Info (D.Node).Style;
+                     Style : Styles.Computed renames Doc.Info (D.Node).Style;
                      Lo : constant Positive := Positive'Max (D.First_Row, Start);
                      Hi : Positive := D.Last_Row;
                      Edge : constant Natural := Natural (Float'Min (64.0, Style.Border));
                   begin
-                     while Hi > Lo and then S.Flow.Rows (Hi).Page > Number loop
+                     while Hi > Lo and then Flow.Rows (Hi).Page > Number loop
                         Hi := Hi - 1;
                      end loop;
-                     if S.Flow.Rows (Lo).Page = Number and then S.Flow.Rows (Hi).Page = Number then
+                     if Flow.Rows (Lo).Page = Number and then Flow.Rows (Hi).Page = Number then
                         declare
                            Above : constant Float := (if Lo = D.First_Row then D.Above else 0.0);
                            Below : constant Float := (if Hi = D.Last_Row then D.Below else 0.0);
-                           Y0 : constant Integer := Base + Integer (Float'Max (0.0, S.Flow.Rows (Lo).Y - Above));
+                           Y0 : constant Integer := Base + Integer (Float'Max (0.0, Flow.Rows (Lo).Y - Above));
                            Y1 : constant Integer := Base + Integer (Float'Min
-                             (Float (Height (V)), S.Flow.Rows (Hi).Y + S.Flow.Rows (Hi).Height + Below));
+                             (Float (Height (V)), Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + Below));
                            A : constant Integer := Integer'Max (Y0, Top);
                            B : constant Integer := Integer'Min (Y1, Top + Height (V));
                            X : constant Integer := L + Integer (D.X);
@@ -367,7 +371,7 @@ package body Books.Rendering is
          end Boxes;
       begin
          Boxes;
-         for Row of S.Flow.Rows loop
+         for Row of Flow.Rows loop
             exit when Row.Page > Number;
             if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top
               and then Base + Integer (Row.Y) < Top + Height (V)
@@ -375,44 +379,45 @@ package body Books.Rendering is
                declare
                   Role : Accessibility_Role := Role_Static_Text;
                   Node : Natural := (if Row.Start_Glyph <= Row.End_Glyph then
-                                        S.Flow.Items (Row.Start_Glyph).Node else 0);
+                                        Flow.Items (Row.Start_Glyph).Node else 0);
                begin
                   while Node /= 0 loop
                      Decorate (Row, Node);
-                     if S.Doc.Info (Node).Kind = Documents.Heading then
+                     if Doc.Info (Node).Kind = Documents.Heading then
                         Role := Role_Heading;
                      end if;
-                     Node := S.Doc.Tree (Node).Parent;
+                     Node := Doc.Tree (Node).Parent;
                   end loop;
-                  Describe (Role, Slice (S.Doc.Visible, Row.First + 1, Row.Limit),
+                  Describe (Role, Slice (Doc.Visible, Row.First + 1, Row.Limit),
                             Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top, Base + Integer (Row.Y)),
                             Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)),
-                            Selected => Row.First < S.Selection_End and then Row.Limit > S.Selection_Start);
+                            Selected => Own and then Row.First < S.Selection_End
+                                          and then Row.Limit > S.Selection_Start);
                end;
                for I in Row.Start_Glyph .. Row.End_Glyph loop
                   declare
-                     G : Layout.Glyph renames S.Flow.Items (I);
-                     Style : Styles.Computed renames S.Doc.Info (G.Node).Style;
+                     G : Layout.Glyph renames Flow.Items (I);
+                     Style : Styles.Computed renames Doc.Info (G.Node).Style;
                      X : constant Float := Float (L) + Row.X + G.X;
                      Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
-                     Link : constant Natural := S.Doc.Info (G.Node).Link_Node;
+                     Link : constant Natural := Doc.Info (G.Node).Link_Node;
                      Color : constant Render_Color := Colors.Resolve
                        (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));
                   begin
-                     if S.Doc.Pictures.Contains (G.Node) then
-                        Picture (S.Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
+                     if Doc.Pictures.Contains (G.Node) then
+                        Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                  Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
                      elsif X + G.Advance >= Float (L) and then X < Float (L + Width (V)) then
                         if Link > 0 and then (I = Row.Start_Glyph or else
-                          S.Doc.Info (S.Flow.Items (I - 1).Node).Link_Node /= Link)
+                          Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)
                         then
                            Describe (Role_Button,
-                                     Slice (S.Doc.Visible, S.Doc.Info (Link).First + 1, S.Doc.Info (Link).Limit),
+                                     Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
                                      Integer'Max (L, Integer (X)), Integer'Max (Top, Base + Integer (Row.Y)),
                                      Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
                         end if;
                         for M of S.Marks loop
-                           if Reader.Covers (S.all, M, G.First, G.Limit) then
+                           if Own and then Reader.Covers (S.all, M, G.First, G.Limit) then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    (case M.Color is
                                        when Reader.Gold => Accent_Gold_Color, when Reader.Green => Accent_Green_Color,
@@ -420,8 +425,8 @@ package body Books.Rendering is
                                        when Reader.Purple => Accent_Purple_Color));
                            end if;
                         end loop;
-                        if (G.First < S.Match_End and then G.Limit > S.Match)
-                          or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start)
+                        if Own and then ((G.First < S.Match_End and then G.Limit > S.Match)
+                          or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                         then
                            Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                 Selection_Color);
@@ -431,10 +436,11 @@ package body Books.Rendering is
                                 Integer (G.Advance), 1, Color);
                         end if;
                         if G.Codepoint > 32 and then
-                          Load_Document (G.Codepoint, S.Doc.Info (G.Node).Face, G.Glyph_Index, Style.Italic)
+                          Load_Document (G.Codepoint, (if Own then Doc.Info (G.Node).Face else 0),
+                                         G.Glyph_Index, Style.Italic)
                         then
                            Paint (G.Codepoint, X, Y, Style.Size / Float (Layout.Raster_Size), Color, L);
-                           if Style.Weight >= 600 and then S.Doc.Info (G.Node).Face = 0 then
+                           if Style.Weight >= 600 and then Doc.Info (G.Node).Face = 0 then
                               Paint (G.Codepoint, X + Style.Size / 28.0, Y,
                                      Style.Size / Float (Layout.Raster_Size), Color, L);
                            end if;
@@ -687,11 +693,16 @@ package body Books.Rendering is
                   end loop;
                end;
             end if;
-            Page (False);
-            if Two (V) or else (V.Display = Continuous and then V.Scroll > 0) then
-               Page (True);
+            Page (False, S.Doc, S.Flow, S.Page);
+            if V.Display = Continuous and then V.Scroll > 0 and then S.Page = S.Flow.Pages
+              and then Reader.Ready (S.all, True)
+            then
+               --  The next chapter runs on below the last page.
+               Page (True, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False);
+            elsif Two (V) or else (V.Display = Continuous and then V.Scroll > 0) then
+               Page (True, S.Doc, S.Flow, S.Page + 1);
             end if;
-            if S.Pending /= Reader.Idle then
+            if S.Pending not in Reader.Idle | Reader.Look_Around then
                Label (Text ("working"), 20, V.Height - 44, V.Width);
             elsif S.Notice /= OK then
                Label (Text (Key (S.Notice)), 20, V.Height - 44, V.Width, Error_Text_Color);

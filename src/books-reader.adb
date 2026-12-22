@@ -2,6 +2,7 @@ with Ada.Calendar.Formatting;
 with Books.Files;
 with Guikit.Utf8;
 package body Books.Reader is
+   use type Styles.Preferences;
    use Ada.Strings.Unbounded, Books.Errors;
    use type Types.Occurrence_ID, Types.Generation;
    function Here (S : Session) return Location is (S.Doc.Occurrence, Layout.First_Byte (S.Flow, S.Page));
@@ -877,6 +878,82 @@ package body Books.Reader is
       end loop;
    end Measure_Book;
 
+   function Neighbour (S : Session; Forward : Boolean) return Natural is
+      Step : constant Integer := (if Forward then 1 else -1);
+      I : Integer := Integer (S.Doc.Occurrence) + Step;
+   begin
+      while I in 1 .. S.Pub.Spine.Last_Index loop
+         if S.Pub.Spine (I).Linear then
+            return I;
+         end if;
+         I := I + Step;
+      end loop;
+      return 0;
+   end Neighbour;
+
+   function Ready (S : Session; Forward : Boolean) return Boolean is
+      N : constant Natural := Neighbour (S, Forward);
+      function Fits (P : Part) return Boolean is
+        (N /= 0 and then Natural (P.Doc.Occurrence) = N and then not P.Flow.Rows.Is_Empty
+         and then P.Options = S.Options and then P.Height = S.Height);
+   begin
+      return (if Forward then Fits (S.Ahead) else Fits (S.Behind));
+   end Ready;
+
+   procedure Move (Target : in out Layout.Flow; Source : in out Layout.Flow) is
+   begin
+      Target.Items.Move (Source.Items);
+      Target.Rows.Move (Source.Rows);
+      Target.Decorations.Move (Source.Decorations);
+      Target.Pages := Source.Pages;
+      Target.Reservation := Source.Reservation;
+      Source := (others => <>);
+   end Move;
+
+   procedure Adopt (S : in out Session; Forward : Boolean) is
+      Left : Part;
+   begin
+      Left.Doc := S.Doc;
+      Move (Left.Flow, S.Flow);
+      Left.Options := S.Options;
+      Left.Height := S.Height;
+      if Forward then
+         S.Doc := S.Ahead.Doc;
+         Move (S.Flow, S.Ahead.Flow);
+         S.Ahead := (others => <>);
+         S.Behind.Doc := Left.Doc;
+         Move (S.Behind.Flow, Left.Flow);
+         S.Behind.Options := Left.Options;
+         S.Behind.Height := Left.Height;
+         S.Page := 1;
+      else
+         S.Doc := S.Behind.Doc;
+         Move (S.Flow, S.Behind.Flow);
+         S.Behind := (others => <>);
+         S.Ahead.Doc := Left.Doc;
+         Move (S.Ahead.Flow, Left.Flow);
+         S.Ahead.Options := Left.Options;
+         S.Ahead.Height := Left.Height;
+         S.Page := S.Flow.Pages;
+      end if;
+      S.Match := 0;
+      S.Match_End := 0;
+      Clear_Selection (S);
+      Resolve_Marks (S);
+   end Adopt;
+
+   procedure Look_Around (S : in out Session; Forward : Boolean) is
+      N : constant Natural := Neighbour (S, Forward);
+      --  Laid out, or failed, for these options already.
+      function Tried (P : Part) return Boolean is
+        (Natural (P.Doc.Occurrence) = N and then P.Options = S.Options and then P.Height = S.Height);
+   begin
+      if N /= 0 and then S.Pending = Idle and then not (if Forward then Tried (S.Ahead) else Tried (S.Behind)) then
+         S.Destination := (Types.Occurrence_ID (N), 0);
+         S.Pending := Look_Around;
+      end if;
+   end Look_Around;
+
    procedure Start_Work (S, Candidate : in out Session) is
    begin
       Candidate.Request := S.Request;
@@ -905,7 +982,7 @@ package body Books.Reader is
       Found : Boolean;
    begin
       case Candidate.Pending is
-         when Turn =>
+         when Turn | Look_Around =>
             Visit (Candidate, Font, Candidate.Destination, Reload => True);
          when Leap =>
             Visit (Candidate, Font, Candidate.Way.Target, To_String (Candidate.Way.Fragment), Reload => True,
@@ -937,6 +1014,36 @@ package body Books.Reader is
          return;
       end if;
       S.Pending := Idle;
+      if Candidate.Pending = Look_Around then
+         --  A neighbour that cannot be read is simply not shown ahead; moving
+         --  to it reports why.
+         if Candidate.Options = S.Options and then Candidate.Height = S.Height then
+            declare
+               Failed : constant Boolean := Candidate.Status /= OK or else Candidate.Notice /= OK;
+               Spine : constant Natural := Natural (Candidate.Destination.Spine);
+               --  A failure is recorded as an empty part, so it is not tried again at these options.
+               procedure Fill (P : in out Part) is
+               begin
+                  if Failed then
+                     P := (others => <>);
+                     P.Doc.Occurrence := Candidate.Destination.Spine;
+                  else
+                     P.Doc := Candidate.Doc;
+                     Move (P.Flow, Candidate.Flow);
+                  end if;
+                  P.Options := Candidate.Options;
+                  P.Height := Candidate.Height;
+               end Fill;
+            begin
+               if Spine = Neighbour (S, True) then
+                  Fill (S.Ahead);
+               elsif Spine = Neighbour (S, False) then
+                  Fill (S.Behind);
+               end if;
+            end;
+         end if;
+         return;
+      end if;
       S.Notice := (if Candidate.Status /= OK then Candidate.Status else Candidate.Notice);
       if Candidate.Pending = Count_Pages then
          if S.Notice = OK and then Candidate.Page_Totals.Last_Index = S.Pub.Spine.Last_Index then

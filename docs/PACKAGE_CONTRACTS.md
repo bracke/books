@@ -60,6 +60,12 @@
   match, page, selection or mark state from Way once the chapter is adopted. Asking for the
   leap already pending keeps it; a move run at once drops it. Drag_Page and Drag_To extend a pointer
   selection relative to the original occurrence and logical cluster.
+- Reader.Look_Around stages a Look_Around job for the next or previous linear chapter, laid out
+  at the current options and height into Ahead or Behind; Collect fills only that Part, records
+  a failure as an empty Part so it is not tried again at those options, and changes nothing
+  else. Ready holds while that Part matches the neighbour, the options and the height. Adopt
+  makes it the current chapter without loading and moves the chapter left into the other Part.
+  The desktop lets continuous scrolling run while a Look_Around job is pending.
 - Books.Chooser.Browse lists one directory. Resolve interprets typed paths relative to
   the displayed folder. A failed listing clears prior entries.
 - Budgets.Reserve releases the old lease before attempting a new charge. Copies

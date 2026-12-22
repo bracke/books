@@ -11,6 +11,7 @@ with Books.Search; use Books.Search;
 with Books.Types;
 with Fixtures;
 with Guikit.Utf8;
+with Guikit.Vulkan;
 with Textrender;
 
 procedure Test_Search is
@@ -23,7 +24,7 @@ procedure Test_Search is
    OPF : constant String := Ada.Strings.Fixed.Replace_Slice
      (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='c' linear='no'/>");
    Font : Textrender.Renderer;
-   S : Books.Reader.Session;
+   S : aliased Books.Reader.Session;
    function UTF (C : Natural) return String renames Guikit.Utf8.Encode;
    Sample : constant String := "e" & UTF (16#301#) & "cole" & ASCII.LF & "Stra" & UTF (16#DF#) & "e";
 begin
@@ -64,6 +65,57 @@ begin
    Assert (S.Doc.Occurrence = 1, "previous chapter");
    Books.Reader.Execute (S, Font, Books.Reader.Next);
    Assert (S.Doc.Occurrence = 3, "next chapter");
+   --  Continuous scrolling: the neighbouring linear chapter is laid out in
+   --  the background, shown below the last page, and adopted at once; the
+   --  chapter left becomes the neighbour on the other side.
+   declare
+      use type Books.Reader.Operation;
+      use Books.Reader;
+      Worker : Session;
+      V : Books.Rendering.View;
+      Batch : Guikit.Vulkan.Submission_Batch;
+      Alone : Natural;
+   begin
+      Assert (Neighbour (S, False) = 1 and then Neighbour (S, True) = 0 and then not Ready (S, False),
+              "neighbours skip nonlinear occurrences");
+      Look_Around (S, True);
+      Assert (S.Pending = Idle, "nothing after the last chapter");
+      Look_Around (S, False);
+      Assert (S.Pending = Look_Around and then S.Destination.Spine = 1, "staged");
+      Start_Work (S, Worker);
+      Process (Worker, Font);
+      Collect (S, Worker);
+      Assert (S.Pending = Idle and then S.Notice = OK and then Ready (S, False) and then S.Doc.Occurrence = 3
+              and then S.Behind.Doc.Occurrence = 1, "laid out behind");
+      Look_Around (S, False);
+      Assert (S.Pending = Idle, "not laid out twice");
+      Adopt (S, False);
+      Assert (S.Doc.Occurrence = 1 and then S.Page = S.Flow.Pages and then Ready (S, True)
+              and then S.Ahead.Doc.Occurrence = 3 and then not Ready (S, False), "adopted the previous chapter");
+      V.Display := Books.Rendering.Continuous;
+      V.Scroll := Books.Rendering.Height (V) / 2;
+      Books.Rendering.Draw (S'Access, V, Font, Batch);
+      Alone := Batch.Glyph_Vertex_Count;
+      S.Ahead.Options.Base_Size := S.Ahead.Options.Base_Size + 2;
+      Assert (not Ready (S, True), "stale after restyle");
+      Books.Rendering.Draw (S'Access, V, Font, Batch);
+      Assert (Alone > Batch.Glyph_Vertex_Count, "the next chapter drawn below the last page");
+      S.Ahead.Options.Base_Size := S.Ahead.Options.Base_Size - 2;
+      Adopt (S, True);
+      Assert (S.Doc.Occurrence = 3 and then S.Page = 1 and then Ready (S, False), "adopted the next chapter");
+      --  A neighbour that fails is recorded and not tried again at these options.
+      Look_Around (S, False);
+      Assert (S.Pending = Idle, "ready already");
+      S.Behind := (others => <>);
+      Look_Around (S, False);
+      Start_Work (S, Worker);
+      Process (Worker, Font);
+      Worker.Notice := Layout_Error;
+      Collect (S, Worker);
+      Assert (S.Pending = Idle and then S.Notice = OK and then not Ready (S, False), "failed quietly");
+      Look_Around (S, False);
+      Assert (S.Pending = Idle, "not retried");
+   end;
    declare
       Candidate, Superseded, Retry, Listed, Capped, Counted : Books.Reader.Session;
       use type Books.Reader.Operation;

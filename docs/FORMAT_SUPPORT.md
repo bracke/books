@@ -48,7 +48,7 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   forms from Guikit's presentation forms instead.
   Selection and wrapping preserve each substituted glyph's full source range. Advanced script
   shaping and full clipping remain open. Spreads pair adjacent pages within one chapter,
-  reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta within a chapter and moves to the adjacent chapter at its boundary.
+  reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta and runs on from one linear chapter into the next: when a chapter's first or last page is in view, the neighbouring chapter is laid out in the background, drawn below the last page, and adopted without waiting once the scroll reaches it. Until it is ready, or when it cannot be read, scrolling past the boundary moves to the adjacent chapter as before. Publisher fonts of the chapter shown ahead are drawn in the bundled face until it is adopted.
 - Search covers the primary reading order and checks the current chapter first.
   Unicode uppercase mapping and NFC normalization preserve original match ranges. Selection follows logical order across linear chapters.
   History is session-local. Position, bookmarks, highlights and notes use versioned JSON.

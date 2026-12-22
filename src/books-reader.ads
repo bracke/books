@@ -39,7 +39,8 @@ package Books.Reader is
       Content : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
-   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap);
+   --  Look_Around lays out the chapter at Destination as a neighbouring Part.
+   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -54,6 +55,14 @@ package Books.Reader is
       Parts : Segments.Vector;
    end record;
    package Totals is new Ada.Containers.Vectors (Positive, Natural);
+   --  A neighbouring chapter laid out ahead of time, so continuous scrolling
+   --  runs on from one chapter into the next without waiting for it.
+   type Part is record
+      Doc : Documents.Chapter;
+      Flow : Layout.Flow;
+      Options : Styles.Preferences;
+      Height : Positive := 1;
+   end record;
    type Session is limited record
       Loading : Boolean := False;
       Request : Types.Generation := 1;
@@ -76,6 +85,7 @@ package Books.Reader is
       Guide : Navigation.Guide;
       Doc : Documents.Chapter;
       Flow : Layout.Flow;
+      Ahead, Behind : Part;  --  The next and previous linear chapters, when laid out.
       Page_Totals : Totals.Vector;
       Options : Styles.Preferences;
       Page, Height : Positive := 1;
@@ -116,6 +126,15 @@ package Books.Reader is
    function Covers (S : Session; M : Annotation; First, Limit : Natural) return Boolean;
    procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive;
                            Defer : Boolean := False);
+   --  The next (Forward) or previous linear spine occurrence, 0 past either end.
+   function Neighbour (S : Session; Forward : Boolean) return Natural;
+   --  The neighbour on that side is laid out for the current options and height.
+   function Ready (S : Session; Forward : Boolean) return Boolean;
+   --  Make that neighbour the current chapter, at its first page (Forward) or
+   --  last; the chapter left becomes the neighbour on the other side.
+   procedure Adopt (S : in out Session; Forward : Boolean) with Pre => Ready (S, Forward);
+   --  Stage a Look_Around for the neighbour on that side, when it is not ready.
+   procedure Look_Around (S : in out Session; Forward : Boolean);
    procedure Start_Work (S, Candidate : in out Session);
    procedure Process (Candidate : in out Session; Font : in out Textrender.Renderer);
    procedure Collect (S, Candidate : in out Session);
