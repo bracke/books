@@ -82,6 +82,7 @@ The normal desktop stores preferences, up to 20 recent paths and reading state u
 Hostkit user configuration directory in books. Marks and position follow identical file bytes
 across a rename. Exports contain book metadata, quotes and notes. See [storage](docs/STORAGE.md).
 
-Local illustrations have alt-text fallback. The renderer uses DejaVu Sans. Complex shaping,
+Local illustrations have alt-text fallback. The renderer uses DejaVu Sans with pair kerning,
+and the host's fonts for characters it lacks. Complex shaping,
 embedded fonts and platform accessibility remain incomplete.
 See [release checks](docs/RELEASE.md) for staging and known blockers.

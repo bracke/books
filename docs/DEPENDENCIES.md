@@ -8,8 +8,8 @@ pin gnat_native 15.2.1. Books uses that release in all three manifests. Its gnat
 |---|---|---|
 | archive | eaa80f9 | T02 Archive.Archives.Readers.Zip.Index_File and Stream_Payload_File, CRC and DEFLATE completion. Path-based reads. |
 | files | 783b05a936094021eaf86871658b23d370cc14ee | Companion app settings and packaging conventions. |
-| guikit | d5fd576e1872a7d95743bd856a5c8c710aac4419 | T03 Bidi.Resolve_Levels, Visual_Order, Lay_Out. Draw.Glyph_Command has positioned atlas quads. Icon_Command accepts shared pixels and aspect-specific dimensions. Clip_Bottom alone is insufficient for arbitrary page clips. Text.Build_Glyphs uses cells. |
-| textrender | b688ae4677102bbcf0607850c4c561694894c0b0 | T03 Fonts.Load_From_Memory, Ascent, Descent, Advance_Width, Glyph_Index_Of and Rasterizer.Rasterize_Glyph. |
+| guikit | d5fd576e1872a7d95743bd856a5c8c710aac4419 | T03 Bidi.Resolve_Levels, Visual_Order, Lay_Out. Fonts.Fallback_Font_Paths lists the host fallback chain. Draw.Glyph_Command has positioned atlas quads. Icon_Command accepts shared pixels and aspect-specific dimensions. Clip_Bottom alone is insufficient for arbitrary page clips. Text.Build_Glyphs uses cells. |
+| textrender | 6c8ad5e | T03 Fonts.Load_From_Memory, Ascent, Descent, Advance_Width, Glyph_Index_Of and Rasterizer.Rasterize_Glyph. Renderer Add_Fallback_Font, Can_Draw, Font_Index_For and Kerning (GPOS pair adjustment or legacy kern, added in 6c8ad5e). |
 | shaping | 8b89dc4 | T03 Faces.From_Owned_Bytes copies validated bytes. Shape_Bounded maps nominal glyphs and variation selectors, assigns advances and reverses RTL output. It also applies explicit Latin liga on left-to-right runs. |
 | imagelib | 093a9905ebf4715c667a6170952cfbd8c7c768c5 | T09 Detect and Decode from bytes with limits and straight RGBA. SVG subset needs alt fallback. |
 | zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 | Deflate_Raw for fixtures. Archive owns production inflation. |

@@ -163,6 +163,38 @@ begin
       Draw (S'Access, V, Font, Batch);
       Assert (Batch.Glyph_Vertex_Count > 0, "ligature rendering");
    end;
+   --  DejaVu Sans kerns A V and V A closer, A A slightly apart and V V not at
+   --  all: seven tight pairs narrow the first line against the second. A lone
+   --  A gives the unkerned advance. Kerning stops at a text node boundary,
+   --  and placed glyphs stay contiguous.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>AVAVAVAV</p><p>AAAAVVVV</p>"
+     & "<p>A<b>V</b></p><p>A</p></body></html>"));
+   Open (S, File, Font, 600, 400);
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Items.Last_Index = 19,
+           "kerning sample" & S.Flow.Rows.Last_Index'Image);
+   Assert (S.Flow.Rows (1).Width < S.Flow.Rows (2).Width - 1.0,
+           "kerned width" & S.Flow.Rows (1).Width'Image & S.Flow.Rows (2).Width'Image);
+   Assert (S.Flow.Items (1).Advance < S.Flow.Items (19).Advance - 0.5, "A before V is kerned closer");
+   Assert (S.Flow.Items (9).Advance > S.Flow.Items (19).Advance + 0.1, "A before A is kerned apart");
+   Assert (abs (S.Flow.Items (17).Advance - S.Flow.Items (19).Advance) < 0.01, "no kerning across text nodes");
+   for I in 2 .. 8 loop
+      Assert (abs (S.Flow.Items (I).X - (S.Flow.Items (I - 1).X + S.Flow.Items (I - 1).Advance)) < 0.01,
+              "kerned glyphs stay contiguous");
+   end loop;
+   --  A Han character DejaVu Sans lacks is drawn from a host fallback font,
+   --  when the host has one that maps it.
+   if Font.Can_Draw (16#4E2D#) then
+      Assert (Font.Font_Index_For (16#4E2D#) > 0, "Han comes from a fallback font");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#4E2D#)
+        & "</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index = 1 and then S.Flow.Items (1).Codepoint = 16#4E2D#
+              and then S.Flow.Items (1).Advance > 1.0, "fallback glyph laid out");
+      Draw (S'Access, V, Font, Batch);
+      Assert (Batch.Glyph_Vertex_Count > 0, "fallback glyph drawn");
+   end if;
    Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>top</p>"
      & "<p style='break-inside:avoid'>aaa aaa aaa</p></body></html>"));

@@ -145,7 +145,7 @@ package body Books.Layout is
       Metric : Textrender.Glyph_Metric;
       Up, Down : Float;
 
-      function Supports (Point : Natural) return Boolean is (Font.Has_Glyph (Point));
+      function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
       function Advance (Point : Natural; N : Positive; Index : Natural := 0) return Float is
          Style : Computed renames Doc.Info (N).Style;
@@ -178,8 +178,17 @@ package body Books.Layout is
          return Metric.Advance_X * Style.Size / Float (Raster_Size) * (if Point = 9 then 4.0 else 1.0);
       end Advance;
 
+      --  Pair kerning in layout units. Publisher fonts are measured from their
+      --  own metrics, which carry no kerning.
+      function Kern (Left, Right : Natural; N : Positive) return Float is
+        (if Doc.Info (N).Face /= 0 then 0.0
+         else Font.Kerning (Left, Right) * Doc.Info (N).Style.Size / Float (Raster_Size));
+
       procedure Paragraph (Start, Last : Positive; LF : Boolean) is
          Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
+         --  Kerning pairs follow logical order, so only lines that need no
+         --  bidi reordering are kerned.
+         Kerned : constant Boolean := not Guikit.Bidi.Needs_Layout (Data);
          Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
          Opportunities : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Line);
          Points : Clusters.Vector;
@@ -266,6 +275,40 @@ package body Books.Layout is
             end loop;
             Points.Set_Length (Ada.Containers.Count_Type (Output - 1));
          end Shape_Runs;
+
+         --  Add the kerning between neighbouring clusters of one text node to
+         --  the first one's advance, as Write_Line places them. Ligatures,
+         --  whose glyph indices have no codepoints, are not kerned.
+         procedure Kern_Clusters is
+            function First_Point (P : Cluster) return Natural is
+               Pos : Integer := P.First + 1;
+               C : Natural;
+            begin
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+               return C;
+            end First_Point;
+
+            function Last_Point (P : Cluster) return Natural is
+               Pos : Integer := P.First + 1;
+               C : Natural := 0;
+            begin
+               while Pos <= P.Limit loop
+                  Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+               end loop;
+               return C;
+            end Last_Point;
+         begin
+            for I in 1 .. Points.Last_Index - 1 loop
+               declare
+                  P : Cluster renames Points.Reference (I);
+                  Q : constant Cluster := Points (I + 1);
+               begin
+                  if P.Node = Q.Node and then P.Glyph_Index = 0 and then Q.Glyph_Index = 0 then
+                     P.Advance := P.Advance + Kern (Last_Point (P), First_Point (Q), P.Node);
+                  end if;
+               end;
+            end loop;
+         end Kern_Clusters;
 
          procedure Align_Cells is
             Table : constant Natural := Doc.Info (Block).Table_Node;
@@ -371,6 +414,8 @@ package body Books.Layout is
             Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right;
             Content : constant String := Text (Offset + 1 .. Limit);
             Column : Natural := 0;
+            Previous : Natural := 0;  --  The last placed cluster, kerned against the next one.
+            Previous_Point : Natural := 0;
 
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
@@ -382,9 +427,24 @@ package body Books.Layout is
                   Cursor := Float (Column - 1) * Column_Size;
                   if C = 32 then
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0));
+                     Previous := 0;
                      return;
                   end if;
+                  Previous := 0;
                end if;
+               if Kerned and then Previous /= 0 and then Previous /= J and then Points (Previous).Node = Part.Node
+                 and then Points (Previous).Glyph_Index = 0 and then Part.Glyph_Index = 0
+               then
+                  declare
+                     K : constant Float := Kern (Previous_Point, C, Part.Node);
+                     Last : Glyph renames Result.Items.Reference (Result.Items.Last_Index);
+                  begin
+                     Last.Advance := Last.Advance + K;
+                     Cursor := Cursor + K;
+                  end;
+               end if;
+               Previous := J;
+               Previous_Point := C;
                Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
                Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
                Leading := Float'Max (Leading, Style.Leading * Style.Size);
@@ -475,6 +535,9 @@ package body Books.Layout is
          end loop;
          if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
             Shape_Runs;
+         end if;
+         if Kerned then
+            Kern_Clusters;
          end if;
          Block := Points (1).Node;
          while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop

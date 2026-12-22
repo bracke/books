@@ -15,6 +15,8 @@ package Books.Limits with Pure, SPARK_Mode is
    Max_Pixels : constant := 32_000_000;
    Image_Cache : constant Size := 128 * MiB;
    Font_Cache : constant Size := 64 * MiB;
+   --  Host fonts each renderer loads whole for its per-glyph fallback chain.
+   Max_Fallback_Fonts : constant Size := 48 * MiB;
    Layout_Cache : constant Size := 256 * MiB;
    Max_Workers : constant := 4;
    Max_Queued : constant := 64;

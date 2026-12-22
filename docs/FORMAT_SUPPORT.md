@@ -23,6 +23,14 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 - A bounded subset of embedded, linked and inline CSS controls sizes, line spacing,
   alignment, margins, indentation, whitespace, page breaks and decorations. The first named family can use a local
   unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
+- The reader font is the bundled DejaVu Sans. A codepoint it lacks is drawn from the host's
+  fallback chain as Guikit lists it (monospace and proportional symbol faces, CJK, broad
+  international faces), at most 48 MiB of font files. Layout and drawing resolve each
+  codepoint through the same font. A codepoint no font maps draws U+FFFD.
+- Pair kerning comes from the drawing font's GPOS 'kern' feature or its legacy kern table, as
+  Textrender reads it. It applies between neighbouring characters of one text node in
+  paragraphs without bidi layout, and in measurement as in placement. Ligature glyphs,
+  publisher fonts, kerning across text nodes and right-to-left pairs are not kerned.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of ASCII letters
   in one node of the bundled face use Latin liga in chunks of up to 256 letters.

@@ -11,6 +11,9 @@ with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
 with Books.Colors;
 with Ada.Strings.Fixed;
+with Ada.Directories;
+with Books.Limits;
+with Guikit.Fonts;
 
 package body Books.Rendering is
    use type Settings.Action;
@@ -52,9 +55,34 @@ package body Books.Rendering is
       X := X - Float (Origin (V, S.Pub.RTL, Second));
       Page := S.Page + Boolean'Pos (Second);
    end Locate;
+   --  The bundled face first, then the host's fallback chain for codepoints it
+   --  lacks. Layout and drawing use renderers initialized alike, so both
+   --  resolve a codepoint through the same font.
    function Initialize (Font : in out Textrender.Renderer) return Boolean is
-     (Font.Load_Font (Hostkit.Resources.Beside_Executable ("share/fonts/DejaVuSans.ttf"),
-                      Layout.Raster_Size, 32, 40, 2048, 2048) = Textrender.Success);
+      use type Limits.Size;
+      Primary : constant String := Hostkit.Resources.Beside_Executable ("share/fonts/DejaVuSans.ttf");
+      Used : Limits.Size := 0;
+   begin
+      if Font.Load_Font (Primary, Layout.Raster_Size, 32, 40, 2048, 2048) /= Textrender.Success then
+         return False;
+      end if;
+      for Path of Guikit.Fonts.Fallback_Font_Paths (Primary) loop
+         declare
+            Bytes : Limits.Size := Limits.Max_Fallback_Fonts + 1;
+         begin
+            Bytes := Limits.Size (Ada.Directories.Size (Path));
+            if Ada.Directories.Simple_Name (Path) /= "DejaVuSans.ttf"
+              and then Limits.Fits (Used, Bytes, Limits.Max_Fallback_Fonts)
+              and then Font.Add_Fallback_Font (Path) = Textrender.Success
+            then
+               Used := Used + Bytes;
+            end if;
+         exception
+            when Ada.Directories.Name_Error | Ada.Directories.Use_Error => null;
+         end;
+      end loop;
+      return True;
+   end Initialize;
 
    procedure Draw
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
