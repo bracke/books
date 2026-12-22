@@ -50,7 +50,7 @@ package body Books.Styles is
             Result.Spaces := Preserve;
          end if;
       elsif Tag in "sub" | "sup" then
-         Result.Baseline := (if Tag = "sup" then -Parent.Size * 0.35 else Parent.Size * 0.2);
+         Result.Baseline := Parent.Baseline + (if Tag = "sup" then -Parent.Size * 0.35 else Parent.Size * 0.2);
          Result.Size := Float'Max (4.0, Parent.Size * 0.8);
       end if;
       return Result;

@@ -183,6 +183,45 @@ begin
       Assert (abs (S.Flow.Items (I).X - (S.Flow.Items (I - 1).X + S.Flow.Items (I - 1).Advance)) < 0.01,
               "kerned glyphs stay contiguous");
    end loop;
+   --  Mixed sizes and shifts share one baseline per row, and the row makes
+   --  room for the tallest and deepest: a 36 px span, a superscript within a
+   --  superscript, a raised length. Unsupported vertical-align values keep
+   --  the parent's baseline.
+   declare
+      function Find (C : Character) return Positive is
+      begin
+         for I in 1 .. S.Flow.Items.Last_Index loop
+            if S.Flow.Items (I).Codepoint = Character'Pos (C) then
+               return I;
+            end if;
+         end loop;
+         return 1;
+      end Find;
+      function Shift (C : Character) return Float is (S.Doc.Info (S.Flow.Items (Find (C)).Node).Style.Baseline);
+      function Size (C : Character) return Float is (S.Doc.Info (S.Flow.Items (Find (C)).Node).Style.Size);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>a<span style='font-size:36px'>B</span>c<sup>2<sup>3"
+        & "</sup></sup><span style='vertical-align:4px'>d</span><span style='vertical-align:top'>e</span>"
+        & "<sub style='vertical-align:baseline'>f</sub></p><p>x</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 2, "baseline sample");
+      Assert (Shift ('a') = 0.0 and then abs (Shift ('2') + 0.35 * Size ('a')) < 0.01
+              and then abs (Shift ('3') - (Shift ('2') - 0.35 * Size ('2'))) < 0.01, "superscripts accumulate");
+      Assert (Shift ('d') = -4.0 and then Shift ('e') = 0.0 and then Shift ('f') = 0.0, "vertical-align");
+      declare
+         Row : Books.Layout.Line renames S.Flow.Rows (1);
+         Next : Books.Layout.Line renames S.Flow.Rows (2);
+      begin
+         Assert (Row.Baseline - Row.Y >= Font.Ascent * Size ('B') / 32.0 - 0.01
+                 and then Row.Baseline - Row.Y >= Font.Ascent * Size ('3') / 32.0 - Shift ('3') - 0.01,
+                 "the row has room above for the tallest");
+         Assert (Next.Y >= Row.Baseline - Font.Descent * Size ('B') / 32.0 - 0.01, "and below for the deepest");
+         for I in Row.Start_Glyph .. Row.End_Glyph loop
+            Assert (S.Flow.Items (I).Rise = 0.0, "glyphs of the row share its baseline");
+         end loop;
+      end;
+   end;
    --  Runs of letters are shaped by script: Greek and Cyrillic neighbours
    --  split the run, the Latin ffi between them still ligates, and accented
    --  Latin letters join the Latin run without breaking it.

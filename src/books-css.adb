@@ -27,7 +27,7 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
-                     List_Style, Border);
+                     List_Style, Border, Vertical);
    type Declaration is record
       Key : Property;
       Value : Unbounded_String;
@@ -250,6 +250,8 @@ package body Books.CSS is
          return List_Style;
       elsif Name in "border" | "border-width" then
          return Border;
+      elsif Name = "vertical-align" then
+         return Vertical;
       else
          raise Invalid;
       end if;
@@ -291,6 +293,8 @@ package body Books.CSS is
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style => C.Marker := Source.Marker;
                when Border => C.Border := Source.Border;
+               --  Baseline carries the parent's shift: initial is the parent's baseline.
+               when Vertical => C.Baseline := Parent.Baseline;
                when Margin_T => C.Margin.Top := Source.Margin.Top;
                when Margin_R => C.Margin.Right := Source.Margin.Right;
                when Margin_B => C.Margin.Bottom := Source.Margin.Bottom;
@@ -359,6 +363,12 @@ package body Books.CSS is
          when Border =>
             C.Border := (if S = "none" then 0.0 else
                            Dimension (S (S'First .. Find (S, S'First, " ") - 1), C.Size, Base, Float (Options.Width)));
+         when Vertical =>
+            --  Down is positive. Lengths and percentages of the line height raise.
+            C.Baseline := Parent.Baseline +
+              (if S = "baseline" then 0.0 elsif S = "sub" then Parent.Size * 0.2
+               elsif S = "super" then -Parent.Size * 0.35
+               else -Dimension (S, C.Size, Base, C.Leading * C.Size));
          when Widows | Orphans =>
             if S = "" or else (for some Digit of S => Digit not in '0' .. '9') then
                raise Invalid;
