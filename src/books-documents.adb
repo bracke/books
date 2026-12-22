@@ -69,6 +69,53 @@ package body Books.Documents is
       Image_Bytes : Natural := 0;
       function Position return Natural is (Length (Result.Visible));
 
+      --  Table columns are placed in a grid of up to Max_Columns: a cell
+      --  takes the first column of its row that no cell above still covers
+      --  with its rowspan, and covers colspan columns.
+      Max_Columns : constant := 32;
+      type Column_Counts is array (1 .. Max_Columns) of Natural;
+      type Grid is record
+         Below : Column_Counts := [others => 0];  --  Further rows a column is covered for.
+         Taken : Column_Counts := [others => 0];  --  Nonzero for columns taken in the current row.
+      end record;
+      package Grids is new Ada.Containers.Ordered_Maps (Positive, Grid);
+      Tables : Grids.Map;
+
+      function Span_Of (E : XML.Element; Name : String; Limit : Positive) return Positive is
+         Raw : constant String := XML.Get (E, Name);
+      begin
+         if Raw'Length in 1 .. 4 and then (for all C of Raw => C in '0' .. '9') then
+            return Positive'Max (1, Natural'Min (Limit, Natural'Value (Raw)));
+         end if;
+         return 1;
+      end Span_Of;
+
+      procedure Start_Row (Table : Positive) is
+         G : Grid := (if Tables.Contains (Table) then Tables (Table) else (others => <>));
+      begin
+         for C in G.Below'Range loop
+            G.Taken (C) := (if G.Below (C) > 0 then 1 else 0);
+            G.Below (C) := (if G.Below (C) > 0 then G.Below (C) - 1 else 0);
+         end loop;
+         Tables.Include (Table, G);
+      end Start_Row;
+
+      --  The first column of a cell spanning Columns and Rows.
+      function Place_Cell (Table : Positive; Columns, Rows : Positive) return Positive is
+         G : Grid := (if Tables.Contains (Table) then Tables (Table) else (others => <>));
+         Column : Positive := 1;
+      begin
+         while Column < Max_Columns and then G.Taken (Column) /= 0 loop
+            Column := Column + 1;
+         end loop;
+         for C in Column .. Natural'Min (Max_Columns, Column + Columns - 1) loop
+            G.Taken (C) := 1;
+            G.Below (C) := Natural'Max (G.Below (C), Rows - 1);
+         end loop;
+         Tables.Include (Table, G);
+         return Column;
+      end Place_Cell;
+
       procedure Flush is
       begin
          if Pending /= ASCII.NUL and then Position > 0 and then Element (Result.Visible, Position) /= ASCII.LF then
@@ -129,6 +176,7 @@ package body Books.Documents is
          if Current /= 0 then
             N.Link_Node := Result.Info (Current).Link_Node;
             N.Column := Result.Info (Current).Column;
+            N.Span := Result.Info (Current).Span;
             N.Table_Node := Result.Info (Current).Table_Node;
          end if;
          N.Suppressed := (Current /= 0 and then Result.Info (Current).Suppressed)
@@ -141,13 +189,17 @@ package body Books.Documents is
             if N.Kind = Table then
                N.Table_Node := I;
                N.Column := 0;
+               N.Span := 1;
+            elsif N.Kind = Row and then N.Table_Node /= 0 then
+               Start_Row (N.Table_Node);
             elsif Current /= 0 and then (Tag = "li" or else N.Kind = Cell) then
                Result.Info (Current).Children := Result.Info (Current).Children + 1;
                N.Ordinal := Result.Info (Current).Children;
                if N.Kind = Cell and then N.Table_Node /= 0 and then Result.Info (Current).Kind = Row then
-                  N.Column := N.Ordinal;
+                  N.Span := Span_Of (E, "colspan", Max_Columns);
+                  N.Column := Place_Cell (N.Table_Node, N.Span, Span_Of (E, "rowspan", 1_000));
                   Result.Info (N.Table_Node).Children :=
-                    Natural'Max (N.Column, Result.Info (N.Table_Node).Children);
+                    Natural'Max (N.Column + N.Span - 1, Result.Info (N.Table_Node).Children);
                end if;
             end if;
             if N.Style.Display = Block_Box then

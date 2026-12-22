@@ -437,6 +437,34 @@ begin
            and then S.Flow.Items (S.Flow.Rows (4).End_Glyph).X = 125.0, "aligned table cells");
    Draw (S'Access, V, Font, Batch);
    Assert (Batch.Glyph_Vertex_Count > 0, "decorated table and list");
+   --  Spanning cells: a rowspan covers its column in the next row, whose
+   --  cells move past it, and a cell spanning every column fits text wider
+   --  than one column.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><table><tr><td rowspan='2'>a</td><td colspan='2'>b</td>"
+     & "</tr><tr><td>d</td><td>e</td></tr><tr><td colspan='3'>wide wide wide wide</td></tr></table></body></html>"));
+   Open (S, File, Font, 300, 320);
+   declare
+      function Glyph_Of (C : Character) return Books.Layout.Glyph is
+      begin
+         for G of S.Flow.Items loop
+            if G.Codepoint = Character'Pos (C) then
+               return G;
+            end if;
+         end loop;
+         return S.Flow.Items (1);
+      end Glyph_Of;
+      Column : constant Float := Glyph_Of ('b').X;
+   begin
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 3 and then Column > 50.0, "spanning table rows");
+      Assert (S.Doc.Info (Glyph_Of ('d').Node).Column = 2 and then S.Doc.Info (Glyph_Of ('e').Node).Column = 3
+              and then S.Doc.Info (Glyph_Of ('b').Node).Span = 2
+              and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Span = 3, "cells placed past the rowspan");
+      Assert (Glyph_Of ('a').X = 0.0 and then Glyph_Of ('d').X = Column
+              and then abs (Glyph_Of ('e').X - 2.0 * Column) < 0.01, "spanned columns aligned");
+      Assert (S.Flow.Items (S.Flow.Rows (3).Start_Glyph).X = 0.0
+              and then S.Flow.Rows (3).Width > Column * 1.2, "a cell spanning every column fits wide text");
+   end;
    declare
       use Guikit.Draw;
       function Color (Value : String; Paper : Boolean := False) return Render_Color is

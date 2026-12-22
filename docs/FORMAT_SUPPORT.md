@@ -19,7 +19,7 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 ## Reading support
 
 - XHTML mixed content, headings, paragraphs, links, notes, preformatted text, lists and
-  simple tables contribute logical text. Simple left-to-right rows use equal columns when they fit. Wider rows wrap as text. Local PNG, JPEG, GIF and SVG use Imagelib with alt fallback.
+  simple tables contribute logical text. Left-to-right rows use a grid of equal columns when their cells fit: colspan widens a cell over several columns and rowspan keeps its column taken in the rows below, whose cells move past it. Rows that do not fit wrap as text. Local PNG, JPEG, GIF and SVG use Imagelib with alt fallback.
 - A bounded subset of embedded, linked and inline CSS controls sizes, line spacing,
   alignment, margins, indentation, whitespace, page breaks and decorations. The first named family can use a local
   unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
@@ -66,8 +66,8 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 | Geometry | Block, inline and hidden, shorthand and individual margins and padding, paragraph page breaks. Fitting paragraphs honor break-inside avoidance. Positive integer widows and orphans inherit and default to two. The paginator honors those counts at the first and last split where space permits. Floating point positions round to integer pixels for rectangles. |
 | Fonts | Up to four @font-face rules, local url() source, exact family, weight and italic match. The reader approximates bold with a second slightly offset glyph when no face is selected. |
 | Appearance | Common named colors and three or six digit hex colors map to Guikit palette roles. The high-contrast theme overrides publisher colors. Background tints and uniform border widths apply per line. |
-| Lists and tables | Disc, decimal and none markers. Equal-width columns for simple rows of up to 32 cells. Oversized or bidi rows wrap as text. |
-| Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, WOFF, detailed borders, counters, spanning cells, full multi-page fragmentation. |
+| Lists and tables | Disc, decimal and none markers. Equal-width columns for rows of up to 32 columns, with colspan and rowspan. Oversized or bidi rows wrap as text. |
+| Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, WOFF, detailed borders, counters, column widths from content, full multi-page fragmentation. |
 
 Unsupported syntax can increment chapter diagnostics or leave rules unmatched. Invalid dimensions and unsupported display values
 leave earlier valid declarations in place. Full CSS conformance is unverified.

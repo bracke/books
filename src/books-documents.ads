@@ -25,6 +25,7 @@ package Books.Documents is
       Web_Address : Unbounded_String;
       Face : Natural := 0;
       Ordinal, Children, Column, Table_Node : Natural := 0;
+      Span : Positive := 1;  --  How many table columns a cell spans.
       Link_Node : Natural := 0;
       Suppressed : Boolean := False;
    end record;

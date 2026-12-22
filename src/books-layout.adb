@@ -463,7 +463,7 @@ package body Books.Layout is
                   Used := 0.0;
                end if;
                Used := Used + Part.Advance;
-               if Column = 0 or else Used + 6.0 > Column_Size then
+               if Column = 0 or else Used + 6.0 > Column_Size * Float (Doc.Info (Part.Node).Span) then
                   Column_Size := 0.0;
                   return;
                end if;
