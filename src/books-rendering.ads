@@ -18,6 +18,9 @@ package Books.Rendering is
    type Titles is array (1 .. 32) of Ada.Strings.Unbounded.Unbounded_String;
    type View is record
       Width, Height : Positive := 1024;
+      --  Framebuffer pixels per CSS pixel, from the window system
+      --  (Guikit.Display_Scale): book text and images are laid out at it.
+      Scale : Float range 1.0 .. 8.0 := 1.0;
       Current, Count : Natural := 0;
       Tab_Names : Titles;
       Panel_Width : Positive range 160 .. 560 := 280;

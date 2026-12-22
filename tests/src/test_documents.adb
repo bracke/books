@@ -53,6 +53,13 @@ begin
    Assert (Item ("a").Style.Foreground = "green" and then Item ("a").Style.Margin.Top = 20.0
            and then Item ("a").Style.Margin.Left = 2.0 and then Item ("a").Style.Padding.Top = 40.0
            and then Item ("b").Style.Size = 40.0, "cascade");
+   --  At two device pixels per CSS pixel, the base size and px lengths double,
+   --  and so do lengths in em; percentages of the device width do not.
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, Scale => 2.0, others => <>));
+   Assert (Status = OK and then Doc.Scale = 2.0 and then Item ("a").Style.Margin.Top = 40.0
+           and then Item ("a").Style.Margin.Left = 4.0 and then Item ("a").Style.Padding.Top = 40.0
+           and then Item ("b").Style.Size = 80.0, "scaled cascade");
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
    Assert (Item ("d").Style.Align = Center and then Item ("d").Style.Italic, "selectors");
    Assert (Item ("note").Kind = Footnote and then Item ("r").Reference.Fragment = "note"
            and then Item ("note").Language = "en" and then Item ("note").Style.Flow = RTL, "footnote");

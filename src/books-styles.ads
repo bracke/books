@@ -32,6 +32,9 @@ package Books.Styles is
       Width : Positive := 800;
       Base_Size : Positive range 8 .. 72 := 18;
       Publisher : Boolean := True;
+      --  Device pixels per CSS pixel: absolute lengths, the base size and
+      --  images' natural sizes are multiplied by it.
+      Scale : Float range 1.0 .. 8.0 := 1.0;
    end record;
 
    --  Apply HTML defaults after inheriting the typographic properties of Parent.

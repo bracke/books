@@ -928,7 +928,7 @@ package body Books.Layout is
          P : Media.Picture renames Doc.Pictures (Node);
          Style : Computed renames Doc.Info (Node).Style;
          Scale : constant Float := Float'Min
-           (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width))) / Float (P.Width),
+           (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width) * Doc.Scale)) / Float (P.Width),
             Float'Min (H, (if Style.Height > 0.0 then Style.Height else H)) / Float (P.Height));
          DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
          DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);

@@ -343,6 +343,7 @@ package body Books.Documents is
          return;
       end if;
       Result.Path := P.Manifest (P.Spine (Positive (ID)).Reference).Path;
+      Result.Scale := Options.Scale;
       Result.Occurrence := ID;
       XML.Load (Book, To_String (Result.Path), Stop, Result.Tree, Status);
       if Status /= OK then

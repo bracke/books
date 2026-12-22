@@ -25,6 +25,8 @@ with Glfw.Input.Mouse;
 with Glfw.Windows.Clipboard;
 with Glfw.Windows.Drop.Paths;
 with Glfw.Windows.Full_Screen;
+with Glfw.Windows.Content_Scale;
+with Guikit.Display_Scale;
 with Guikit.Draw;
 with Guikit.Utf8;
 with Guikit.Vulkan;
@@ -417,6 +419,7 @@ package body Books.Desktop is
                Work.Options.Width := Width (V);
                Work.Options.Base_Size := V.Preferences.Base_Size;
                Work.Options.Publisher := V.Preferences.Publisher;
+               Work.Options.Scale := V.Scale;
                Work.Height := Height (V);
                Running := Tabs (I).Request;
                Work.Request := Running;
@@ -452,6 +455,15 @@ package body Books.Desktop is
            and then (Active.Target_Width /= Width (V) or else Active.Target_Height /= Height (V))
          then
             Queue_Operation (Reader.Paginate);
+         elsif Active /= null and then not Active.Loading and then Active.Status = OK
+           and then Active.Pending = Reader.Idle
+           and then V.Input not in Results_List | Page_Number
+           and then Active.Options.Scale /= V.Scale
+         then
+            --  Moved to a display with another scale: restyle at it.
+            Active.Target_Options := Active.Options;
+            Active.Target_Options.Scale := V.Scale;
+            Queue_Operation (Reader.Restyle);
          end if;
       end Reflow_If_Needed;
 
@@ -1675,6 +1687,19 @@ package body Books.Desktop is
          end loop;
          Win.Count := 0;
          W.Get_Framebuffer_Size (Native, FW, FH);
+         if not Headless and then FW > 0 then
+            declare
+               X, Y : Glfw.Size;
+               SX, SY : Float;
+               Old : constant Float := V.Scale;
+            begin
+               Win.Get_Size (X, Y);
+               W.Content_Scale.Get (W.Window_Reference (Win), SX, SY);
+               V.Scale := Guikit.Display_Scale.Display_Scale
+                 (Natural (FW), Natural'Max (0, Integer (X)), Float'Max (SX, SY), V.Scale);
+               Win.Dirty := Win.Dirty or else V.Scale /= Old;
+            end;
+         end if;
          if FW > 0 and then FH > 0
            and then (Win.Dirty or else V.Width /= Natural (FW) or else V.Height /= Natural (FH))
          then

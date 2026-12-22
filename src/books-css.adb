@@ -151,7 +151,10 @@ package body Books.CSS is
       return S'Last + 1;
    end Find;
 
-   function Dimension (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False) return Float is
+   --  Scale multiplies absolute lengths, px and pt.
+   function Dimension
+     (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False; Scale : Float := 1.0) return Float
+   is
       S : constant String := Trim (Raw);
       I : Positive := S'First;
       V : Float;
@@ -173,10 +176,12 @@ package body Books.CSS is
          elsif Unit = "%" then
             V := V * Percent / 100.0;
          elsif Unit = "pt" then
-            V := V * 4.0 / 3.0;
+            V := V * 4.0 / 3.0 * Scale;
          elsif Unit = "" and then Unitless then
             V := V * Em;
-         elsif Unit /= "px" and then (Unit /= "" or else V /= 0.0) then
+         elsif Unit = "px" then
+            V := V * Scale;
+         elsif Unit /= "" or else V /= 0.0 then
             raise Invalid;
          end if;
       end;
@@ -260,8 +265,10 @@ package body Books.CSS is
    procedure Apply
      (C : in out Computed; Parent : Computed; K : Property; S : String; Options : Preferences)
    is
-      Base : constant Float := Float (Options.Base_Size);
-      function Length_Value return Float is (Dimension (S, C.Size, Base, Float (Options.Width)));
+      Base : constant Float := Float (Options.Base_Size) * Options.Scale;
+      function Length (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False) return Float is
+        (CSS.Dimension (Raw, Em, Base, Percent, Unitless, Options.Scale));
+      function Length_Value return Float is (Length (S, C.Size, Base, Float (Options.Width)));
    begin
       if S in "initial" | "inherit" | "unset" then
          declare
@@ -311,7 +318,7 @@ package body Books.CSS is
          return;
       end if;
       case K is
-         when Font_Size => C.Size := Dimension (S, Parent.Size, Base, Parent.Size);
+         when Font_Size => C.Size := Length (S, Parent.Size, Base, Parent.Size);
          when Font_Family => C.Family := U (Unquote (Trim (S (S'First .. Find (S, S'First, ",") - 1))));
          when Weight =>
             if S in "bold" | "bolder" then
@@ -323,7 +330,7 @@ package body Books.CSS is
             end if;
          when Slant => C.Italic := S in "italic" | "oblique";
          when Leading =>
-            C.Leading := (if S = "normal" then 1.4 else Dimension (S, C.Size, Base, C.Size, True) / C.Size);
+            C.Leading := (if S = "normal" then 1.4 else Length (S, C.Size, Base, C.Size, True) / C.Size);
          when Align => C.Align := Alignment'Value (S);
          when Flow => C.Flow := Direction'Value (S);
          when Spaces =>
@@ -362,13 +369,13 @@ package body Books.CSS is
             C.Marker := (if S in "circle" | "square" then Disc else Marker_Kind'Value (S));
          when Border =>
             C.Border := (if S = "none" then 0.0 else
-                           Dimension (S (S'First .. Find (S, S'First, " ") - 1), C.Size, Base, Float (Options.Width)));
+                           Length (S (S'First .. Find (S, S'First, " ") - 1), C.Size, Base, Float (Options.Width)));
          when Vertical =>
             --  Down is positive. Lengths and percentages of the line height raise.
             C.Baseline := Parent.Baseline +
               (if S = "baseline" then 0.0 elsif S = "sub" then Parent.Size * 0.2
                elsif S = "super" then -Parent.Size * 0.35
-               else -Dimension (S, C.Size, Base, C.Leading * C.Size));
+               else -Length (S, C.Size, Base, C.Leading * C.Size));
          when Widows | Orphans =>
             if S = "" or else (for some Digit of S => Digit not in '0' .. '9') then
                raise Invalid;
@@ -636,7 +643,9 @@ package body Books.CSS is
          if A /= 0 then
             declare
                B : constant Positive := Find (S, A + 6, ")");
-               W : constant Float := Dimension (S (A + 6 .. B - 1), 16.0, 16.0, Float (Options.Width));
+               --  Media queries compare CSS pixels.
+               W : constant Float := Dimension (S (A + 6 .. B - 1), 16.0, 16.0, Float (Options.Width))
+                 * Options.Scale;
             begin
                return (if Fixed.Index (S, "max-width") /= 0 then Float (Options.Width) <= W
                        else Float (Options.Width) >= W);
@@ -819,7 +828,7 @@ package body Books.CSS is
          end Select_List;
       begin
          if E.Parent = 0 then
-            Parent.Size := Float (Options.Base_Size);
+            Parent.Size := Float (Options.Base_Size) * Options.Scale;
          else
             Parent := Sheet (E.Parent);
             if not E.Is_Text then

@@ -40,6 +40,7 @@ package Books.Documents is
       Pictures : Media.Pictures.Map;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
+      Scale : Float := 1.0;  --  Styles.Preferences.Scale it was styled at.
    end record;
    --  Node.First and Limit are zero-based, half-open UTF-8 byte offsets in Visible.
    --  XML text nodes retain their uncollapsed source. Ambiguous IDs resolve to zero.
