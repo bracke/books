@@ -200,6 +200,19 @@ package body Books.Rendering is
          L : constant Natural := Origin (V, S.Pub.RTL, Second);
          Base : constant Integer := Top + (if V.Display = Continuous then
                                            Boolean'Pos (Second) * Height (V) - V.Scroll else 0);
+         --  A rectangle clipped to this page's column and text area: backgrounds,
+         --  borders, marks, selections and decorations never spill over the
+         --  other page, the margins or the bars.
+         procedure Fill (X, Y, W, H : Integer; Color : Render_Color) is
+            X0 : constant Integer := Integer'Max (X, L);
+            Y0 : constant Integer := Integer'Max (Y, Top);
+            X1 : constant Integer := Integer'Min (X + W, L + Width (V));
+            Y1 : constant Integer := Integer'Min (Y + H, Top + Height (V));
+         begin
+            if X1 > X0 and then Y1 > Y0 then
+               Box (X0, Y0, X1 - X0, Y1 - Y0, Color);
+            end if;
+         end Fill;
          procedure Picture (P : Media.Picture; X, Y : Integer; W, H : Positive) is
             package Shared renames Guikit.Shared_Bytes;
             First : constant Integer := Integer'Max (Top, Y);
@@ -241,20 +254,20 @@ package body Books.Rendering is
                   Paper : constant Render_Color := Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
                begin
                   if Paper /= Main_Color then
-                     Box (X, A, W, B - A, Paper);
+                     Fill (X, A, W, B - A, Paper);
                   end if;
                end;
             end if;
             if Style.Display /= Styles.Block_Box and then Edge > 0 and then X >= L + Edge
               and then X + W + Edge <= L + Width (V)
             then
-               Box (X - Edge, A, Edge, B - A, Border_Color);
-               Box (X + W, A, Edge, B - A, Border_Color);
+               Fill (X - Edge, A, Edge, B - A, Border_Color);
+               Fill (X + W, A, Edge, B - A, Border_Color);
                if First and then A = Y then
-                  Box (X, A, W, Edge, Border_Color);
+                  Fill (X, A, W, Edge, Border_Color);
                end if;
                if Row.Limit >= N.Limit and then B = Y + Integer (Row.Height) then
-                  Box (X, B - Edge, W, Edge, Border_Color);
+                  Fill (X, B - Edge, W, Edge, Border_Color);
                end if;
             end if;
             if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0 and then Style.Marker /= Styles.None
@@ -331,18 +344,18 @@ package body Books.Rendering is
                                       Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
                                  begin
                                     if Paper /= Main_Color then
-                                       Box (X, A, W, B - A, Paper);
+                                       Fill (X, A, W, B - A, Paper);
                                     end if;
                                  end;
                               end if;
                               if Edge > 0 and then W > 2 * Edge then
-                                 Box (X, A, Edge, B - A, Border_Color);
-                                 Box (X + W - Edge, A, Edge, B - A, Border_Color);
+                                 Fill (X, A, Edge, B - A, Border_Color);
+                                 Fill (X + W - Edge, A, Edge, B - A, Border_Color);
                                  if Lo = D.First_Row and then A = Y0 then
-                                    Box (X, A, W, Edge, Border_Color);
+                                    Fill (X, A, W, Edge, Border_Color);
                                  end if;
                                  if Hi = D.Last_Row and then B = Y1 then
-                                    Box (X, B - Edge, W, Edge, Border_Color);
+                                    Fill (X, B - Edge, W, Edge, Border_Color);
                                  end if;
                               end if;
                            end if;
@@ -400,7 +413,7 @@ package body Books.Rendering is
                         end if;
                         for M of S.Marks loop
                            if Reader.Covers (S.all, M, G.First, G.Limit) then
-                              Box (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    (case M.Color is
                                        when Reader.Gold => Accent_Gold_Color, when Reader.Green => Accent_Green_Color,
                                        when Reader.Blue => Accent_Blue_Color,
@@ -410,11 +423,11 @@ package body Books.Rendering is
                         if (G.First < S.Match_End and then G.Limit > S.Match)
                           or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start)
                         then
-                           Box (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                           Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                 Selection_Color);
                         end if;
                         if Style.Underline or else Style.Strike then
-                           Box (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
+                           Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
                                 Integer (G.Advance), 1, Color);
                         end if;
                         if G.Codepoint > 32 and then

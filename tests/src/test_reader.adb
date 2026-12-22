@@ -463,6 +463,32 @@ begin
                  "the box spans its padding");
       end;
       Draw (S'Access, V, Font, Batch);
+      --  Scrolled so the first rows are cut off at the top, the selection and
+      --  the box's background stay inside the text area, not over the bars.
+      S.Selection_Start := 0;
+      S.Selection_End := Length (S.Doc.Visible);
+      V.Display := Continuous;
+      V.Scroll := Integer (S.Flow.Rows (2).Y) + 3;
+      Draw (S'Access, V, Font, Batch);
+      declare
+         Pixel_Top : constant Float := Float (Top) / Float (Batch.Height) * 2.0 - 1.0 - 0.001;
+         Selected : Natural := 0;
+      begin
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            declare
+               Corner : Guikit.Vulkan.Vertex renames Batch.Vertices (I);
+               use type Guikit.Draw.Render_Color;
+            begin
+               if Corner.Color in Guikit.Draw.Selection_Color | Guikit.Draw.Alternate_Row_Color then
+                  Selected := Selected + 1;
+                  Assert (-Corner.Y >= Pixel_Top, "rectangles clipped to the text area");
+               end if;
+            end;
+         end loop;
+         Assert (Selected > 0, "selection drawn");
+      end;
+      V.Display := Single;
+      V.Scroll := 0;
    end;
    --  Spanning cells: a rowspan covers its column in the next row, whose
    --  cells move past it, and a cell spanning every column fits text wider
