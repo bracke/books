@@ -1,5 +1,7 @@
 # Books
 
+[![ci](https://github.com/bracke/books/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bracke/books/actions/workflows/ci.yml)
+
 Books is an Ada 2022 EPUB reader in development. It opens local reflowable books in place.
 The Linux desktop uses Guikit, GLFW and Vulkan. Live presentation still needs verification.
 
