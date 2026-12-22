@@ -39,7 +39,20 @@ package Books.Reader is
       Content : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
-   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle);
+   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap);
+   --  What a move to another chapter does once that chapter is laid out.
+   type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
+   type Route is record
+      Target : Location;
+      Fragment : Ada.Strings.Unbounded.Unbounded_String;
+      Logical : Locations.Anchor;
+      Remember : Boolean := False;
+      Then_Do : Follow_Up := Plain;
+      --  The page in the chapter for Show_Page, the mark for Show_Mark, the match limit for Show_Match.
+      Index : Natural := 0;
+      Forward, Whole, Shrink : Boolean := False;
+      Parts : Segments.Vector;
+   end record;
    package Totals is new Ada.Containers.Vectors (Positive, Natural);
    type Session is limited record
       Loading : Boolean := False;
@@ -47,6 +60,9 @@ package Books.Reader is
       Pending : Operation := Idle;
       Origin : Location;
       Destination : Location;
+      Way : Route;
+      --  Set when a deferred move staged a Leap for the caller to start.
+      Queued : Boolean := False;
       Target_Options : Styles.Preferences;
       Target_Width, Target_Height : Positive := 1;
       Query : Ada.Strings.Unbounded.Unbounded_String;
@@ -82,20 +98,24 @@ package Books.Reader is
    function Here (S : Session) return Location;
    --  Zero means no exact count for this layout or no linear page at the current location.
    function Book_Page (S : Session) return Natural;
-   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural);
+   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural;
+                         Defer : Boolean := False);
    procedure Extend_Selection (S : in out Session; Forward : Boolean);
+   --  Defer: a move to another chapter stages a Leap (Pending, Queued) instead of loading it here,
+   --  and leaves the page as it is. Moves inside the chapter run at once.
    procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
-                            Forward : Boolean; Whole : Boolean := False);
+                            Forward : Boolean; Whole : Boolean := False; Defer : Boolean := False);
    procedure Clear_Selection (S : in out Session);
    type Drag_Origin is record
       Spine : Types.Occurrence_ID := 1;
       First, Limit : Natural := 0;
    end record;
    procedure Drag_Page (S : in out Session; Font : in out Textrender.Renderer;
-                        Origin : Drag_Origin; Forward : Boolean);
+                        Origin : Drag_Origin; Forward : Boolean; Defer : Boolean := False);
    procedure Drag_To (S : in out Session; Origin : Drag_Origin; X, Y : Float; Page : Positive);
    function Covers (S : Session; M : Annotation; First, Limit : Natural) return Boolean;
-   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive);
+   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive;
+                           Defer : Boolean := False);
    procedure Start_Work (S, Candidate : in out Session);
    procedure Process (Candidate : in out Session; Font : in out Textrender.Renderer);
    procedure Collect (S, Candidate : in out Session);
@@ -104,7 +124,9 @@ package Books.Reader is
    procedure Annotate (S : in out Session; Note : String; Color : Tint; Is_Bookmark : Boolean := False);
    procedure Edit (S : in out Session; Index : Positive; Note : String; Color : Tint);
    procedure Remove (S : in out Session; Index : Positive);
-   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor);
+   --  Mark: the annotation jumped to, marked unresolved when its place cannot be found.
+   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor;
+                      Mark : Natural := 0; Defer : Boolean := False);
    procedure Restore (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor);
    --  Worker phase. The caller owns S exclusively until the result is handed back.
    procedure Prepare (S : in out Session; Path : String; Width, Height : Positive;
@@ -114,11 +136,13 @@ package Books.Reader is
    procedure Finish (S : in out Session; Font : in out Textrender.Renderer);
    procedure Open (S : in out Session; Path : String; Font : in out Textrender.Renderer; Width, Height : Positive);
    procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive);
-   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command);
-   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link);
+   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command;
+                      Defer : Boolean := False);
+   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;
+                     Defer : Boolean := False);
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0);
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
-                       Web_Address : out Ada.Strings.Unbounded.Unbounded_String);
+                       Web_Address : out Ada.Strings.Unbounded.Unbounded_String; Defer : Boolean := False);
    procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
                    Page_1, Page_2 : Natural := 0);
    function Selected_Text (S : Session) return String;

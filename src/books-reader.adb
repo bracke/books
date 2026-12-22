@@ -213,9 +213,14 @@ package body Books.Reader is
       S.Page := Layout.Page_At (S.Flow, Offset);
    end Visit;
 
-   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor) is
+   --  Moves to the route's chapter and settles there, or, deferred to another chapter, stages a Leap.
+   procedure Go (S : in out Session; Font : in out Textrender.Renderer; R : Route; Defer : Boolean);
+
+   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor;
+                      Mark : Natural := 0; Defer : Boolean := False) is
    begin
-      Visit (S, Font, (Value.Spine, Value.Offset), Remember => True, Logical => Value);
+      Go (S, Font, (Target => (Value.Spine, Value.Offset), Logical => Value, Remember => True,
+                    Then_Do => (if Mark = 0 then Plain else Show_Mark), Index => Mark, others => <>), Defer);
    end Jump_To;
 
    procedure Restore (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor) is
@@ -322,18 +327,14 @@ package body Books.Reader is
       end if;
    end Resize;
 
-   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command) is
+   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command;
+                      Defer : Boolean := False) is
       Old : constant Styles.Preferences := S.Options;
       Index : Integer := Positive (S.Doc.Occurrence);
-      procedure Jump (From, Into : in out Trail.Vector) is
-         Before : constant Location := Here (S);
+      procedure Jump (From : Trail.Vector; Step : Follow_Up) is
       begin
          if not From.Is_Empty then
-            Visit (S, Font, From.Last_Element);
-            if S.Notice = OK then
-               Push (Into, Before);
-               From.Delete_Last;
-            end if;
+            Go (S, Font, (Target => From.Last_Element, Then_Do => Step, others => <>), Defer);
          end if;
       end Jump;
    begin
@@ -352,15 +353,16 @@ package body Books.Reader is
                   Index := Index + (if Action in Next | Next_Chapter then 1 else -1);
                   exit when Index not in 1 .. S.Pub.Spine.Last_Index;
                   if S.Pub.Spine (Index).Linear then
-                     Visit (S, Font, (S.Pub.Spine (Index).ID, (if Action = Previous then Natural'Last else 0)));
+                     Go (S, Font, (Target => (S.Pub.Spine (Index).ID, (if Action = Previous then Natural'Last else 0)),
+                                   others => <>), Defer);
                      exit;
                   end if;
                end loop;
             end if;
          when First => S.Page := 1;
          when Last => S.Page := S.Flow.Pages;
-         when Back => Jump (S.Past, S.Future);
-         when Forward => Jump (S.Future, S.Past);
+         when Back => Jump (S.Past, Step_Back);
+         when Forward => Jump (S.Future, Step_Forward);
          when Bookmark =>
             if Mark_At_Page (S) /= 0 then
                Remove (S, Mark_At_Page (S));
@@ -370,10 +372,7 @@ package body Books.Reader is
          when Next_Mark =>
             if not S.Marks.Is_Empty then
                S.Current_Mark := S.Current_Mark mod S.Marks.Last_Index + 1;
-               Jump_To (S, Font, S.Marks.Element (S.Current_Mark).First);
-               if S.Notice /= OK then
-                  S.Marks (S.Current_Mark).Resolved := False;
-               end if;
+               Jump_To (S, Font, S.Marks.Element (S.Current_Mark).First, S.Current_Mark, Defer);
             end if;
          when Larger | Smaller | Reset | Toggle_Styles =>
             case Action is
@@ -389,10 +388,12 @@ package body Books.Reader is
       end case;
    end Execute;
 
-   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link) is
+   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;
+                     Defer : Boolean := False) is
    begin
       if Target.Accessible then
-         Visit (S, Font, (Target.Occurrence, 0), To_String (Target.Fragment), True);
+         Go (S, Font, (Target => (Target.Occurrence, 0), Fragment => Target.Fragment, Remember => True,
+                       others => <>), Defer);
       else
          S.Notice := Invalid_URI;
       end if;
@@ -405,7 +406,7 @@ package body Books.Reader is
    end Activate;
 
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
-                       Web_Address : out Unbounded_String) is
+                       Web_Address : out Unbounded_String; Defer : Boolean := False) is
       G : constant Natural := Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y);
       N : Natural;
    begin
@@ -426,7 +427,8 @@ package body Books.Reader is
          elsif Link.Reference.Valid then
             for C of S.Pub.Spine loop
                if S.Pub.Manifest (C.Reference).Path = Link.Reference.Path then
-                  Visit (S, Font, (C.ID, 0), To_String (Link.Reference.Fragment), True);
+                  Go (S, Font, (Target => (C.ID, 0), Fragment => Link.Reference.Fragment, Remember => True,
+                                others => <>), Defer);
                   return;
                end if;
             end loop;
@@ -494,8 +496,8 @@ package body Books.Reader is
       S.Page := Layout.Page_At (S.Flow, (if Target > Anchor then Target - 1 else Target));
    end Extend_Selection;
 
-   procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
-                            Forward : Boolean; Whole : Boolean := False) is
+   procedure Extend_Over (S : in out Session; Font : in out Textrender.Renderer;
+                          Forward, Whole, Defer : Boolean; Then_Do : Follow_Up) is
       ID : constant Positive := Positive (S.Doc.Occurrence);
       Next : Integer := ID;
       Anchor : Natural := (if S.Extending_Left then S.Selection_End else S.Selection_Start);
@@ -541,58 +543,125 @@ package body Books.Reader is
                                    Unbounded_Slice (S.Doc.Visible, A + 1, B)));
          end;
       end if;
-      Visit (S, Font, (Types.Occurrence_ID (Next), (if Forward then 0 else Natural'Last)));
-      if S.Notice /= OK then
-         return;
-      end if;
-      if Shrink then
-         declare
-            Part : constant Segment := Parts.Last_Element;
-            A : constant Integer := Locations.Resolve (S.Doc, Part.First);
-            B : constant Integer := Locations.Resolve (S.Doc, Part.Limit);
-         begin
-            if A < 0 or else B < A then
-               S.Notice := Invalid_URI;
-               return;
-            end if;
-            S.Selection_Start := A;
-            S.Selection_End := B;
-            S.Extending_Left := Forward;
-            Parts.Delete_Last;
-         end;
-      else
-         S.Selection_Start := (if Forward then 0 else Length (S.Doc.Visible));
-         S.Selection_End := S.Selection_Start;
-         S.Extending_Left := not Forward;
-      end if;
-      S.Completed.Move (Parts);
-      if Whole and then not Shrink then
-         S.Selection_Start := 0;
-         S.Selection_End := Length (S.Doc.Visible);
-         S.Page := (if Forward then S.Flow.Pages else 1);
-      elsif not Whole then
-         Extend_Selection (S, Forward);
-      end if;
+      Go (S, Font, (Target => (Types.Occurrence_ID (Next), (if Forward then 0 else Natural'Last)),
+                    Then_Do => Then_Do, Forward => Forward, Whole => Whole, Shrink => Shrink, Parts => Parts,
+                    others => <>), Defer);
+   end Extend_Over;
+
+   procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
+                            Forward : Boolean; Whole : Boolean := False; Defer : Boolean := False) is
+   begin
+      Extend_Over (S, Font, Forward, Whole, Defer, Extend);
    end Extend_Across;
 
    procedure Drag_Page (S : in out Session; Font : in out Textrender.Renderer;
-                        Origin : Drag_Origin; Forward : Boolean) is
-      From : constant Types.Occurrence_ID := S.Doc.Occurrence;
+                        Origin : Drag_Origin; Forward : Boolean; Defer : Boolean := False) is
    begin
       if (if Forward then S.Page < S.Flow.Pages else S.Page > 1) then
          Execute (S, Font, (if Forward then Next else Previous));
       else
-         if From = Origin.Spine then
+         if S.Doc.Occurrence = Origin.Spine then
             S.Selection_Start := Origin.First;
             S.Selection_End := Origin.Limit;
             S.Extending_Left := not Forward;
          end if;
-         Extend_Across (S, Font, Forward, Whole => True);
-         if From /= S.Doc.Occurrence then
-            S.Page := (if Forward then 1 else S.Flow.Pages);
-         end if;
+         Extend_Over (S, Font, Forward, True, Defer, Drag_Over);
       end if;
    end Drag_Page;
+
+   --  The rest of a move, once the route's chapter is current. Before is where the move started.
+   procedure Settle (S : in out Session; Before : Location; R : in out Route) is
+      procedure Step (From, Into : in out Trail.Vector) is
+      begin
+         if not From.Is_Empty and then From.Last_Element = R.Target then
+            From.Delete_Last;
+         end if;
+         Push (Into, Before);
+      end Step;
+   begin
+      if R.Remember then
+         Push (S.Past, Before);
+         S.Future.Clear;
+      end if;
+      case R.Then_Do is
+         when Plain | Show_Mark => null;
+         when Step_Back => Step (S.Past, S.Future);
+         when Step_Forward => Step (S.Future, S.Past);
+         when Show_Match =>
+            S.Match := R.Target.Offset;
+            S.Match_End := R.Index;
+            S.Wrapped := False;
+         when Show_Page => S.Page := R.Index;
+         when Extend | Drag_Over =>
+            if R.Shrink then
+               declare
+                  Part : constant Segment := R.Parts.Last_Element;
+                  A : constant Integer := Locations.Resolve (S.Doc, Part.First);
+                  B : constant Integer := Locations.Resolve (S.Doc, Part.Limit);
+               begin
+                  if A < 0 or else B < A then
+                     S.Notice := Invalid_URI;
+                  else
+                     S.Selection_Start := A;
+                     S.Selection_End := B;
+                     S.Extending_Left := R.Forward;
+                     R.Parts.Delete_Last;
+                  end if;
+               end;
+            else
+               S.Selection_Start := (if R.Forward then 0 else Length (S.Doc.Visible));
+               S.Selection_End := S.Selection_Start;
+               S.Extending_Left := not R.Forward;
+            end if;
+            if S.Notice = OK then
+               S.Completed.Move (R.Parts);
+               if R.Whole and then not R.Shrink then
+                  S.Selection_Start := 0;
+                  S.Selection_End := Length (S.Doc.Visible);
+                  S.Page := (if R.Forward then S.Flow.Pages else 1);
+               elsif not R.Whole then
+                  Extend_Selection (S, R.Forward);
+               end if;
+            end if;
+            if R.Then_Do = Drag_Over then
+               S.Page := (if R.Forward then 1 else S.Flow.Pages);
+            end if;
+      end case;
+   end Settle;
+
+   --  A move whose place could not be found.
+   procedure Miss (S : in out Session; R : Route) is
+   begin
+      if R.Then_Do = Show_Mark and then R.Index in 1 .. S.Marks.Last_Index then
+         S.Marks (R.Index).Resolved := False;
+      end if;
+   end Miss;
+
+   procedure Go (S : in out Session; Font : in out Textrender.Renderer; R : Route; Defer : Boolean) is
+      Before : constant Location := Here (S);
+      Way : Route := R;
+   begin
+      S.Notice := OK;
+      if Defer and then R.Target.Spine /= S.Doc.Occurrence then
+         --  Asking again for the move already on its way, as an edge drag does on every event, keeps it.
+         if S.Pending /= Leap or else S.Way.Target /= R.Target or else S.Way.Then_Do /= R.Then_Do then
+            S.Way := R;
+            S.Pending := Leap;
+            S.Queued := True;
+         end if;
+         return;
+      elsif Defer and then S.Pending in Turn | Leap then
+         --  This move replaces a chapter change still on its way: its result is dropped when it arrives.
+         S.Pending := Idle;
+      end if;
+      Visit (S, Font, R.Target, To_String (R.Fragment), Logical => R.Logical);
+      if S.Notice = OK then
+         Settle (S, Before, Way);
+      else
+         Miss (S, R);
+      end if;
+   end Go;
+
 
    procedure Drag_To (S : in out Session; Origin : Drag_Origin; X, Y : Float; Page : Positive) is
       Hit : constant Natural := Layout.Hit (S.Flow, Page, X, Y);
@@ -740,19 +809,12 @@ package body Books.Reader is
       when Full => S.Truncated := True;
    end Gather;
 
-   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive) is
+   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive;
+                           Defer : Boolean := False) is
    begin
       if Index <= S.Matches.Last_Index then
-         declare
-            Item : constant Result_Item := S.Matches.Element (Index);
-         begin
-            Visit (S, Font, Item.Position, Remember => True);
-            if S.Notice = OK then
-               S.Match := Item.Position.Offset;
-               S.Match_End := Item.Limit;
-               S.Wrapped := False;
-            end if;
-         end;
+         Go (S, Font, (Target => S.Matches (Index).Position, Remember => True, Then_Do => Show_Match,
+                       Index => S.Matches (Index).Limit, others => <>), Defer);
       end if;
    end Go_To_Result;
 
@@ -765,16 +827,15 @@ package body Books.Reader is
       return S.Page_Totals (Index) - S.Flow.Pages + S.Page;
    end Book_Page;
 
-   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural) is
+   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural;
+                         Defer : Boolean := False) is
       Previous : Natural := 0;
    begin
       if Page > 0 then
          for I in 1 .. S.Page_Totals.Last_Index loop
             if Page <= S.Page_Totals (I) then
-               Visit (S, Font, (Types.Occurrence_ID (I), 0), Remember => True);
-               if S.Notice = OK then
-                  S.Page := Page - Previous;
-               end if;
+               Go (S, Font, (Target => (Types.Occurrence_ID (I), 0), Remember => True, Then_Do => Show_Page,
+                             Index => Page - Previous, others => <>), Defer);
                return;
             end if;
             Previous := S.Page_Totals (I);
@@ -820,6 +881,7 @@ package body Books.Reader is
       Candidate.Request := S.Request;
       Candidate.Origin := Here (S);
       Candidate.Destination := S.Destination;
+      Candidate.Way := (S.Way with delta Parts => Segments.Empty_Vector);
       Candidate.Target_Options := S.Target_Options;
       Candidate.Pending := S.Pending;
       Candidate.Pub := S.Pub;
@@ -844,6 +906,9 @@ package body Books.Reader is
       case Candidate.Pending is
          when Turn =>
             Visit (Candidate, Font, Candidate.Destination, Reload => True);
+         when Leap =>
+            Visit (Candidate, Font, Candidate.Way.Target, To_String (Candidate.Way.Fragment), Reload => True,
+                   Logical => Candidate.Way.Logical);
          when Restyle =>
             Candidate.Options := Candidate.Target_Options;
             Candidate.Options.Width := Candidate.Target_Width;
@@ -889,11 +954,13 @@ package body Books.Reader is
          S.Match := 0;
          S.Match_End := 0;
       elsif S.Notice = OK then
-         if Candidate.Doc.Occurrence /= S.Doc.Occurrence and then Candidate.Pending /= Turn then
+         if Candidate.Doc.Occurrence /= S.Doc.Occurrence and then Candidate.Pending not in Turn | Leap then
             Push (S.Past, Candidate.Origin);
             S.Future.Clear;
          end if;
-         if Candidate.Pending in Paginate | Restyle | Turn or else Candidate.Doc.Occurrence /= S.Doc.Occurrence then
+         if Candidate.Pending in Paginate | Restyle | Turn | Leap
+           or else Candidate.Doc.Occurrence /= S.Doc.Occurrence
+         then
             if Candidate.Pending in Paginate | Restyle then
                S.Page_Totals.Clear;
             end if;
@@ -914,6 +981,12 @@ package body Books.Reader is
          end if;
          S.Match := Candidate.Match;
          S.Match_End := Candidate.Match_End;
+         if Candidate.Pending = Leap then
+            --  S.Way is still this move's route: a newer one would have cancelled it.
+            Settle (S, Candidate.Origin, S.Way);
+         end if;
+      elsif Candidate.Pending = Leap then
+         Miss (S, S.Way);
       end if;
    end Collect;
 end Books.Reader;

@@ -366,7 +366,7 @@ package body Books.Desktop is
                         if I = V.Current then
                            V.Scroll := 0;
                            if Tabs (I).Notice = OK and then Finished.Pending in Reader.Look_Up | Reader.Turn
-                             | Reader.Restyle and then not Finished.Stop.Requested
+                             | Reader.Restyle | Reader.Leap and then not Finished.Stop.Requested
                            then
                               Changed;
                            elsif Finished.Pending = Reader.Count_Pages and then not Finished.Stop.Requested
@@ -579,7 +579,8 @@ package body Books.Desktop is
          Draw (Active, V, Font, Batch);
       end Render;
 
-      procedure Dispatch (E : Event) is
+      procedure Dispatch (E : Event);
+      procedure Handle (E : Event) is
          S : constant Tab := Active;
          Key : constant K.Key := E.Key;
          use type Settings.Action;
@@ -677,12 +678,12 @@ package body Books.Desktop is
                      V.Scroll := V.Scroll + Step;
                      if V.Scroll >= Height (V) then
                         V.Scroll := V.Scroll - Height (V);
-                        Reader.Execute (S.all, Font, C);
+                        Reader.Execute (S.all, Font, C, Defer => True);
                      end if;
                   elsif C = Reader.Previous and then V.Scroll > 0 then
                      V.Scroll := Integer'Max (0, V.Scroll - Step);
                   else
-                     Reader.Execute (S.all, Font, C);
+                     Reader.Execute (S.all, Font, C, Defer => True);
                      V.Scroll := (if C = Reader.Previous and then Reader.Here (S.all) /= Before
                                   then Height (V) - Step else 0);
                   end if;
@@ -692,9 +693,9 @@ package body Books.Desktop is
                if Two (V) and then ((C = Reader.Next and then S.Page < S.Flow.Pages)
                  or else (C = Reader.Previous and then S.Page > 2))
                then
-                  Reader.Execute (S.all, Font, C);
+                  Reader.Execute (S.all, Font, C, Defer => True);
                end if;
-               Reader.Execute (S.all, Font, C);
+               Reader.Execute (S.all, Font, C, Defer => True);
             end if;
             Changed (C = Reader.Bookmark);
          end Do_Action;
@@ -832,7 +833,7 @@ package body Books.Desktop is
                elsif Key = K.Up and then V.Selected > 1 then
                   V.Selected := V.Selected - 1;
                elsif Key = K.Enter then
-                  Reader.Go_To_Result (S.all, Font, V.Selected);
+                  Reader.Go_To_Result (S.all, Font, V.Selected, Defer => True);
                   V.Input := Reading;
                   V.Scroll := 0;
                   Changed;
@@ -863,7 +864,7 @@ package body Books.Desktop is
                      then
                         V.Miss := True;
                      else
-                        Reader.Go_To_Page (S.all, Font, Positive'Value (Number));
+                        Reader.Go_To_Page (S.all, Font, Positive'Value (Number), Defer => True);
                         V.Scroll := 0;
                         V.Input := Reading;
                         Changed;
@@ -1042,7 +1043,7 @@ package body Books.Desktop is
                         end if;
                         if Drag_Tab = V.Current and then Drag_Tab /= 0 then
                            if not E.Last_Drag then
-                              Reader.Drag_Page (S.all, Font, Drag_Start, Key = K.Down);
+                              Reader.Drag_Page (S.all, Font, Drag_Start, Key = K.Down, Defer => True);
                               V.Scroll := 0;
                            end if;
                            Locate (V, S.all, BX, BY, B);
@@ -1095,7 +1096,7 @@ package body Books.Desktop is
                      Locate (V, S.all, BX, BY, B);
                      if abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
                         Reader.Clear_Selection (S.all);
-                        Reader.Activate (S.all, Font, BX, BY, B, Address);
+                        Reader.Activate (S.all, Font, BX, BY, B, Address, Defer => True);
                         if Length (Address) > 0 then
                            Prompt (Confirm_Web);
                            V.Buffer := Address;
@@ -1157,10 +1158,7 @@ package body Books.Desktop is
                V.Selected := V.Selected + 1;
             elsif V.Selected <= S.Marks.Last_Index then
                if Key = K.Enter then
-                  Reader.Jump_To (S.all, Font, S.Marks.Element (V.Selected).First);
-                  if S.Notice /= OK then
-                     S.Marks (V.Selected).Resolved := False;
-                  end if;
+                  Reader.Jump_To (S.all, Font, S.Marks.Element (V.Selected).First, V.Selected, Defer => True);
                   Changed;
                elsif Key = K.Delete then
                   Reader.Remove (S.all, V.Selected);
@@ -1182,7 +1180,7 @@ package body Books.Desktop is
                   V.Section := Navigation.Section'Val ((Navigation.Section'Pos (V.Section) + 1) mod 3);
                   V.Selected := 1;
                elsif Key = K.Enter and then V.Selected <= List.Last_Index then
-                  Reader.Follow (S.all, Font, List.Element (V.Selected));
+                  Reader.Follow (S.all, Font, List.Element (V.Selected), Defer => True);
                   Changed;
                elsif Key = K.Down and then V.Selected < List.Last_Index then
                   V.Selected := V.Selected + 1;
@@ -1195,7 +1193,7 @@ package body Books.Desktop is
          elsif E.Shift and then Key in K.Left | K.Right | K.Page_Up | K.Page_Down then
             Reader.Extend_Across (S.all, Font,
               (if Key in K.Left | K.Right then (Key = K.Right) xor S.Pub.RTL else Key = K.Page_Down),
-              Whole => Key in K.Page_Up | K.Page_Down);
+              Whole => Key in K.Page_Up | K.Page_Down, Defer => True);
             V.Scroll := 0;
             Changed;
          elsif E.Primary then
@@ -1229,6 +1227,16 @@ package body Books.Desktop is
                when K.P => Do_Action (Reader.Toggle_Styles);
                when others => null;
             end case;
+         end if;
+      end Handle;
+
+      --  A move to another chapter that an event staged runs on the loader, so the window stays live.
+      procedure Dispatch (E : Event) is
+      begin
+         Handle (E);
+         if Active /= null and then Active.Queued then
+            Active.Queued := False;
+            Queue_Operation (Reader.Leap);
          end if;
       end Dispatch;
 

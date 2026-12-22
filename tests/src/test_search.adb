@@ -140,6 +140,99 @@ begin
          Books.Reader.Execute (S, Font, Books.Reader.Next_Chapter);
       end;
    end;
+   --  Deferred moves to another chapter stage a Leap, run it as the desktop's loader does, and settle on arrival.
+   declare
+      use type Books.Reader.Operation;
+      use type Ada.Strings.Unbounded.Unbounded_String;
+      procedure Land (Expect : Boolean := True) is
+         Candidate : Books.Reader.Session;
+      begin
+         Assert (S.Pending = Books.Reader.Leap and then S.Queued = Expect, "staged leap");
+         S.Queued := False;
+         Books.Reader.Start_Work (S, Candidate);
+         Books.Reader.Process (Candidate, Font);
+         Books.Reader.Collect (S, Candidate);
+         Assert (S.Pending = Books.Reader.Idle and then Books.Containers.Ready (S.Book), "leap collected");
+      end Land;
+      Link : constant Books.Reader.Location := (1, 0);
+      Stale : Books.Reader.Session;
+   begin
+      Books.Reader.Open (S, File, Font, 400, 300);
+      Books.Reader.Follow (S, Font, (Occurrence => 3, Accessible => True, others => <>), Defer => True);
+      Assert (S.Doc.Occurrence = 1 and then S.Past.Is_Empty and then S.Notice = OK, "deferred link keeps the page");
+      Land;
+      Assert (S.Notice = OK and then S.Doc.Occurrence = 3 and then S.Past.Last_Index = 1
+              and then S.Past (1).Spine = Link.Spine, "link lands and records history");
+      Books.Reader.Execute (S, Font, Books.Reader.Back, Defer => True);
+      S.Queued := False;
+      Books.Reader.Execute (S, Font, Books.Reader.Back, Defer => True);
+      Assert (not S.Queued and then S.Doc.Occurrence = 3, "repeating a staged move keeps it on its way");
+      Land (Expect => False);
+      Assert (S.Doc.Occurrence = 1 and then S.Past.Is_Empty and then S.Future.Last_Index = 1, "back");
+      Books.Reader.Execute (S, Font, Books.Reader.Forward, Defer => True);
+      Land;
+      Assert (S.Doc.Occurrence = 3 and then S.Past.Last_Index = 1 and then S.Future.Is_Empty, "forward");
+      Books.Reader.Follow (S, Font, (Occurrence => 3, Accessible => True, others => <>), Defer => True);
+      Assert (S.Pending = Books.Reader.Idle and then not S.Queued and then S.Past.Last_Index = 2,
+              "a move inside the chapter runs at once");
+      Books.Reader.Follow (S, Font, (Occurrence => 1, Accessible => True, others => <>), Defer => True);
+      S.Queued := False;
+      Books.Reader.Start_Work (S, Stale);
+      Books.Reader.Follow (S, Font, (Occurrence => 3, Accessible => True, others => <>), Defer => True);
+      Books.Reader.Process (Stale, Font);
+      Books.Reader.Collect (S, Stale);
+      Assert (S.Doc.Occurrence = 3 and then S.Past.Last_Index = 3 and then Books.Containers.Ready (S.Book),
+              "a later move drops the leap still on its way");
+      S.Pending := Books.Reader.List_Matches;
+      S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("one two");
+      declare
+         Listed : Books.Reader.Session;
+      begin
+         Books.Reader.Start_Work (S, Listed);
+         Books.Reader.Process (Listed, Font);
+         Books.Reader.Collect (S, Listed);
+      end;
+      Books.Reader.Go_To_Result (S, Font, 1, Defer => True);
+      Assert (S.Match_End = 0, "deferred result shows no match yet");
+      Land;
+      Assert (S.Doc.Occurrence = 1 and then S.Match = 0 and then S.Match_End = 7, "deferred result");
+      S.Pending := Books.Reader.Count_Pages;
+      declare
+         Counted : Books.Reader.Session;
+      begin
+         Books.Reader.Start_Work (S, Counted);
+         Books.Reader.Process (Counted, Font);
+         Books.Reader.Collect (S, Counted);
+      end;
+      Books.Reader.Go_To_Page (S, Font, 2, Defer => True);
+      Land;
+      Assert (S.Doc.Occurrence = 3 and then Books.Reader.Book_Page (S) = 2, "deferred page number");
+      declare
+         M : Books.Reader.Annotation;
+      begin
+         M.First := (Spine => 1, Path => Ada.Strings.Unbounded.To_Unbounded_String ("/missing"), others => <>);
+         M.Limit := M.First;
+         M.Is_Bookmark := True;
+         S.Marks.Append (M);
+         Books.Reader.Jump_To (S, Font, M.First, S.Marks.Last_Index, Defer => True);
+         Land;
+         Assert (S.Notice = Invalid_URI and then S.Doc.Occurrence = 3 and then not S.Marks.Last_Element.Resolved,
+                 "a deferred mark that cannot be found is marked unresolved");
+      end;
+      Books.Reader.Clear_Selection (S);
+      S.Selection_End := 3;
+      S.Extending_Left := True;
+      Books.Reader.Extend_Across (S, Font, False, Whole => True, Defer => True);
+      Assert (S.Doc.Occurrence = 3 and then S.Completed.Is_Empty, "deferred extension waits");
+      Land;
+      Assert (S.Doc.Occurrence = 1 and then S.Completed.Last_Index = 1 and then S.Selection_Start = 0
+              and then S.Selection_End = Ada.Strings.Unbounded.Length (S.Doc.Visible)
+              and then S.Completed (1).Content = "one", "deferred selection across chapters");
+      Books.Reader.Clear_Selection (S);
+      Books.Reader.Drag_Page (S, Font, (1, 0, 3), Forward => True, Defer => True);
+      Land;
+      Assert (S.Doc.Occurrence = 3 and then S.Page = 1 and then S.Completed.Last_Index = 1, "deferred drag turn");
+   end;
    Ada.Directories.Delete_File (File);
    Assert (not Books.Reader.Find (S, Font, "missing") and then S.Notice = Source_Changed, "interrupted scan");
 end Test_Search;
