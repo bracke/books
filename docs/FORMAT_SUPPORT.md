@@ -41,8 +41,11 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   'mkmk' (mark-to-mark) anchors take no width and sit on their base, or on the previous mark,
   at the font's offset. Marks the font does not attach keep their own advance.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
-  and Guikit bidi ordering. In paragraphs without bidi layout, runs of ASCII letters
-  in one node of the bundled face use Latin liga in chunks of up to 256 letters.
+  and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
+  with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are
+  shaped with the face's liga, clig and rlig ligatures under that script's OpenType record (or
+  DFLT), in chunks of up to 256 letters. Right-to-left scripts take their joining and lam-alef
+  forms from Guikit's presentation forms instead.
   Selection and wrapping preserve each substituted glyph's full source range. Advanced script
   shaping and full clipping remain open. Spreads pair adjacent pages within one chapter,
   reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta within a chapter and moves to the adjacent chapter at its boundary.

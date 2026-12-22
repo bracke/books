@@ -12,7 +12,7 @@ messages, textrender, shaping, guikit, a11ykit, humanize, hostkit, imagelib, gif
 development libraries. The tools also need project_tools. The test crate uses
 AUnit 26. Alire needs writable build directories for its dependencies.
 
-Books needs Archive at eaa80f9 or later and Shaping at 8b89dc4 or later.
+Books needs Archive at eaa80f9 or later, Shaping at 9f39744 or later and Textrender at e7b8c09 or later.
 
 ```
 alr -n update

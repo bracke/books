@@ -183,6 +183,19 @@ begin
       Assert (abs (S.Flow.Items (I).X - (S.Flow.Items (I - 1).X + S.Flow.Items (I - 1).Advance)) < 0.01,
               "kerned glyphs stay contiguous");
    end loop;
+   --  Runs of letters are shaped by script: Greek and Cyrillic neighbours
+   --  split the run, the Latin ffi between them still ligates, and accented
+   --  Latin letters join the Latin run without breaking it.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#3B1#) & "ffi"
+     & Guikit.Utf8.Encode (16#451#) & "</p><p>" & Guikit.Utf8.Encode (16#E9#) & "ffi</p></body></html>"));
+   Open (S, File, Font, 600, 400);
+   Assert (S.Status = OK and then S.Flow.Items.Last_Index = 5
+           and then S.Flow.Items (1).Codepoint = 16#3B1# and then S.Flow.Items (1).Glyph_Index = 0
+           and then S.Flow.Items (2).Glyph_Index /= 0 and then S.Flow.Items (2).Limit - S.Flow.Items (2).First = 3
+           and then S.Flow.Items (3).Codepoint = 16#451# and then S.Flow.Items (4).Codepoint = 16#E9#
+           and then S.Flow.Items (5).Glyph_Index = S.Flow.Items (2).Glyph_Index,
+           "script runs" & S.Flow.Items.Last_Index'Image);
    --  A ligature glyph kerns with its neighbours by glyph index, after
    --  substitution: a letter the font kerns against f takes the font's pair
    --  with the ffi ligature instead (none in DejaVu Sans), and with f alone

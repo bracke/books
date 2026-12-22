@@ -25,6 +25,7 @@ package body Books.Layout is
    use type Textrender.Status_Code;
    use type Documents.Role;
    use type Limits.Size;
+   use type Shaping.Scripts.Script_ID, Shaping.Glyph_ID;
    package Seg renames I18N.Segmentation;
    type Cluster is record
       First, Limit, Node : Natural;
@@ -60,21 +61,31 @@ package body Books.Layout is
        Shaping.Tags.Feature_Tag (Shaping.Tags.Make ('l', 'i', 'g', 'a')), 1, Settings));
 
    --  Shaping asks its font service for every component of each candidate.
-   --  The bundled face never changes, so resolve its Latin alphabet once.
-   type Alphabet is array (Character range 'A' .. 'z') of Shaping.Glyph_ID;
+   --  The bundled face never changes, so resolve the letters it shapes once:
+   --  Latin with its supplements and extensions, Greek and Cyrillic.
+   Last_Letter : constant := 16#52F#;
+   type Alphabet is array (0 .. Last_Letter) of Shaping.Glyph_ID;
    type Latin_Service is new Shaping.Fonts.Font_Service with record
       IDs : Alphabet := [others => 0];
    end record;
+
+   --  The script a letter the bundled face shapes belongs to.
+   function Script_Of (C : Natural) return Shaping.Scripts.Script_ID is
+     (case C is
+         when 16#41# .. 16#5A# | 16#61# .. 16#7A# | 16#C0# .. 16#D6# | 16#D8# .. 16#F6# | 16#F8# .. 16#24F# =>
+            Shaping.Scripts.Latin_Script,
+         when 16#370# .. 16#3FF# => Shaping.Scripts.Greek_Script,
+         when 16#400# .. Last_Letter => Shaping.Scripts.Cyrillic_Script,
+         when others => Shaping.Scripts.Unknown_Script);
 
    overriding function Nominal_Glyph
      (Service : Latin_Service; Value : Shaping.Code_Point; Glyph : out Shaping.Glyph_ID)
       return Shaping.Fonts.Mapping_Status
    is
-      use type Shaping.Glyph_ID;
    begin
       Glyph := 0;
-      if Value in Character'Pos ('A') .. Character'Pos ('z') then
-         Glyph := Service.IDs (Character'Val (Value));
+      if Natural (Value) <= Last_Letter then
+         Glyph := Service.IDs (Natural (Value));
       end if;
       return (if Glyph = 0 then Shaping.Fonts.Unsupported_Mapping else Shaping.Fonts.Mapped);
    end Nominal_Glyph;
@@ -86,8 +97,14 @@ package body Books.Layout is
    begin
       if Can_Shape then
          for C in Alphabet'Range loop
-            if Shaping.Fonts.Map_Nominal_Glyph (Source, Character'Pos (C), Service.IDs (C)) /= Shaping.Fonts.Mapped then
-               return Source;
+            if Script_Of (C) /= Shaping.Scripts.Unknown_Script
+              and then Shaping.Fonts.Map_Nominal_Glyph (Source, Shaping.Code_Point (C), Service.IDs (C))
+                /= Shaping.Fonts.Mapped
+            then
+               if C in 16#41# .. 16#7A# then
+                  return Source;
+               end if;
+               Service.IDs (C) := 0;
             end if;
          end loop;
       end if;
@@ -312,17 +329,29 @@ package body Books.Layout is
          Column_Size : Float := 0.0;
          Initial_Row : constant Positive := Result.Rows.Last_Index + 1;
 
-         --  Compact same-node ASCII runs in place. A font substitution changes
-         --  only the displayed glyph and its geometry, never the source bytes.
+         --  Compact same-node runs of letters of one script in place. A font
+         --  substitution changes only the displayed glyph and its geometry,
+         --  never the source bytes.
          procedure Shape_Runs is
             Input, Output : Positive := 1;
             Workspace : Shaping.Buffers.Shape_Workspace;
             Glyphs : Shaping.Shape_Results.Glyph_Array (1 .. 256);
             Count : Natural;
 
-            function Latin (P : Cluster) return Boolean is
-              (P.Limit = P.First + 1 and then Text (P.Limit) in 'a' .. 'z' | 'A' .. 'Z'
-               and then Doc.Info (P.Node).Face = 0);
+            --  The script of a cluster that is one letter the bundled face shapes.
+            function Script (P : Cluster) return Shaping.Scripts.Script_ID is
+               Pos : Integer := P.First + 1;
+               C : Natural;
+            begin
+               if Doc.Info (P.Node).Face /= 0 then
+                  return Shaping.Scripts.Unknown_Script;
+               end if;
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+               return (if Pos /= P.Limit + 1 or else C > Last_Letter or else Service.IDs (C) = 0
+                       then Shaping.Scripts.Unknown_Script else Script_Of (C));
+            end Script;
+
+            function Latin (P : Cluster) return Boolean is (Script (P) /= Shaping.Scripts.Unknown_Script);
 
             procedure Emit (Part : Cluster) is
             begin
@@ -340,7 +369,8 @@ package body Books.Layout is
                begin
                   if Latin (Head) then
                      while Finish < Points.Last_Index and then Finish - Input < 255
-                       and then Points (Finish + 1).Node = Head.Node and then Latin (Points (Finish + 1))
+                       and then Points (Finish + 1).Node = Head.Node
+                       and then Script (Points (Finish + 1)) = Script (Head)
                      loop
                         Finish := Finish + 1;
                      end loop;
@@ -349,14 +379,14 @@ package body Books.Layout is
                      Emit (Head);
                   else
                      declare
-                        Run : aliased Shaping.Byte_Array := [1 .. Finish - Input + 1 => 0];
+                        Run : aliased Shaping.Byte_Array := [1 .. Points (Finish).Limit - Head.First => 0];
                      begin
                         for K in Run'Range loop
                            Run (K) := Character'Pos (Text (Head.First + K));
                         end loop;
                         if Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
                           (Latin_Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
-                           (Script => Shaping.Scripts.Latin_Script, others => <>), Settings,
+                           (Script => Script (Head), others => <>), Settings,
                            Shaping.Shaping.Defaults, Workspace, Glyphs, Count, Compute_Advances => False))
                         then
                            for I in 1 .. Count loop
@@ -370,8 +400,7 @@ package body Books.Layout is
                                     Part.Limit := Points (B).Limit;
                                     Part.Allowed := Points (B).Allowed;
                                     Part.Glyph_Index := Natural (Glyphs (I).ID);
-                                    Part.Advance := Advance
-                                      (Character'Pos (Text (Part.First + 1)), Part.Node, Part.Glyph_Index);
+                                    Part.Advance := Advance (0, Part.Node, Part.Glyph_Index);
                                  end if;
                                  Emit (Part);
                               end;
