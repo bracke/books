@@ -489,6 +489,19 @@ begin
       end;
       V.Display := Single;
       V.Scroll := 0;
+      --  A background reflow hands the boxes back with the rows.
+      declare
+         Worker : Books.Reader.Session;
+      begin
+         S.Pending := Books.Reader.Paginate;
+         S.Target_Width := 200;
+         S.Target_Height := 600;
+         Books.Reader.Start_Work (S, Worker);
+         Books.Reader.Process (Worker, Font);
+         Books.Reader.Collect (S, Worker);
+         Assert (S.Flow.Decorations.Last_Index = 1 and then S.Flow.Decorations (1).Width = 200.0
+                 and then S.Flow.Decorations (1).Last_Row <= S.Flow.Rows.Last_Index, "reflowed boxes");
+      end;
    end;
    --  Spanning cells: a rowspan covers its column in the next row, whose
    --  cells move past it, and a cell spanning every column fits text wider

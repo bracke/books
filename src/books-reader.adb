@@ -203,6 +203,7 @@ package body Books.Reader is
          Resolve_Marks (S);
          S.Flow.Items.Move (Flow.Items);
          S.Flow.Rows.Move (Flow.Rows);
+         S.Flow.Decorations.Move (Flow.Decorations);
          S.Flow.Pages := Flow.Pages;
          S.Flow.Reservation := Flow.Reservation;
       end if;
@@ -971,6 +972,7 @@ package body Books.Reader is
             Resolve_Marks (S);
             S.Flow.Items.Move (Candidate.Flow.Items);
             S.Flow.Rows.Move (Candidate.Flow.Rows);
+            S.Flow.Decorations.Move (Candidate.Flow.Decorations);
             S.Flow.Pages := Candidate.Flow.Pages;
             S.Flow.Reservation := Candidate.Flow.Reservation;
             S.Options := Candidate.Options;
