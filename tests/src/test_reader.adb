@@ -390,6 +390,52 @@ begin
       Draw (S'Access, V, Font, Batch);
       Assert (Batch.Glyph_Vertex_Count > 0, "fallback glyph drawn");
    end if;
+   --  Devanagari from a host fallback font is shaped in that font: the vowel
+   --  sign i is written after ka and drawn before it, one cluster of both.
+   if Font.Can_Draw (16#915#) and then Font.Font_Index_For (16#915#) > 0 then
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#915#)
+        & Guikit.Utf8.Encode (16#93F#) & " x</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index >= 4, "Devanagari laid out" & S.Status'Image);
+      declare
+         Source : constant Natural := Font.Font_Index_For (16#915#);
+         First : Books.Layout.Glyph renames S.Flow.Items (1);
+         Second : Books.Layout.Glyph renames S.Flow.Items (2);
+      begin
+         Assert (First.Font_Index = Source and then Second.Font_Index = Source
+                 and then Second.Glyph_Index = Font.Glyph_Index_For (16#915#)
+                 and then First.Glyph_Index /= Second.Glyph_Index,
+                 "vowel sign i drawn before ka in the fallback font" & First.Glyph_Index'Image
+                 & Second.Glyph_Index'Image & Font.Glyph_Index_For (16#915#)'Image);
+         Assert (First.First = 0 and then First.Limit = 6 and then Second.First = 0 and then Second.Limit = 6,
+                 "one cluster for the syllable");
+         Assert (First.X < Second.X, "the vowel sign stands left of ka");
+      end;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Batch.Glyph_Vertex_Count > 0, "Devanagari drawn");
+      --  The anusvara over ka sits where the font's abvm anchors put it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#915#)
+        & Guikit.Utf8.Encode (16#902#) & "</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index = 2,
+              "ka anusvara laid out" & S.Flow.Items.Last_Index'Image);
+      declare
+         Ka : Books.Layout.Glyph renames S.Flow.Items (1);
+         Mark : Books.Layout.Glyph renames S.Flow.Items (2);
+         Scale : constant Float := S.Doc.Info (Ka.Node).Style.Size / Float (Books.Layout.Raster_Size);
+         Found : Boolean;
+         DX, DY : Float;
+      begin
+         Font.Mark_Offset (Ka.Glyph_Index, Mark.Glyph_Index, Textrender.Mark_To_Base, Found, DX, DY, Ka.Font_Index);
+         if Found then
+            Assert (Mark.Advance = 0.0 and then Mark.X > Ka.X and then Mark.X < Ka.X + Ka.Advance
+                    and then abs (Mark.X - Ka.X - DX * Scale) < 0.01,
+                    "anusvara on its anchor over ka" & Mark.X'Image & Ka.X'Image & Ka.Advance'Image);
+         end if;
+      end;
+   end if;
    Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>top</p>"
      & "<p style='break-inside:avoid'>aaa aaa aaa</p></body></html>"));

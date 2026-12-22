@@ -5,12 +5,14 @@ with Shaping.Buffers;
 with Shaping.Faces;
 with Shaping.Features;
 with Shaping.Fonts;
+with Shaping.Indic;
 with Shaping.Results;
 with Shaping.Scripts;
 with Shaping.Shape_Results;
 with Shaping.Shaping;
 with Shaping.Tags;
 with Shaping.Text;
+with Textrender.Fonts;
 with Books.Limits;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Guikit.Bidi;
@@ -33,8 +35,12 @@ package body Books.Layout is
       Allowed : Boolean;
       Glyph_Index : Natural;
       Tail : Natural := 0;  --  The last codepoint that takes space: the left of a kerned pair.
+      --  An Indic syllable shaped into Shaped_Count glyphs of font Font_Index
+      --  of the chain, from Shaped_First in the paragraph's shaped glyphs.
+      Shaped_First, Shaped_Count, Font_Index : Natural := 0;
    end record;
    package Clusters is new Ada.Containers.Vectors (Positive, Cluster);
+   package Glyph_Lists is new Ada.Containers.Vectors (Positive, Natural);
    Overflow, Missing_Font, Cancel : exception;
 
    --  The face borrows immutable bytes for the lifetime of the program. Copies
@@ -111,6 +117,78 @@ package body Books.Layout is
       return Shaping.Fonts.With_Service (Source, Service'Access);
    end Prepare_Font;
    Latin_Font : constant Shaping.Fonts.Font := Prepare_Font;
+
+   --  Shaping fonts for the host's fallback faces Indic text is drawn with,
+   --  by font path. Their bytes stay for the program's lifetime, as the
+   --  bundled face's do, so the borrowed faces copy cheaply.
+   type Indic_Bytes is access Shaping.Byte_Array;
+   Max_Indic_Faces : constant := 16;
+   type Indic_Face is record
+      Path : Unbounded_String;
+      Font : Shaping.Fonts.Font;
+      Valid : Boolean := False;
+   end record;
+   type Indic_Face_Array is array (1 .. Max_Indic_Faces) of Indic_Face;
+   protected Indic_Faces is
+      function Find (Path : String; Found : out Boolean) return Indic_Face;
+      procedure Add (Item : Indic_Face);
+   private
+      Items : Indic_Face_Array;
+      Count : Natural := 0;
+   end Indic_Faces;
+
+   protected body Indic_Faces is
+      function Find (Path : String; Found : out Boolean) return Indic_Face is
+      begin
+         for I in 1 .. Count loop
+            if Items (I).Path = Path then
+               Found := True;
+               return Items (I);
+            end if;
+         end loop;
+         Found := False;
+         return (others => <>);
+      end Find;
+
+      procedure Add (Item : Indic_Face) is
+      begin
+         if Count < Max_Indic_Faces and then (for all I in 1 .. Count => Items (I).Path /= Item.Path) then
+            Count := Count + 1;
+            Items (Count) := Item;
+         end if;
+      end Add;
+   end Indic_Faces;
+
+   --  The shaping font of a font path, read once; invalid when it cannot be read.
+   function Indic_Font (Path : String) return Indic_Face is
+      Found : Boolean;
+      Result : Indic_Face := Indic_Faces.Find (Path, Found);
+   begin
+      if Found or else Path = "" then
+         return Result;
+      end if;
+      Result.Path := To_Unbounded_String (Path);
+      declare
+         Data : constant Unbounded_String :=
+           Files.Read (Textrender.Fonts.Face_File (Path), 16 * Limits.MiB);
+         Bytes : constant Indic_Bytes := new Shaping.Byte_Array (1 .. Length (Data));
+         Face : Shaping.Faces.Face;
+      begin
+         for I in Bytes'Range loop
+            Bytes (I) := Character'Pos (Element (Data, I));
+         end loop;
+         if Shaping.Results.Is_Success (Shaping.Faces.From_Borrowed_Bytes (Bytes.all'Unchecked_Access, Face)) then
+            Result.Font := Shaping.Fonts.Create (Face, Shaping.Face_Index (Textrender.Fonts.Face_Index (Path)));
+            Result.Valid := Shaping.Fonts.Is_Valid (Result.Font);
+         end if;
+      end;
+      Indic_Faces.Add (Result);
+      return Result;
+   exception
+      when Files.File_Error =>
+         Indic_Faces.Add (Result);
+         return Result;
+   end Indic_Font;
 
    function Page_At (Model : Flow; Offset : Natural) return Positive is
    begin
@@ -291,7 +369,8 @@ package body Books.Layout is
 
       function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
-      function Advance (Point : Natural; N : Positive; Index : Natural := 0) return Float is
+      function Advance (Point : Natural; N : Positive; Index : Natural := 0; Font_Index : Natural := 0)
+                        return Float is
          Style : Computed renames Doc.Info (N).Style;
          Face : constant Textrender.Font_Style := (if Style.Italic then Textrender.Italic else Textrender.Regular);
          C : constant Natural := (if Point = 9 then 32 else Point);
@@ -302,8 +381,8 @@ package body Books.Layout is
          Down := Font.Descent;
          if Guikit.Utf8.Is_Required_Zero_Width_Codepoint (C) then
             return 0.0;
-         elsif Index /= 0 then
-            if Font.Get_Glyph_By_Index (Index, Metric, Style => Face) /= Textrender.Success then
+         elsif Index /= 0 or else Font_Index /= 0 then
+            if Font.Get_Glyph_By_Index (Index, Metric, Font_Index, Face) /= Textrender.Success then
                raise Missing_Font;
             end if;
          elsif Face_ID /= 0 and then Doc.Fonts.Items.Contains (Key) then
@@ -448,6 +527,7 @@ package body Books.Layout is
          Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
          Opportunities : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Line);
          Points : Clusters.Vector;
+         Shaped : Glyph_Lists.Vector;
          Opportunity : Positive := 1;
          First : Positive := 1;
          Block : Natural;
@@ -479,11 +559,104 @@ package body Books.Layout is
 
             function Latin (P : Cluster) return Boolean is (Script (P) /= Shaping.Scripts.Unknown_Script);
 
+            function First_Of (P : Cluster) return Natural is
+               Pos : Integer := P.First + 1;
+               C : Natural;
+            begin
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+               return C;
+            end First_Of;
+
+            --  The Indic script of a cluster in the reader's fonts, else Unknown_Script.
+            function Indic (P : Cluster) return Shaping.Scripts.Script_ID is
+              (if Doc.Info (P.Node).Face /= 0 then Shaping.Scripts.Unknown_Script
+               else Shaping.Indic.Script_Of (Shaping.Code_Point (First_Of (P))));
+
             procedure Emit (Part : Cluster) is
             begin
                Points.Replace_Element (Output, Part);
                Output := Output + 1;
             end Emit;
+
+            --  Shape clusters A .. B, one Indic script in font Source of the
+            --  chain, into one cluster per syllable; unshaped when that font
+            --  cannot be read or shaping fails.
+            procedure Shape_Indic (A, B : Positive; Script : Shaping.Scripts.Script_ID; Source : Natural) is
+               Face : constant Indic_Face := Indic_Font (Font.Font_Path (Source));
+               Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
+               Owner : array (1 .. Shaping.Indic.Max_Text) of Positive;
+               Count, Total : Natural := 0;
+               Glyphs : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
+               Good : Boolean := Face.Valid and then Font.Glyph_Index_For (First_Of (Points (A))) /= 0;
+            begin
+               for J in A .. B loop
+                  declare
+                     Pos : Integer := Points (J).First + 1;
+                     C : Natural;
+                  begin
+                     while Good and then Pos <= Points (J).Limit loop
+                        Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                        if Count = Scalars'Last then
+                           Good := False;
+                        else
+                           Count := Count + 1;
+                           Scalars (Count) := Shaping.Code_Point (C);
+                           Owner (Count) := J;
+                        end if;
+                     end loop;
+                  end;
+               end loop;
+               Good := Good and then Count > 0 and then Shaping.Results.Is_Success
+                 (Shaping.Indic.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total));
+               --  Each syllable must start a cluster, in order.
+               for K in 2 .. (if Good then Total else 0) loop
+                  if Glyphs (K).Cluster /= Glyphs (K - 1).Cluster
+                    and then (Glyphs (K).Cluster < Glyphs (K - 1).Cluster
+                              or else Owner (Glyphs (K).Cluster) = Owner (Glyphs (K - 1).Cluster)
+                              or else (Glyphs (K).Cluster > 1
+                                       and then Owner (Glyphs (K).Cluster - 1) = Owner (Glyphs (K).Cluster)))
+                  then
+                     Good := False;
+                  end if;
+               end loop;
+               if not Good or else Total = 0 or else Glyphs (1).Cluster /= 1 then
+                  for J in A .. B loop
+                     Emit (Points.Element (J));
+                  end loop;
+                  return;
+               end if;
+               declare
+                  K : Positive := 1;
+                  L : Positive;
+               begin
+                  while K <= Total loop
+                     L := K;
+                     while L < Total and then Glyphs (L + 1).Cluster = Glyphs (K).Cluster loop
+                        L := L + 1;
+                     end loop;
+                     declare
+                        First_Point : constant Positive := Owner (Glyphs (K).Cluster);
+                        Last_Point : constant Positive := (if L = Total then B else Owner (Glyphs (L + 1).Cluster) - 1);
+                        Part : Cluster := Points (First_Point);
+                     begin
+                        Part.Limit := Points (Last_Point).Limit;
+                        Part.Allowed := Points (Last_Point).Allowed;
+                        Part.Glyph_Index := 0;
+                        Part.Tail := 0;
+                        Part.Font_Index := Source;
+                        Part.Shaped_First := Shaped.Last_Index + 1;
+                        Part.Shaped_Count := L - K + 1;
+                        Part.Advance := 0.0;
+                        for G of Glyphs (K .. L) loop
+                           Shaped.Append (Natural (G.ID));
+                           Part.Advance := Part.Advance + Advance (0, Part.Node, Natural (G.ID), Source);
+                        end loop;
+                        Emit (Part);
+                     end;
+                     K := L + 1;
+                  end loop;
+               end;
+            end Shape_Indic;
          begin
             while Input <= Points.Last_Index loop
                if Stop.Requested then
@@ -493,7 +666,22 @@ package body Books.Layout is
                   Head : constant Cluster := Points (Input);
                   Finish : Positive := Input;
                begin
-                  if Latin (Head) then
+                  if Indic (Head) /= Shaping.Scripts.Unknown_Script then
+                     declare
+                        Source : constant Natural := Font.Font_Index_For (First_Of (Head));
+                     begin
+                        while Finish < Points.Last_Index and then Points (Finish + 1).Limit - Head.First < 640
+                          and then Points (Finish + 1).Node = Head.Node
+                          and then Indic (Points (Finish + 1)) = Indic (Head)
+                          and then Font.Font_Index_For (First_Of (Points (Finish + 1))) = Source
+                        loop
+                           Finish := Finish + 1;
+                        end loop;
+                        Shape_Indic (Input, Finish, Indic (Head), Source);
+                        Input := Finish + 1;
+                        goto Next_Run;
+                     end;
+                  elsif Latin (Head) then
                      while Finish < Points.Last_Index and then Finish - Input < 255
                        and then Points (Finish + 1).Node = Head.Node
                        and then Script (Points (Finish + 1)) = Script (Head)
@@ -540,6 +728,7 @@ package body Books.Layout is
                   end if;
                   Input := Finish + 1;
                end;
+               <<Next_Run>>
             end loop;
             Points.Set_Length (Ada.Containers.Count_Type (Output - 1));
          end Shape_Runs;
@@ -696,6 +885,57 @@ package body Books.Layout is
                end if;
             end Shift;
 
+            --  An Indic syllable's shaped glyphs: spacing glyphs side by side,
+            --  marks where the font's GPOS attaches them to the spacing glyph
+            --  before them, else at the pen as the font draws them.
+            procedure Add_Shaped (J : Positive) is
+               Part : Cluster renames Points (J);
+               Style : Computed renames Doc.Info (Part.Node).Style;
+               Scale : constant Float := Style.Size / Float (Raster_Size);
+               Pos : Integer := Part.First + 1;
+               C : Natural;
+               On_X : Float := 0.0;
+               On_Glyph : Natural := 0;
+            begin
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+               if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
+                  Column := Doc.Info (Part.Node).Column;
+                  Cursor := Float (Column - 1) * Column_Size;
+               end if;
+               for K in Part.Shaped_First .. Part.Shaped_First + Part.Shaped_Count - 1 loop
+                  declare
+                     ID : constant Natural := Shaped (K);
+                     Step : constant Float := Advance (0, Part.Node, ID, Part.Font_Index);
+                     Found : Boolean := False;
+                     DX, DY : Float := 0.0;
+                  begin
+                     if Step = 0.0 and then On_Glyph /= 0 then
+                        Font.Mark_Offset (On_Glyph, ID, Textrender.Mark_To_Base, Found, DX, DY, Part.Font_Index);
+                     end if;
+                     if Found then
+                        Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, On_X + DX * Scale, 0.0, ID,
+                                                    DY * Scale, Part.Font_Index));
+                     else
+                        if Step > 0.0 then
+                           On_Glyph := ID;
+                           On_X := Cursor;
+                           Spacing := Result.Items.Last_Index + 1;
+                        end if;
+                        Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, ID, 0.0,
+                                                    Part.Font_Index));
+                        Cursor := Cursor + Step;
+                     end if;
+                  end;
+               end loop;
+               Ascent := Float'Max (Ascent, Up * Scale - Style.Baseline);
+               Descent := Float'Max (Descent, -Down * Scale + Style.Baseline);
+               Leading := Float'Max (Leading, Style.Leading * Style.Size);
+               --  Another font's glyphs neither kern with nor carry marks on to what follows.
+               Previous := J;
+               Previous_Point := 0;
+               Base := 0;
+            end Add_Shaped;
+
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
                Style : Computed renames Doc.Info (Part.Node).Style;
@@ -710,7 +950,7 @@ package body Books.Layout is
                   if Found then
                      Last_At := At_Point;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Base_X + At_Point.DX, 0.0,
-                                                 0, At_Point.DY));
+                                                 0, At_Point.DY, 0));
                      return;
                   end if;
                end if;
@@ -719,7 +959,7 @@ package body Books.Layout is
                   Cursor := Float (Column - 1) * Column_Size;
                   Previous := 0;
                   if C = 32 then
-                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0));
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0));
                      return;
                   end if;
                end if;
@@ -739,7 +979,8 @@ package body Books.Layout is
                Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
                Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
                Leading := Float'Max (Leading, Style.Leading * Style.Size);
-               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index, 0.0));
+               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index, 0.0,
+                                           0));
                Cursor := Cursor + Step;
             end Add;
          begin
@@ -793,11 +1034,15 @@ package body Books.Layout is
                      Pos : Integer := Points (J).First + 1;
                      C : Natural;
                   begin
-                     while Pos <= Points (J).Limit loop
-                        Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
-                        Add (C, J);
-                        exit when Points (J).Glyph_Index /= 0;
-                     end loop;
+                     if Points (J).Shaped_Count > 0 then
+                        Add_Shaped (J);
+                     else
+                        while Pos <= Points (J).Limit loop
+                           Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                           Add (C, J);
+                           exit when Points (J).Glyph_Index /= 0;
+                        end loop;
+                     end if;
                   end;
                end loop;
             end if;
@@ -845,7 +1090,7 @@ package body Books.Layout is
                end loop;
                Measure (A, B, Node, Step, Tail);
                Points.Append (Cluster'(A - 1, B - 1, Node, Step, Opportunities (Opportunity) = Boundaries (J + 1), 0,
-                                       Tail));
+                                       Tail, 0, 0, 0));
             end;
          end loop;
          if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
@@ -940,7 +1185,7 @@ package body Books.Layout is
             Result.Pages := Result.Pages + 1;
          end if;
          New_Page := False;
-         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0));
+         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0));
          Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
                                    (W - DX) / 2.0, Top, Top, DY, DX));
          Top := Top + DY;

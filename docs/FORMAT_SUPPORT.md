@@ -25,7 +25,8 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
 - The reader font is the bundled DejaVu Sans. A codepoint it lacks is drawn from the host's
   fallback chain as Guikit lists it (monospace and proportional symbol faces, CJK, broad
-  international faces), at most 48 MiB of font files. Layout and drawing resolve each
+  international faces, Hebrew, Arabic, the Noto Sans faces of the Indic scripts and Windows'
+  Nirmala UI), at most 48 MiB of font files. Layout and drawing resolve each
   codepoint through the same font. A codepoint no font maps draws U+FFFD.
 - Pair kerning comes from the drawing font's GPOS 'kern' feature or its legacy kern table, as
   Textrender reads it. It applies between neighbouring grapheme clusters drawn from one face
@@ -37,17 +38,27 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   that straddle a direction change are separate runs and do not kern, as in HarfBuzz.
   Publisher faces kern from pairs read while the face is loaded, for neighbours that occur in
   its text, at most 8192 pairs a face.
-- Combining marks the font attaches through GPOS 'mark' (mark-to-base, mark-to-ligature) and
-  'mkmk' (mark-to-mark) anchors take no width and sit on their base, or on the previous mark,
-  at the font's offset. Marks the font does not attach keep their own advance.
+- Combining marks the font attaches through GPOS 'mark', 'abvm' and 'blwm' (mark-to-base,
+  mark-to-ligature) and 'mkmk' (mark-to-mark) anchors take no width and sit on their base, or
+  on the previous mark, at the font's offset. Marks the font does not attach keep their own
+  advance. Pair adjustments also come from the 'dist' feature.
+- Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and
+  Malayalam) drawn from a host fallback face is shaped in that face by Shaping.Indic, in
+  paragraphs without bidi layout: syllables, reph and pre-base matra reordering, the basic
+  and presentation GSUB features of the face's dev2-style or older script record, and a
+  dotted circle for a stray mark. Each syllable is one cluster for wrapping and selection;
+  its glyphs are drawn by index from that face, zero-width glyphs on the GPOS anchor of the
+  glyph before them. Indic text in a publisher face or in a bidi paragraph, Sinhala, scripts
+  that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and others), Arabic GSUB
+  shaping (Arabic uses presentation forms), contextual GPOS and cursive attachment are not
+  shaped.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are
   shaped with the face's liga, clig and rlig ligatures under that script's OpenType record (or
   DFLT), in chunks of up to 256 letters. Right-to-left scripts take their joining and lam-alef
   forms from Guikit's presentation forms instead.
-  Selection and wrapping preserve each substituted glyph's full source range. Advanced script
-  shaping and full clipping remain open. Spreads pair adjacent pages within one chapter,
+  Selection and wrapping preserve each substituted glyph's full source range. Spreads pair adjacent pages within one chapter,
   reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta and runs on from one linear chapter into the next: when a chapter's first or last page is in view, the neighbouring chapter is laid out in the background, drawn below the last page, and adopted without waiting once the scroll reaches it. Until it is ready, or when it cannot be read, scrolling past the boundary moves to the adjacent chapter as before. Publisher fonts of the chapter shown ahead are drawn in the bundled face until it is adopted.
 - Search covers the primary reading order and checks the current chapter first.
   Unicode uppercase mapping and NFC normalization preserve original match ranges. Selection follows logical order across linear chapters.

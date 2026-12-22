@@ -13,6 +13,7 @@ package Books.Layout is
       X, Advance : Float;
       Glyph_Index : Natural;  --  Zero selects nominal codepoint lookup.
       Rise : Float := 0.0;  --  How far above the baseline it is drawn: a mark the font attaches.
+      Font_Index : Natural := 0;  --  The font of the reader's chain Glyph_Index is in.
    end record;
    package Glyphs is new Ada.Containers.Vectors (Positive, Glyph);
    type Line is record

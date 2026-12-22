@@ -97,12 +97,12 @@ package body Books.Rendering is
         (Font.Get_Glyph (C, M, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success
          or else Font.Get_Glyph (16#FFFD#, M) = Textrender.Success);
 
-      function Load_Document (C, Face, Index : Natural; Italic : Boolean) return Boolean is
+      function Load_Document (C, Face, Index : Natural; Italic : Boolean; Source : Natural := 0) return Boolean is
          K : constant Natural := Embedded.Key (Face, C);
       begin
-         if Index /= 0 then
+         if Index /= 0 or else Source /= 0 then
             return Font.Get_Glyph_By_Index
-              (Index, M, Style => (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success;
+              (Index, M, Source, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success;
          elsif Face > 0 and then S.Doc.Fonts.Items.Contains (K) then
             M := S.Doc.Fonts.Items (K).Metric;
             M.Y := M.Y + Font.Atlas_Height;
@@ -437,7 +437,7 @@ package body Books.Rendering is
                         end if;
                         if G.Codepoint > 32 and then
                           Load_Document (G.Codepoint, (if Own then Doc.Info (G.Node).Face else 0),
-                                         G.Glyph_Index, Style.Italic)
+                                         G.Glyph_Index, Style.Italic, G.Font_Index)
                         then
                            Paint (G.Codepoint, X, Y, Style.Size / Float (Layout.Raster_Size), Color, L);
                            if Style.Weight >= 600 and then Doc.Info (G.Node).Face = 0 then
