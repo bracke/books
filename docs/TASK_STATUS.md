@@ -1,7 +1,8 @@
 # Execution record
 
-Linux x86_64, 2026-12-22. No readable Books Git HEAD was available. See DEPENDENCIES.md
-for sibling revisions. Mandatory owner and live-platform gates remain open. Later tasks
+Linux x86_64, 2026-12-22. The evidence below was recorded before Books was under Git.
+Its first commit, 5aace93 on github.com/bracke/books, contains the validated sources.
+See DEPENDENCIES.md for sibling revisions. Mandatory owner and live-platform gates remain open. Later tasks
 were exercised with headless tests and retain those dependencies for final acceptance.
 
 | Task | Evidence | Remaining work |
