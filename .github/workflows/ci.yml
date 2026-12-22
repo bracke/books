@@ -1,0 +1,82 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Books builds against its path-pinned sibling crates, checked out next to it.
+# archive is not an Alire pin: archive_zip.gpr compiles its ZIP sources from
+# ../archive/src, so it is checked out explicitly. The job runs the automated
+# release gates: the development checks, coverage, proof, release builds, the
+# staged Linux package and a live smoke on Xvfb with Mesa's software Vulkan.
+# The screen-reader and desktop-association gates need a person and are not run.
+
+jobs:
+  linux:
+    name: Linux checks
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out books
+        uses: actions/checkout@v7
+        with: { path: books }
+      - name: Check out archive (ZIP sources used by archive_zip.gpr)
+        uses: actions/checkout@v7
+        with: { repository: bracke/archive, path: archive }
+      - name: Check out sibling crates (transitive pin closure)
+        uses: bracke/project_tools/.github/actions/checkout-ada-siblings@main
+        with:
+          root: books
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6
+        with:
+          toolchain: gnat_native=15.2.1 gprbuild
+      - name: Raise Alire solver timeout so slow runners get a complete solution
+        run: alr settings --global --set solver.timeout 600
+      - name: Install GNATprove
+        run: alr install gnatprove
+      - name: Put Alire-installed tools on PATH
+        run: echo "$HOME/.alire/bin" >> "$GITHUB_PATH"
+      - name: Update the package index
+        run: sudo apt-get update
+      - name: Install system libraries
+        # OpenSSL for httpclient, which i18n's pre-build data download links.
+        run: >-
+          sudo apt-get install -y --no-install-recommends
+          libvulkan-dev libglfw3-dev libgtk-3-dev mesa-vulkan-drivers xvfb fonts-dejavu-core
+          libxcursor-dev libxxf86vm-dev libxrandr-dev libxinerama-dev libxi-dev libssl-dev
+
+      - name: Build books
+        working-directory: books
+        run: alr --non-interactive build
+      - name: Build the test crate
+        working-directory: books/tests
+        run: alr --non-interactive build
+      - name: Build the tools
+        working-directory: books/tools
+        run: alr --non-interactive build
+      - name: Development checks (builds, AUnit, headless smokes, fixture)
+        working-directory: books
+        run: ./tools/bin/check_all
+      - name: Line coverage (at least 90%)
+        working-directory: books
+        run: ./tools/bin/check_coverage
+      - name: GNATprove flow
+        working-directory: books
+        run: alr exec -- gnatprove -Pbooks_proof.gpr --mode=flow -u books-limits.ads
+      - name: GNATprove proof
+        working-directory: books
+        run: alr exec -- gnatprove -Pbooks_proof.gpr --mode=prove --level=1 --checks-as-errors=on -u books-limits.ads
+      - name: Release build
+        working-directory: books
+        run: alr --non-interactive build --profiles=*=release
+      - name: Stage the Linux package
+        working-directory: books
+        run: ./tools/bin/package_release
+      - name: Verify the staged package
+        working-directory: books
+        run: ./tools/bin/package_release --check
+      - name: Live smoke on Xvfb
+        working-directory: books
+        timeout-minutes: 5
+        run: xvfb-run -a obj/package/books-0.1.0-dev-linux/bin/books --live-smoke tests/fixtures/basic.epub
