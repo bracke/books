@@ -32,7 +32,8 @@ package body Fixtures is
 
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
-      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "") return String is
+      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
+      Encryption : String := "") return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
       procedure Add (Name, Text : String; Deflate : Boolean := False) is
@@ -71,7 +72,9 @@ package body Fixtures is
            & "</rootfiles></container>");
       Add ("book.opf", Package_XML);
       if Kind = DRM then
-         Add ("META-INF/encryption.xml", "<encryption/>");
+         Add ("META-INF/encryption.xml", Encryption_XML ("one.xhtml", "http://www.w3.org/2001/04/xmlenc#aes128-cbc"));
+      elsif Encryption /= "" then
+         Add ("META-INF/encryption.xml", Encryption);
       end if;
       Add ("nav.xhtml", Navigation_XML);
       if Picture /= "" then

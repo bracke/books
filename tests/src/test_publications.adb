@@ -71,5 +71,56 @@ begin
    Books.Containers.Open (Book, Name, Stop, Status);
    Load (Book, Stop, P, Status);
    Assert (Status = Encrypted, "encryption");
+   --  Obfuscated fonts are read; any other encryption is not.
+   declare
+      Font_OPF : constant String := Ada.Strings.Fixed.Insert
+        (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>"),
+         "<item id='f' href='image' media-type='application/vnd.ms-opentype'/>");
+      procedure Encrypt (Encryption : String; Expected : Code; Package_XML : String := Font_OPF) is
+      begin
+         Fixtures.Write (Name, Fixtures.Build (Package_XML => Package_XML, Picture => "x", Encryption => Encryption));
+         Books.Containers.Open (Book, Name, Stop, Status);
+         Load (Book, Stop, P, Status, Allow_Missing_Images => True);
+         Assert (Status = Expected, "encryption " & Encryption & " " & Status'Image);
+      end Encrypt;
+   begin
+      Encrypt ("<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container'/>", OK, Fixtures.OPF);
+      Encrypt (Fixtures.Encryption_XML ("one.xhtml", "http://www.idpf.org/2008/embedding"), Encrypted,
+               Fixtures.OPF);
+      Encrypt (Fixtures.Encryption_XML ("absent.otf", "http://ns.adobe.com/pdf/enc#RC"), OK, Fixtures.OPF);
+      Encrypt (Fixtures.Encryption_XML ("image", "http://www.w3.org/2001/04/xmlenc#aes256-cbc"), Encrypted,
+               Fixtures.OPF);
+      Encrypt ("<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+               & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedKey/></encryption>", Encrypted,
+               Fixtures.OPF);
+      Encrypt ("<other/>", Encrypted, Fixtures.OPF);
+      Encrypt (Fixtures.Encryption_XML ("image", "http://www.idpf.org/2008/embedding"), OK);
+      Assert (P.Manifest (To_Unbounded_String ("f")).Obfuscated = IDPF
+              and then P.Manifest (To_Unbounded_String ("c")).Obfuscated = None, "IDPF font obfuscation");
+      Encrypt (Fixtures.Encryption_XML ("image", "http://ns.adobe.com/pdf/enc#RC"), OK,
+               Ada.Strings.Fixed.Replace_Slice
+                 (Font_OPF, Ada.Strings.Fixed.Index (Font_OPF, "</metadata>"),
+                  Ada.Strings.Fixed.Index (Font_OPF, "</metadata>") - 1,
+                  "<dc:identifier>URN:UUID:01234567-89AB-cdef-0123-456789abcdef</dc:identifier>"));
+      Assert (P.Manifest (To_Unbounded_String ("f")).Obfuscated = Adobe
+              and then P.UUID = "urn:uuid:01234567-89ab-cdef-0123-456789abcdef", "Adobe font obfuscation");
+      declare
+         Data : String (1 .. 1100) := [others => 'A'];
+         Valid : Boolean;
+      begin
+         Deobfuscate (P, To_Unbounded_String ("image"), Data, Valid);
+         --  A (41) XOR the UUID's bytes 01 23 45 ... EF, cycled over the first 1024 bytes only.
+         Assert (Valid and then Character'Pos (Data (1)) = 16#40#
+                 and then Character'Pos (Data (2)) = 16#62#
+                 and then Character'Pos (Data (17)) = 16#40#
+                 and then Character'Pos (Data (1024)) = 16#AE#
+                 and then Data (1025 .. 1100) = [1025 .. 1100 => 'A'], "Adobe key and span");
+         Deobfuscate (P, To_Unbounded_String ("one.xhtml"), Data (1 .. 4), Valid);
+         Assert (Valid and then Character'Pos (Data (1)) = 16#40#, "unobfuscated resources unchanged");
+         P.UUID := To_Unbounded_String ("urn:uuid:not-hex");
+         Deobfuscate (P, To_Unbounded_String ("image"), Data, Valid);
+         Assert (not Valid, "an Adobe font needs a UUID");
+      end;
+   end;
    Ada.Directories.Delete_File (Name);
 end Test_Publications;

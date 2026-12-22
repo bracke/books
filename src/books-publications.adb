@@ -1,11 +1,78 @@
+with Ada.Characters.Handling;
+with Ada.Streams;
 with Books.URIs;
 with Books.XML;
+with CryptoLib.Hashes;
 
 package body Books.Publications is
    use Books.Errors;
    OCF : constant String := "urn:oasis:names:tc:opendocument:xmlns:container";
    OPF : constant String := "http://www.idpf.org/2007/opf";
    DC : constant String := "http://purl.org/dc/elements/1.1/";
+   ENC : constant String := "http://www.w3.org/2001/04/xmlenc#";
+   IDPF_Method : constant String := "http://www.idpf.org/2008/embedding";
+   Adobe_Method : constant String := "http://ns.adobe.com/pdf/enc#RC";
+
+   procedure Deobfuscate (P : Publication; Path : Text; Data : in out String; Valid : out Boolean) is
+      use type Ada.Streams.Stream_Element;
+      use type Ada.Streams.Stream_Element_Offset;
+      Kind : Obfuscation := None;
+      Key : Ada.Streams.Stream_Element_Array (1 .. 20) := [others => 0];
+      Length : Ada.Streams.Stream_Element_Offset := 20;
+      Span : Natural := 1040;
+   begin
+      Valid := True;
+      for M of P.Manifest loop
+         if M.Path = Path then
+            Kind := M.Obfuscated;
+         end if;
+      end loop;
+      case Kind is
+         when None => return;
+         when IDPF =>
+            declare
+               Bare : Text;
+            begin
+               for C of To_String (P.Identifier) loop
+                  if C not in ' ' | ASCII.HT | ASCII.LF | ASCII.CR then
+                     Append (Bare, C);
+                  end if;
+               end loop;
+               Key := Ada.Streams.Stream_Element_Array
+                 (CryptoLib.Hashes.SHA1 ([for C of To_String (Bare) => Character'Pos (C)]));
+            end;
+         when Adobe =>
+            declare
+               Hex : Text;
+               Value : Natural;
+            begin
+               for C of To_String (P.UUID) (10 .. Ada.Strings.Unbounded.Length (P.UUID)) loop
+                  if C /= '-' then
+                     Append (Hex, C);
+                  end if;
+               end loop;
+               if Ada.Strings.Unbounded.Length (Hex) /= 32 then
+                  Valid := False;
+                  return;
+               end if;
+               for I in 1 .. 16 loop
+                  Value := Natural'Value ("16#" & Slice (Hex, 2 * I - 1, 2 * I) & "#");
+                  Key (Ada.Streams.Stream_Element_Offset (I)) := Ada.Streams.Stream_Element (Value);
+               end loop;
+               Length := 16;
+               Span := 1024;
+            exception
+               when Constraint_Error =>
+                  Valid := False;
+                  return;
+            end;
+      end case;
+      for I in 0 .. Natural'Min (Span, Data'Length) - 1 loop
+         Data (Data'First + I) := Character'Val
+           (Ada.Streams.Stream_Element'(Ada.Streams.Stream_Element (Character'Pos (Data (Data'First + I)))
+            xor Key (1 + Ada.Streams.Stream_Element_Offset (I) mod Length)));
+      end loop;
+   end Deobfuscate;
    Invalid, Fixed_Page, Unsupported, Cancel : exception;
    package Paths is new Ada.Containers.Vectors (Positive, Text);
 
@@ -91,7 +158,7 @@ package body Books.Publications is
             P.Missing_Images := P.Missing_Images + 1;
          end if;
          P.Manifest.Insert (ID, Item'(Target.Path, To_Unbounded_String (Media), To_Unbounded_String (Props),
-                                      To_Unbounded_String (XML.Get (E, "fallback"))));
+                                      To_Unbounded_String (XML.Get (E, "fallback")), None));
          if XML.Token (Props, "nav") then
             if P.Navigation /= "" then
                raise Invalid;
@@ -152,8 +219,20 @@ package body Books.Publications is
                   P.Creator := E.Content;
                elsif E.Name = "language" and then P.Language = "" then
                   P.Language := E.Content;
-               elsif E.Name = "identifier" and then XML.Get (E, "id") = UID then
-                  P.Identifier := E.Content;
+               elsif E.Name = "identifier" then
+                  if XML.Get (E, "id") = UID then
+                     P.Identifier := E.Content;
+                  end if;
+                  declare
+                     Value : constant String :=
+                       Ada.Characters.Handling.To_Lower (To_String (Trim (E.Content, Ada.Strings.Both)));
+                  begin
+                     if Value'Length > 9 and then Value (Value'First .. Value'First + 8) = "urn:uuid:"
+                       and then (P.UUID = "" or else XML.Get (E, "id") = UID)
+                     then
+                        P.UUID := To_Unbounded_String (Value);
+                     end if;
+                  end;
                end if;
             elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
               and then XML.Get (E, "property") = "rendition:layout"
@@ -182,6 +261,73 @@ package body Books.Publications is
       end if;
    end Decode;
 
+   --  Mark the manifest's obfuscated fonts from META-INF/encryption.xml. Any
+   --  other encryption, or an obfuscated resource of the manifest that is no
+   --  font, is Encrypted: Books cannot read it.
+   procedure Obfuscations
+     (Book : in out Containers.Source; Stop : Jobs.Cancellation; P : in out Publication; Status : out Code)
+   is
+      Tree : XML.Elements.Vector;
+   begin
+      XML.Load (Book, "META-INF/encryption.xml", Stop, Tree, Status, Mixed => False);
+      if Status /= OK then
+         Status := (if Status in Stopped | Source_Changed | Too_Large then Status else Encrypted);
+         return;
+      elsif Tree (1).URI /= OCF or else Tree (1).Name /= "encryption" then
+         Status := Encrypted;
+         return;
+      end if;
+      for I in 2 .. Tree.Last_Index loop
+         declare
+            E : XML.Element renames Tree (I);
+            Method : Obfuscation := None;
+            Found : Natural := 0;
+         begin
+            if E.URI = ENC and then E.Name = "EncryptedKey" then
+               Status := Encrypted;
+               return;
+            elsif E.URI = ENC and then E.Name = "EncryptedData" then
+               for J in I + 1 .. E.Last loop
+                  if Tree (J).URI = ENC and then Tree (J).Name = "EncryptionMethod" and then Tree (J).Parent = I then
+                     declare
+                        Algorithm : constant String := XML.Get (Tree (J), "Algorithm");
+                     begin
+                        Method := (if Algorithm = IDPF_Method then IDPF
+                                   elsif Algorithm = Adobe_Method then Adobe else None);
+                     end;
+                  elsif Tree (J).URI = ENC and then Tree (J).Name = "CipherReference"
+                    and then Tree (Tree (J).Parent).Name = "CipherData" and then Tree (Tree (J).Parent).Parent = I
+                  then
+                     Found := J;
+                  end if;
+               end loop;
+               if Method = None or else Found = 0 then
+                  Status := Encrypted;
+                  return;
+               end if;
+               declare
+                  Target : constant URIs.Target := URIs.Resolve ("", XML.Get (Tree (Found), "URI"));
+               begin
+                  if not Target.Valid then
+                     Status := Encrypted;
+                     return;
+                  end if;
+                  for M of P.Manifest loop
+                     if M.Path = Target.Path then
+                        if not Is_Font (To_String (M.Media_Type)) then
+                           Status := Encrypted;
+                           return;
+                        end if;
+                        M.Obfuscated := Method;
+                     end if;
+                  end loop;
+               end;
+            end if;
+         end;
+      end loop;
+      Status := OK;
+   end Obfuscations;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False)
@@ -191,10 +337,6 @@ package body Books.Publications is
       Candidate : Publication;
    begin
       Result := (others => <>);
-      if Containers.Contains (Book, "META-INF/encryption.xml") then
-         Status := Encrypted;
-         return;
-      end if;
       XML.Load (Book, "META-INF/container.xml", Stop, Tree, Status, Mixed => False);
       if Status /= OK then
          return;
@@ -205,6 +347,12 @@ package body Books.Publications is
          if Status = OK then
             begin
                Decode (Tree, File, Book, Stop, Candidate, Allow_Missing_Images);
+               if Containers.Contains (Book, "META-INF/encryption.xml") then
+                  Obfuscations (Book, Stop, Candidate, Status);
+                  if Status /= OK then
+                     return;
+                  end if;
+               end if;
                Result := Candidate;
                Result.Alternatives := List.Last_Index - 1;
                return;

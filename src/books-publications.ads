@@ -9,8 +9,12 @@ with Books.Types;
 package Books.Publications is
    use Ada.Strings.Unbounded;
    subtype Text is Unbounded_String;
+   --  How a font resource is obfuscated, as META-INF/encryption.xml declares:
+   --  the IDPF algorithm of EPUB 3 or Adobe's older one.
+   type Obfuscation is (None, IDPF, Adobe);
    type Item is record
       Path, Media_Type, Properties, Fallback : Text;
+      Obfuscated : Obfuscation := None;
    end record;
    package Manifest_Maps is new Ada.Containers.Ordered_Maps (Text, Item);
    type Chapter is record
@@ -29,10 +33,25 @@ package Books.Publications is
       Missing_Images : Natural := 0;
       Manifest : Manifest_Maps.Map;
       Spine : Chapters.Vector;
+      UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
    end record;
+
+   --  Whether a manifest media type names a font face Books may load.
+   function Is_Font (Media_Type : String) return Boolean is
+     (Media_Type in "font/ttf" | "font/otf" | "font/sfnt" | "application/vnd.ms-opentype" | "application/font-sfnt"
+        | "application/x-font-ttf" | "application/x-font-truetype" | "application/x-font-otf"
+        | "application/x-font-opentype");
+
+   --  Undo the obfuscation the manifest records for the resource at Path:
+   --  XOR the first 1040 bytes with the SHA-1 of the unique identifier less
+   --  its white space (IDPF), or the first 1024 with the bytes of the UUID
+   --  (Adobe). Valid is False for an Adobe font without a UUID identifier.
+   procedure Deobfuscate (P : Publication; Path : Text; Data : in out String; Valid : out Boolean);
 
    --  Build an independent snapshot of metadata and reading order.
    --  The caller keeps Book for lazy resource reads. A failure clears Result.
+   --  Status is Encrypted when META-INF/encryption.xml encrypts anything but
+   --  font faces of the manifest with a font obfuscation algorithm.
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Errors.Code; Allow_Missing_Images : Boolean := False);

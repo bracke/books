@@ -305,18 +305,23 @@ package body Books.Documents is
                   Valid : Boolean := False;
                   Path : constant Unbounded_String := Faces (I).Path;
                begin
-                  if (for some M of P.Manifest => M.Path = Path and then
-                    (M.Media_Type = "font/ttf" or else M.Media_Type = "font/otf"
-                     or else M.Media_Type = "application/vnd.ms-opentype"
-                     or else M.Media_Type = "application/font-sfnt"))
+                  if (for some M of P.Manifest =>
+                        M.Path = Path and then Publications.Is_Font (To_String (M.Media_Type)))
                   then
                      declare
                         Resource : constant Containers.Resource :=
                           Containers.Read (Book, To_String (Path), Stop, 4_194_304);
                      begin
                         if Resource.Status = OK then
-                           Embedded.Add (To_String (Resource.Data), To_String (Samples (I)), I, Stop,
-                                         Result.Fonts, Valid);
+                           declare
+                              Data : String := To_String (Resource.Data);
+                              Readable : Boolean;
+                           begin
+                              Publications.Deobfuscate (P, Path, Data, Readable);
+                              if Readable then
+                                 Embedded.Add (Data, To_String (Samples (I)), I, Stop, Result.Fonts, Valid);
+                              end if;
+                           end;
                         elsif Resource.Status in Source_Changed | Stopped then
                            Status := Resource.Status;
                            return;

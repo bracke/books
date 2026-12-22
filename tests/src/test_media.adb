@@ -1,3 +1,5 @@
+with CryptoLib.Hashes;
+with Interfaces; use type Interfaces.Unsigned_8;
 with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -88,13 +90,14 @@ begin
    declare
       OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
         "<item id='face' href='image' media-type='font/ttf'/>");
-      procedure Typeface (URI, Data : String; Valid : Boolean) is
+      procedure Typeface (URI, Data : String; Valid : Boolean; Encryption : String := "") is
          Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
            & "@font-face{font-family:'Example';font-weight:bold;font-style:normal;src:url('" & URI & "') "
            & "format('truetype')}p{font-family:'Example', serif;font-weight:700}</style></head>"
            & "<body><p>Wi AVA&#x301; Wi&#x10FFFD;</p><p style='font-weight:400'>plain</p></body></html>";
       begin
-         Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data));
+         Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data,
+                                               Encryption => Encryption));
          Books.Reader.Open (S, File, Font, 450, 320);
          Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 2, "font flow " & S.Status'Image);
          Draw (S'Access, V, Font, Frame);
@@ -125,6 +128,22 @@ begin
       end Typeface;
    begin
       Typeface ("image", To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf")), True);
+      --  The same face obfuscated with the IDPF algorithm: the first 1040 bytes
+      --  XOR the SHA-1 of the fixture's unique identifier.
+      declare
+         Plain : constant String := To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf"));
+         Key : constant CryptoLib.Hashes.SHA1_Digest :=
+           CryptoLib.Hashes.SHA1 ([for C of String'("urn:example:books") => Character'Pos (C)]);
+         Hidden : String := Plain;
+      begin
+         for I in 0 .. 1039 loop
+            Hidden (Hidden'First + I) := Character'Val
+              (Natural (Interfaces.Unsigned_8 (Character'Pos (Plain (Plain'First + I)))
+                        xor Interfaces.Unsigned_8 (Key (1 + I mod 20))));
+         end loop;
+         Typeface ("image", Hidden, True, Fixtures.Encryption_XML ("image", "http://www.idpf.org/2008/embedding"));
+         Typeface ("image", Hidden, False);
+      end;
       Typeface ("image", "not a valid font file", False);
       Typeface ("https://example.org/font", "ignored", False);
    end;

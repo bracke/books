@@ -22,6 +22,14 @@ package Fixtures is
            & "<li><a href=""one.xhtml#one"">One</a></li></ol></nav></body></html>";
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
-      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "") return String;
+      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
+      Encryption : String := "") return String;
+
+   --  META-INF/encryption.xml declaring Algorithm for the resource at URI.
+   function Encryption_XML (URI, Algorithm : String) return String is
+     ("<encryption xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"" "
+      & "xmlns:enc=""http://www.w3.org/2001/04/xmlenc#""><enc:EncryptedData>"
+      & "<enc:EncryptionMethod Algorithm=""" & Algorithm & """/><enc:CipherData>"
+      & "<enc:CipherReference URI=""" & URI & """/></enc:CipherData></enc:EncryptedData></encryption>");
    procedure Write (Path : String; Data : String);
 end Fixtures;
