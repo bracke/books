@@ -31,6 +31,7 @@ package body Books.Layout is
       Advance : Float;
       Allowed : Boolean;
       Glyph_Index : Natural;
+      Tail : Natural := 0;  --  The last codepoint that takes space: the left of a kerned pair.
    end record;
    package Clusters is new Ada.Containers.Vectors (Positive, Cluster);
    Overflow, Missing_Font, Cancel : exception;
@@ -178,11 +179,126 @@ package body Books.Layout is
          return Metric.Advance_X * Style.Size / Float (Raster_Size) * (if Point = 9 then 4.0 else 1.0);
       end Advance;
 
-      --  Pair kerning in layout units. Publisher fonts are measured from their
-      --  own metrics, which carry no kerning.
-      function Kern (Left, Right : Natural; N : Positive) return Float is
-        (if Doc.Info (N).Face /= 0 then 0.0
-         else Font.Kerning (Left, Right) * Doc.Info (N).Style.Size / Float (Raster_Size));
+      --  Whether glyphs of two nodes come from one face at one size, weight,
+      --  slant and baseline, so the face's pair positioning applies between them.
+      function Same_Run (A, B : Positive) return Boolean is
+        (Doc.Info (A).Face = Doc.Info (B).Face and then Doc.Info (A).Style.Size = Doc.Info (B).Style.Size
+         and then Doc.Info (A).Style.Italic = Doc.Info (B).Style.Italic
+         and then Doc.Info (A).Style.Weight = Doc.Info (B).Style.Weight
+         and then Doc.Info (A).Style.Baseline = Doc.Info (B).Style.Baseline);
+
+      --  A publisher face's recorded pair positioning, in layout units.
+      function Recorded (How : Embedded.Placement; Left, Right : Natural; N : Positive;
+                         Found : out Boolean) return Embedded.Offset is
+         K : constant Long_Long_Integer := Embedded.Pair_Key (Doc.Info (N).Face, How, Left, Right);
+         Scale : constant Float := Doc.Info (N).Style.Size / Float (Embedded.Size);
+      begin
+         Found := Doc.Fonts.Positions.Contains (K);
+         if Found then
+            return (Doc.Fonts.Positions (K).DX * Scale, Doc.Fonts.Positions (K).DY * Scale);
+         end if;
+         return (0.0, 0.0);
+      end Recorded;
+
+      --  The glyph index of a codepoint in the bundled face, which shaped
+      --  ligatures come from; 0 when another font of the chain draws it.
+      function Primary_Index (C : Natural) return Natural is
+        (if Font.Font_Index_For (C) = 0 then Font.Glyph_Index_For (C) else 0);
+
+      --  Pair kerning in layout units between two codepoints, or a shaped
+      --  glyph index in place of either, of node N's face.
+      function Kern (Left, Right : Natural; N : Positive; Left_Index, Right_Index : Natural := 0) return Float is
+         Scale : constant Float := Doc.Info (N).Style.Size / Float (Raster_Size);
+         Found : Boolean;
+      begin
+         if Doc.Info (N).Face /= 0 then
+            return Recorded (Embedded.Kerned, Left, Right, N, Found).DX;
+         elsif Left_Index = 0 and then Right_Index = 0 then
+            return Font.Kerning (Left, Right) * Scale;
+         end if;
+         declare
+            L : constant Natural := (if Left_Index /= 0 then Left_Index else Primary_Index (Left));
+            R : constant Natural := (if Right_Index /= 0 then Right_Index else Primary_Index (Right));
+         begin
+            return (if L = 0 or else R = 0 then 0.0 else Font.Kerning_By_Index (L, R) * Scale);
+         end;
+      end Kern;
+
+      --  Where the font puts codepoint C, a mark, on what precedes it in its
+      --  grapheme cluster: onto the previous mark when that is attached too
+      --  and the font says so, else onto the base. Found with the offset from
+      --  the base's origin in layout units, y up. Base_Index is the base's
+      --  shaped glyph index, or 0 for its codepoint's.
+      procedure Attach
+        (Base, Base_Index, Previous : Natural; Previous_Is_Mark : Boolean; Previous_At : Embedded.Offset;
+         C : Natural; N : Positive; Found : out Boolean; At_Point : out Embedded.Offset)
+      is
+         Scale : constant Float := Doc.Info (N).Style.Size / Float (Raster_Size);
+         DX, DY : Float;
+         M : Embedded.Offset;
+      begin
+         Found := False;
+         At_Point := (0.0, 0.0);
+         if Doc.Info (N).Face /= 0 then
+            if Previous_Is_Mark then
+               M := Recorded (Embedded.On_Mark, Previous, C, N, Found);
+               if Found then
+                  At_Point := (Previous_At.DX + M.DX, Previous_At.DY + M.DY);
+                  return;
+               end if;
+            end if;
+            At_Point := Recorded (Embedded.On_Base, Base, C, N, Found);
+            return;
+         end if;
+         declare
+            Source : constant Natural := Font.Font_Index_For (C);
+            Mark : constant Natural := Font.Glyph_Index_For (C);
+            On : constant Natural := (if Base_Index /= 0 then Base_Index else Font.Glyph_Index_For (Base));
+         begin
+            if Mark = 0 or else Source /= (if Base_Index /= 0 then 0 else Font.Font_Index_For (Base)) then
+               return;
+            end if;
+            if Previous_Is_Mark and then Font.Font_Index_For (Previous) = Source then
+               Font.Mark_Offset (Font.Glyph_Index_For (Previous), Mark, Textrender.Mark_To_Mark, Found, DX, DY,
+                                 Source);
+               if Found then
+                  At_Point := (Previous_At.DX + DX * Scale, Previous_At.DY + DY * Scale);
+                  return;
+               end if;
+            end if;
+            Font.Mark_Offset (On, Mark, (if Base_Index /= 0 then Textrender.Mark_To_Ligature
+                                         else Textrender.Mark_To_Base), Found, DX, DY, Source);
+            At_Point := (DX * Scale, DY * Scale);
+         end;
+      end Attach;
+
+      --  A grapheme cluster's advance: its codepoints' less the marks the
+      --  font attaches, and its last spacing codepoint.
+      procedure Measure (A, B : Positive; N : Positive; Step : out Float; Tail : out Natural) is
+         Pos : Integer := A;
+         C, Base, Previous : Natural := 0;
+         Is_Mark, Found : Boolean := False;
+         Previous_At, At_Point : Embedded.Offset := (0.0, 0.0);
+      begin
+         Step := 0.0;
+         Tail := 0;
+         while Pos < B loop
+            Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+            Found := False;
+            if Base /= 0 then
+               Attach (Base, 0, Previous, Is_Mark, Previous_At, C, N, Found, At_Point);
+            end if;
+            if Found then
+               Previous_At := At_Point;
+            else
+               Step := Step + Advance (C, N);
+               Base := C;
+               Tail := C;
+            end if;
+            Is_Mark := Found;
+            Previous := C;
+         end loop;
+      end Measure;
 
       procedure Paragraph (Start, Last : Positive; LF : Boolean) is
          Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
@@ -273,12 +389,12 @@ package body Books.Layout is
             Points.Set_Length (Ada.Containers.Count_Type (Output - 1));
          end Shape_Runs;
 
-         --  Add the kerning between neighbouring clusters of one text node to
-         --  the first one's advance, as Write_Line places them. Pairs are kerned
-         --  in stored order, which is the font's order for either direction;
-         --  Arabic is measured on its stored letters rather than the forms
-         --  drawn. Ligatures, whose glyph indices have no codepoints, are not
-         --  kerned.
+         --  Add the kerning between neighbouring clusters of one face and size
+         --  to the first one's advance, as Write_Line places them: the first
+         --  one's last spacing codepoint, or its ligature glyph, with the next
+         --  one's first. Pairs are kerned in stored order, which is the font's
+         --  order for either direction; Arabic is measured on its stored
+         --  letters rather than the forms drawn.
          procedure Kern_Clusters is
             function First_Point (P : Cluster) return Natural is
                Pos : Integer := P.First + 1;
@@ -287,24 +403,14 @@ package body Books.Layout is
                Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
                return C;
             end First_Point;
-
-            function Last_Point (P : Cluster) return Natural is
-               Pos : Integer := P.First + 1;
-               C : Natural := 0;
-            begin
-               while Pos <= P.Limit loop
-                  Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
-               end loop;
-               return C;
-            end Last_Point;
          begin
             for I in 1 .. Points.Last_Index - 1 loop
                declare
                   P : Cluster renames Points.Reference (I);
                   Q : constant Cluster := Points (I + 1);
                begin
-                  if P.Node = Q.Node and then P.Glyph_Index = 0 and then Q.Glyph_Index = 0 then
-                     P.Advance := P.Advance + Kern (Last_Point (P), First_Point (Q), P.Node);
+                  if Same_Run (P.Node, Q.Node) and then P.Tail /= 0 then
+                     P.Advance := P.Advance + Kern (P.Tail, First_Point (Q), Q.Node, P.Glyph_Index, Q.Glyph_Index);
                   end if;
                end;
             end loop;
@@ -417,42 +523,68 @@ package body Books.Layout is
             --  A line drawn in stored order is kerned glyph by glyph as placed.
             Logical : constant Boolean := not Guikit.Bidi.Needs_Layout (Content);
             Previous : Natural := 0;  --  The last placed cluster, kerned against the next one.
-            Previous_Point : Natural := 0;
+            Previous_Point : Natural := 0;  --  Its last spacing codepoint.
+            Spacing : Natural := 0;  --  The last placed glyph that takes space.
+            --  The cluster being placed: its base, where the base was placed,
+            --  and its last codepoint, whether attached as a mark, and where.
+            Base, Base_Index, Last_Point : Natural := 0;
+            Base_X : Float := 0.0;
+            Last_Is_Mark : Boolean := False;
+            Last_At : Embedded.Offset := (0.0, 0.0);
 
-            --  Widen the last placed glyph, the left one of a kerned pair.
+            --  Widen the last spacing glyph, the left one of a kerned pair.
             procedure Shift (K : Float) is
-               Last : Glyph renames Result.Items.Reference (Result.Items.Last_Index);
             begin
-               Last.Advance := Last.Advance + K;
-               Cursor := Cursor + K;
+               if Spacing /= 0 then
+                  Result.Items.Reference (Spacing).Advance := Result.Items (Spacing).Advance + K;
+                  Cursor := Cursor + K;
+               end if;
             end Shift;
 
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
                Style : Computed renames Doc.Info (Part.Node).Style;
                Step : constant Float := Advance (C, Part.Node, Part.Glyph_Index);
+               Found : Boolean := False;
+               At_Point : Embedded.Offset;
             begin
+               if J = Previous and then Base /= 0 then
+                  Attach (Base, Base_Index, Last_Point, Last_Is_Mark, Last_At, C, Part.Node, Found, At_Point);
+                  Last_Point := C;
+                  Last_Is_Mark := Found;
+                  if Found then
+                     Last_At := At_Point;
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Base_X + At_Point.DX, 0.0,
+                                                 0, At_Point.DY));
+                     return;
+                  end if;
+               end if;
                if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
                   Column := Doc.Info (Part.Node).Column;
                   Cursor := Float (Column - 1) * Column_Size;
+                  Previous := 0;
                   if C = 32 then
-                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0));
-                     Previous := 0;
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0));
                      return;
                   end if;
-                  Previous := 0;
                end if;
-               if Logical and then Previous /= 0 and then Previous /= J and then Points (Previous).Node = Part.Node
-                 and then Points (Previous).Glyph_Index = 0 and then Part.Glyph_Index = 0
+               if Logical and then Previous /= 0 and then Previous /= J and then Previous_Point /= 0
+                 and then Same_Run (Points (Previous).Node, Part.Node)
                then
-                  Shift (Kern (Previous_Point, C, Part.Node));
+                  Shift (Kern (Previous_Point, C, Part.Node, Points (Previous).Glyph_Index, Part.Glyph_Index));
                end if;
                Previous := J;
                Previous_Point := C;
+               Base := C;
+               Base_Index := Part.Glyph_Index;
+               Base_X := Cursor;
+               Last_Point := C;
+               Last_Is_Mark := False;
+               Spacing := Result.Items.Last_Index + 1;
                Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
                Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
                Leading := Float'Max (Leading, Style.Leading * Style.Size);
-               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index));
+               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index, 0.0));
                Cursor := Cursor + Step;
             end Add;
          begin
@@ -478,7 +610,7 @@ package body Books.Layout is
                         J : constant Positive := Index (Chunk.First + 1);
                         Left_Of : constant Positive := (if Placed then Index (Before.First + 1) else J);
                      begin
-                        if Placed and then Left_Of /= J and then Points (Left_Of).Node = Points (J).Node
+                        if Placed and then Left_Of /= J and then Same_Run (Points (Left_Of).Node, Points (J).Node)
                           and then Before.Right_To_Left = Chunk.Right_To_Left
                           and then Before.Glyph_Count > 0 and then Chunk.Glyph_Count > 0
                         then
@@ -539,9 +671,8 @@ package body Books.Layout is
             declare
                A : constant Positive := Start + Boundaries (J) - 1;
                B : constant Positive := Start + Boundaries (J + 1) - 1;
-               Pos : Integer := A;
-               C : Natural;
                Step : Float := 0.0;
+               Tail : Natural;
             begin
                if Stop.Requested then
                   raise Cancel;
@@ -557,11 +688,9 @@ package body Books.Layout is
                while Opportunities (Opportunity) < Boundaries (J + 1) loop
                   Opportunity := Opportunity + 1;
                end loop;
-               while Pos < B loop
-                  Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
-                  Step := Step + Advance (C, Node);
-               end loop;
-               Points.Append (Cluster'(A - 1, B - 1, Node, Step, Opportunities (Opportunity) = Boundaries (J + 1), 0));
+               Measure (A, B, Node, Step, Tail);
+               Points.Append (Cluster'(A - 1, B - 1, Node, Step, Opportunities (Opportunity) = Boundaries (J + 1), 0,
+                                       Tail));
             end;
          end loop;
          if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
@@ -647,7 +776,7 @@ package body Books.Layout is
             Result.Pages := Result.Pages + 1;
          end if;
          New_Page := False;
-         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0));
+         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0));
          Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
                                    (W - DX) / 2.0, Top, Top, DY, DX));
          Top := Top + DY;

@@ -296,7 +296,7 @@ package body Books.Rendering is
                      G : Layout.Glyph renames S.Flow.Items (I);
                      Style : Styles.Computed renames S.Doc.Info (G.Node).Style;
                      X : constant Float := Float (L) + Row.X + G.X;
-                     Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline;
+                     Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                      Link : constant Natural := S.Doc.Info (G.Node).Link_Node;
                      Color : constant Render_Color := Colors.Resolve
                        (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));

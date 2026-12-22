@@ -28,12 +28,18 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   international faces), at most 48 MiB of font files. Layout and drawing resolve each
   codepoint through the same font. A codepoint no font maps draws U+FFFD.
 - Pair kerning comes from the drawing font's GPOS 'kern' feature or its legacy kern table, as
-  Textrender reads it. It applies between neighbouring characters of one text node, in
-  measurement as in placement, and in either direction: a pair is looked up in stored order
-  and widens its visually left glyph. In reordered lines, visual neighbours of one direction
-  run kern by their base glyphs, Arabic by the presentation forms drawn; measurement kerns
-  the stored letters. Ligature glyphs, publisher fonts, kerning across text nodes and pairs
-  that straddle a direction change are not kerned.
+  Textrender reads it. It applies between neighbouring grapheme clusters drawn from one face
+  at one size, weight, slant and baseline, across text nodes, in measurement as in placement,
+  and in either direction: a pair is looked up in stored order and widens its visually left
+  glyph. A cluster kerns by its last spacing character; a ligature by its glyph, after
+  substitution. In reordered lines, visual neighbours of one direction run kern by their base
+  glyphs, Arabic by the presentation forms drawn; measurement kerns the stored letters. Pairs
+  that straddle a direction change are separate runs and do not kern, as in HarfBuzz.
+  Publisher faces kern from pairs read while the face is loaded, for neighbours that occur in
+  its text, at most 8192 pairs a face.
+- Combining marks the font attaches through GPOS 'mark' (mark-to-base, mark-to-ligature) and
+  'mkmk' (mark-to-mark) anchors take no width and sit on their base, or on the previous mark,
+  at the font's offset. Marks the font does not attach keep their own advance.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of ASCII letters
   in one node of the bundled face use Latin liga in chunks of up to 256 letters.

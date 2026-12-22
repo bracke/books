@@ -28,6 +28,7 @@ package body Books.Embedded is
       I : Integer := Text'First;
       Point, Bottom : Natural := 0;
       Pending : Glyphs.Map;
+      Placed : Pairs.Map;
       Seen : Points.Set;
       procedure Release is
       begin
@@ -68,6 +69,62 @@ package body Books.Embedded is
          end if;
          Pending.Insert (Key (Face, Point), (M, Float (F.Ascent (Font)) * Scale, Float (F.Descent (Font)) * Scale));
       end Record_Glyph;
+      --  Kerning between neighbours, and marks on the base or mark before them,
+      --  in the order Text stores them.
+      procedure Record_Pairs is
+         Previous, Base : Natural := 0;  --  Glyph indices; 0 for none.
+         Previous_Point, Base_Point : Natural := 0;
+         Previous_Is_Mark : Boolean := False;
+         J : Integer := Text'First;
+         C, Glyph : Natural;
+         procedure Put (How : Placement; Left, Right : Natural; X, Y : Integer) is
+            K : constant Long_Long_Integer := Pair_Key (Face, How, Left, Right);
+         begin
+            if Natural (Placed.Length) < Max_Pairs and then not Placed.Contains (K) then
+               Placed.Insert (K, (Float (X) * Scale, Float (Y) * Scale));
+            end if;
+         end Put;
+      begin
+         while J <= Text'Last and then not Stop.Requested and then Natural (Placed.Length) < Max_Pairs loop
+            Guikit.Utf8.Decode_Next_Codepoint (Text, J, C);
+            if not F.Glyph_Index_Of (Font, C, Glyph) or else Glyph = 0 then
+               Previous := 0;
+               Base := 0;
+            else
+               declare
+                  Found, On_Previous : Boolean := False;
+                  X, Y : Integer := 0;
+               begin
+                  if Previous_Is_Mark and then Previous /= 0 then
+                     F.Mark_Offset (Font, Previous, Glyph, Textrender.Mark_To_Mark, On_Previous, X, Y);
+                     if On_Previous then
+                        Put (On_Mark, Previous_Point, C, X, Y);
+                     end if;
+                  end if;
+                  if Base /= 0 then
+                     F.Mark_Offset (Font, Base, Glyph, Textrender.Mark_To_Base, Found, X, Y);
+                     if Found then
+                        Put (On_Base, Base_Point, C, X, Y);
+                     end if;
+                  end if;
+                  Found := Found or else On_Previous;
+                  if not Found and then Previous /= 0 then
+                     X := F.Kerning (Font, Previous, Glyph);
+                     if X /= 0 then
+                        Put (Kerned, Previous_Point, C, X, 0);
+                     end if;
+                  end if;
+                  if not Found then
+                     Base := Glyph;
+                     Base_Point := C;
+                  end if;
+                  Previous_Is_Mark := Found;
+                  Previous := Glyph;
+                  Previous_Point := C;
+               end;
+            end if;
+         end loop;
+      end Record_Pairs;
    begin
       Valid := False;
       if Data'Length < 12 or else Output.Used_Rows >= Height or else Text = "" then
@@ -88,6 +145,9 @@ package body Books.Embedded is
                Record_Glyph;
             end if;
          end loop;
+         if F.Has_Kerning (Font) or else F.Has_Mark_Attachment (Font) then
+            Record_Pairs;
+         end if;
          if Bottom > 0 and then not Stop.Requested then
             if Output.Pixels.Is_Empty then
                if not Budgets.Reserve (Output.Reservation, Budgets.Fonts, Limits.Size (Width * Height)) then
@@ -104,6 +164,9 @@ package body Books.Embedded is
             Output.Used_Rows := Output.Used_Rows + Bottom;
             for C in Pending.Iterate loop
                Output.Items.Insert (Glyphs.Key (C), Glyphs.Element (C));
+            end loop;
+            for C in Placed.Iterate loop
+               Output.Positions.Include (Pairs.Key (C), Pairs.Element (C));
             end loop;
             Valid := True;
          end if;

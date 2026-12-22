@@ -92,7 +92,7 @@ begin
          Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
            & "@font-face{font-family:'Example';font-weight:bold;font-style:normal;src:url('" & URI & "') "
            & "format('truetype')}p{font-family:'Example', serif;font-weight:700}</style></head>"
-           & "<body><p>Wi Wi&#x10FFFD;</p><p style='font-weight:400'>plain</p></body></html>";
+           & "<body><p>Wi AVA&#x301; Wi&#x10FFFD;</p><p style='font-weight:400'>plain</p></body></html>";
       begin
          Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data));
          Books.Reader.Open (S, File, Font, 450, 320);
@@ -104,6 +104,18 @@ begin
                     and then S.Flow.Items (1).Advance > S.Flow.Items (2).Advance
                     and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Face = 0, "family and weight");
             Assert (not S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, 16#10FFFD#)), "missing glyph fallback");
+            --  The publisher face kerns A V and puts the combining acute on A.
+            Assert (S.Doc.Fonts.Positions.Contains
+                      (Books.Embedded.Pair_Key (1, Books.Embedded.Kerned, Character'Pos ('A'), Character'Pos ('V')))
+                    and then S.Doc.Fonts.Positions.Contains
+                      (Books.Embedded.Pair_Key (1, Books.Embedded.On_Base, Character'Pos ('A'), 16#301#)),
+                    "publisher pairs recorded");
+            Assert (S.Flow.Items (4).Codepoint = Character'Pos ('A') and then S.Flow.Items (7).Codepoint = 16#301#
+                    and then S.Flow.Items (4).Advance < S.Flow.Items (6).Advance - 0.5,
+                    "publisher face kerns" & S.Flow.Items (4).Advance'Image & S.Flow.Items (6).Advance'Image);
+            Assert (S.Flow.Items (7).Advance = 0.0 and then S.Flow.Items (7).Rise > 1.0
+                    and then S.Flow.Items (8).X = S.Flow.Items (6).X + S.Flow.Items (6).Advance,
+                    "publisher face attaches the mark" & S.Flow.Items (7).Rise'Image);
             Books.Reader.Resize (S, Font, 210, 320);
             Draw (S'Access, V, Font, Frame);
             Assert (not V.Combined.Is_Empty, "font atlas after resize");

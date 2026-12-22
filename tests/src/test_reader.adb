@@ -165,23 +165,84 @@ begin
    end;
    --  DejaVu Sans kerns A V and V A closer, A A slightly apart and V V not at
    --  all: seven tight pairs narrow the first line against the second. A lone
-   --  A gives the unkerned advance. Kerning stops at a text node boundary,
-   --  and placed glyphs stay contiguous.
+   --  A gives the unkerned advance. Kerning continues across a text node of
+   --  the same face, stops at a bold one, and placed glyphs stay contiguous.
    Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>AVAVAVAV</p><p>AAAAVVVV</p>"
-     & "<p>A<b>V</b></p><p>A</p></body></html>"));
+     & "<p>A<b>V</b></p><p>A<span>V</span></p><p>A</p></body></html>"));
    Open (S, File, Font, 600, 400);
-   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Items.Last_Index = 19,
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 5 and then S.Flow.Items.Last_Index = 21,
            "kerning sample" & S.Flow.Rows.Last_Index'Image);
    Assert (S.Flow.Rows (1).Width < S.Flow.Rows (2).Width - 1.0,
            "kerned width" & S.Flow.Rows (1).Width'Image & S.Flow.Rows (2).Width'Image);
-   Assert (S.Flow.Items (1).Advance < S.Flow.Items (19).Advance - 0.5, "A before V is kerned closer");
-   Assert (S.Flow.Items (9).Advance > S.Flow.Items (19).Advance + 0.1, "A before A is kerned apart");
-   Assert (abs (S.Flow.Items (17).Advance - S.Flow.Items (19).Advance) < 0.01, "no kerning across text nodes");
+   Assert (S.Flow.Items (1).Advance < S.Flow.Items (21).Advance - 0.5, "A before V is kerned closer");
+   Assert (S.Flow.Items (9).Advance > S.Flow.Items (21).Advance + 0.1, "A before A is kerned apart");
+   Assert (abs (S.Flow.Items (17).Advance - S.Flow.Items (21).Advance) < 0.01, "no kerning into bold");
+   Assert (abs (S.Flow.Items (19).Advance - S.Flow.Items (1).Advance) < 0.01, "kerning across a span");
    for I in 2 .. 8 loop
       Assert (abs (S.Flow.Items (I).X - (S.Flow.Items (I - 1).X + S.Flow.Items (I - 1).Advance)) < 0.01,
               "kerned glyphs stay contiguous");
    end loop;
+   --  A ligature glyph kerns with its neighbours by glyph index, after
+   --  substitution: a letter the font kerns against f takes the font's pair
+   --  with the ffi ligature instead (none in DejaVu Sans), and with f alone
+   --  the f pair.
+   declare
+      Ligature : Natural;
+      Partner : Character := ' ';
+      Scale : Float;
+      function F_Pair (C : Character) return Float is (Font.Kerning (Character'Pos (C), Character'Pos ('f')));
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>ffi</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Ligature := S.Flow.Items (1).Glyph_Index;
+      Scale := S.Doc.Info (S.Flow.Items (1).Node).Style.Size / Float (Books.Layout.Raster_Size);
+      for C in Character range '!' .. '~' loop
+         if abs F_Pair (C) > 0.2 and then abs (F_Pair (C) - Font.Kerning_By_Index
+           (Font.Glyph_Index_For (Character'Pos (C)), Ligature)) > 0.2
+         then
+            Partner := C;
+            exit;
+         end if;
+      end loop;
+      Assert (Ligature /= 0 and then Partner /= ' ', "a letter kerns differently against f and ffi");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Partner & "ffi</p><p>" & Partner & "f</p><p>"
+        & Partner & "</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Assert (S.Flow.Items.Last_Index = 5 and then S.Flow.Items (2).Glyph_Index = Ligature, "ligature sample");
+      Assert (abs (S.Flow.Items (1).Advance - (S.Flow.Items (5).Advance + Scale * Font.Kerning_By_Index
+                (Font.Glyph_Index_For (Character'Pos (Partner)), Ligature))) < 0.01,
+              "kerned against the ligature glyph " & Partner);
+      Assert (abs (S.Flow.Items (3).Advance - (S.Flow.Items (5).Advance + Scale * F_Pair (Partner))) < 0.01,
+              "kerned against f");
+      Assert (abs (S.Flow.Items (2).X - S.Flow.Items (1).Advance) < 0.01, "ligature placed after its kerned left");
+   end;
+   --  Combining marks sit where the font attaches them: an acute on A from
+   --  DejaVu Sans' mark-to-base anchors, a second acute on the first by its
+   --  mark-to-mark anchors. Marks take no width.
+   declare
+      Acute : constant String := Guikit.Utf8.Encode (16#301#);
+      Found : Boolean;
+      DX, DY : Float;
+      Scale : Float;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>A" & Acute & Acute & "A</p><p>AA</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index = 6, "mark sample" & S.Flow.Items.Last_Index'Image);
+      Scale := S.Doc.Info (S.Flow.Items (1).Node).Style.Size / Float (Books.Layout.Raster_Size);
+      Font.Mark_Offset (Font.Glyph_Index_For (Character'Pos ('A')), Font.Glyph_Index_For (16#301#),
+                        Textrender.Mark_To_Base, Found, DX, DY);
+      Assert (Found and then S.Flow.Items (2).Codepoint = 16#301# and then S.Flow.Items (2).Advance = 0.0
+              and then abs (S.Flow.Items (2).X - (S.Flow.Items (1).X + DX * Scale)) < 0.01
+              and then abs (S.Flow.Items (2).Rise - DY * Scale) < 0.01, "acute on A" & S.Flow.Items (2).Rise'Image);
+      Assert (S.Flow.Items (3).Advance = 0.0 and then S.Flow.Items (3).Rise > S.Flow.Items (2).Rise + 1.0,
+              "second acute on the first" & S.Flow.Items (3).Rise'Image);
+      Assert (abs (S.Flow.Rows (1).Width - S.Flow.Rows (2).Width) < 0.01
+              and then abs (S.Flow.Items (4).X - S.Flow.Items (1).Advance) < 0.01, "marks take no width");
+   end;
    --  Right-to-left kerning, with a font of empty outlines that maps alef, bet
    --  and gimel (glyphs 1 .. 3, advance 600 of 1000) and kerns alef then bet
    --  by -200. Alef bet gimel draws gimel, bet, alef from the left: bet, the
