@@ -182,6 +182,88 @@ begin
       Assert (abs (S.Flow.Items (I).X - (S.Flow.Items (I - 1).X + S.Flow.Items (I - 1).Advance)) < 0.01,
               "kerned glyphs stay contiguous");
    end loop;
+   --  Right-to-left kerning, with a font of empty outlines that maps alef, bet
+   --  and gimel (glyphs 1 .. 3, advance 600 of 1000) and kerns alef then bet
+   --  by -200. Alef bet gimel draws gimel, bet, alef from the left: bet, the
+   --  pair's left glyph, narrows. Bet alef gimel draws gimel alef bet, whose
+   --  visual neighbours alef bet stored as bet alef must not kern.
+   declare
+      function U8 (V : Natural) return String is [1 => Character'Val (V mod 256)];
+      function U16 (V : Natural) return String is (U8 (V / 256) & U8 (V));
+      function U32 (V : Natural) return String is (U16 (V / 65_536) & U16 (V mod 65_536));
+      function Repeat (N : Natural; S : String) return String is (if N = 0 then "" else S & Repeat (N - 1, S));
+      Glyphs : constant := 5;  --  .notdef, alef, bet, gimel, U+FFFD
+      Head : constant String := U32 (16#1_0000#) & U32 (16#1_0000#) & U32 (0) & U32 (16#5F0F_3CF5#) & U16 (0)
+        & U16 (1000) & Repeat (4, U32 (0)) & U16 (0) & U16 (0) & U16 (1000) & U16 (1000) & U16 (0) & U16 (8)
+        & U16 (2) & U16 (0) & U16 (0);
+      Hhea : constant String := U32 (16#1_0000#) & U16 (800) & U16 (65_536 - 200) & U16 (0) & U16 (600)
+        & Repeat (11, U16 (0)) & U16 (Glyphs);
+      Cmap : constant String := U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12)
+        & U16 (4) & U16 (40) & U16 (0) & U16 (6) & U16 (4) & U16 (1) & U16 (2)
+        & U16 (16#5D2#) & U16 (16#FFFD#) & U16 (16#FFFF#) & U16 (0)
+        & U16 (16#5D0#) & U16 (16#FFFD#) & U16 (16#FFFF#)
+        & U16 (65_536 - 16#5CF#) & U16 (7) & U16 (1) & Repeat (3, U16 (0));
+      GPOS : constant String := U16 (1) & U16 (0) & U16 (10) & U16 (30) & U16 (44)
+        & U16 (1) & "hebr" & U16 (8) & U16 (4) & U16 (0) & U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (0)
+        & U16 (1) & "kern" & U16 (8) & U16 (0) & U16 (1) & U16 (0)
+        & U16 (1) & U16 (4) & U16 (2) & U16 (0) & U16 (1) & U16 (8)
+        & U16 (1) & U16 (18) & U16 (4) & U16 (0) & U16 (1) & U16 (12)
+        & U16 (1) & U16 (2) & U16 (65_536 - 200) & U16 (1) & U16 (1) & U16 (1);
+      type Table is record
+         Tag : String (1 .. 4);
+         Data : Unbounded_String;
+      end record;
+      Tables : constant array (1 .. 8) of Table :=
+        [("head", To_Unbounded_String (Head)), ("hhea", To_Unbounded_String (Hhea)),
+         ("maxp", To_Unbounded_String (U32 (16#5000#) & U16 (Glyphs))),
+         ("hmtx", To_Unbounded_String (Repeat (Glyphs, U16 (600) & U16 (0)))),
+         ("cmap", To_Unbounded_String (Cmap)), ("loca", To_Unbounded_String (Repeat (Glyphs + 1, U16 (0)))),
+         ("glyf", To_Unbounded_String (U32 (0))), ("GPOS", To_Unbounded_String (GPOS))];
+      Directory, Data : Unbounded_String;
+      Path : constant String := "obj/rtl-kern.ttf";
+      Hebrew : Textrender.Renderer;
+      Stop : Books.Jobs.Cancellation;
+      Flow : Books.Layout.Flow;
+      Status : Code;
+      Alef : constant String := Guikit.Utf8.Encode (16#5D0#);
+      Bet : constant String := Guikit.Utf8.Encode (16#5D1#);
+      Gimel : constant String := Guikit.Utf8.Encode (16#5D2#);
+      use type Textrender.Status_Code;
+   begin
+      for T of Tables loop
+         Append (Directory, T.Tag & U32 (0) & U32 (12 + 16 * Tables'Length + Length (Data)) & U32 (Length (T.Data)));
+         Append (Data, T.Data & Repeat ((4 - Length (T.Data) mod 4) mod 4, U8 (0)));
+      end loop;
+      Fixtures.Write (Path, U32 (16#1_0000#) & U16 (Tables'Length) & Repeat (3, U16 (0)) & To_String (Directory)
+                      & To_String (Data));
+      Assert (Hebrew.Load_Font (Path, Books.Layout.Raster_Size, 32, 40, 512, 512) = Textrender.Success,
+              "kerned Hebrew font");
+      Assert (Hebrew.Kerning (16#5D0#, 16#5D1#) < -1.0 and then Hebrew.Kerning (16#5D1#, 16#5D0#) = 0.0,
+              "font kerns alef bet only");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Alef & Bet & Gimel & "</p><p>"
+        & Bet & Alef & Gimel & "</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Assert (S.Status = OK, "Hebrew sample");
+      Books.Layout.Reflow (S.Doc, Hebrew, 600, 400, Stop, Flow, Status);
+      Assert (Status = OK and then Flow.Rows.Last_Index = 2 and then Flow.Items.Last_Index = 6,
+              "Hebrew layout" & Status'Image & Flow.Items.Last_Index'Image);
+      Assert (Flow.Items (1).Codepoint = 16#5D2# and then Flow.Items (2).Codepoint = 16#5D1#
+              and then Flow.Items (3).Codepoint = 16#5D0#, "visual order");
+      Assert (Flow.Items (2).Advance < Flow.Items (1).Advance - 1.0
+              and then abs (Flow.Items (3).Advance - Flow.Items (1).Advance) < 0.01,
+              "right-to-left pair kerned on its left glyph" & Flow.Items (1).Advance'Image
+              & Flow.Items (2).Advance'Image);
+      for I in 5 .. 6 loop
+         Assert (abs (Flow.Items (I).Advance - Flow.Items (4).Advance) < 0.01, "stored bet alef does not kern");
+      end loop;
+      Assert (abs (Flow.Rows (1).Width - (Flow.Rows (2).Width + Flow.Items (2).Advance - Flow.Items (1).Advance))
+              < 0.01, "measured as placed");
+      for I in 2 .. 3 loop
+         Assert (abs (Flow.Items (I).X - (Flow.Items (I - 1).X + Flow.Items (I - 1).Advance)) < 0.01,
+                 "kerned right-to-left glyphs stay contiguous");
+      end loop;
+   end;
    --  A Han character DejaVu Sans lacks is drawn from a host fallback font,
    --  when the host has one that maps it.
    if Font.Can_Draw (16#4E2D#) then

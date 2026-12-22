@@ -186,9 +186,6 @@ package body Books.Layout is
 
       procedure Paragraph (Start, Last : Positive; LF : Boolean) is
          Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
-         --  Kerning pairs follow logical order, so only lines that need no
-         --  bidi reordering are kerned.
-         Kerned : constant Boolean := not Guikit.Bidi.Needs_Layout (Data);
          Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
          Opportunities : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Line);
          Points : Clusters.Vector;
@@ -277,8 +274,11 @@ package body Books.Layout is
          end Shape_Runs;
 
          --  Add the kerning between neighbouring clusters of one text node to
-         --  the first one's advance, as Write_Line places them. Ligatures,
-         --  whose glyph indices have no codepoints, are not kerned.
+         --  the first one's advance, as Write_Line places them. Pairs are kerned
+         --  in stored order, which is the font's order for either direction;
+         --  Arabic is measured on its stored letters rather than the forms
+         --  drawn. Ligatures, whose glyph indices have no codepoints, are not
+         --  kerned.
          procedure Kern_Clusters is
             function First_Point (P : Cluster) return Natural is
                Pos : Integer := P.First + 1;
@@ -414,8 +414,18 @@ package body Books.Layout is
             Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right;
             Content : constant String := Text (Offset + 1 .. Limit);
             Column : Natural := 0;
+            --  A line drawn in stored order is kerned glyph by glyph as placed.
+            Logical : constant Boolean := not Guikit.Bidi.Needs_Layout (Content);
             Previous : Natural := 0;  --  The last placed cluster, kerned against the next one.
             Previous_Point : Natural := 0;
+
+            --  Widen the last placed glyph, the left one of a kerned pair.
+            procedure Shift (K : Float) is
+               Last : Glyph renames Result.Items.Reference (Result.Items.Last_Index);
+            begin
+               Last.Advance := Last.Advance + K;
+               Cursor := Cursor + K;
+            end Shift;
 
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
@@ -432,16 +442,10 @@ package body Books.Layout is
                   end if;
                   Previous := 0;
                end if;
-               if Kerned and then Previous /= 0 and then Previous /= J and then Points (Previous).Node = Part.Node
+               if Logical and then Previous /= 0 and then Previous /= J and then Points (Previous).Node = Part.Node
                  and then Points (Previous).Glyph_Index = 0 and then Part.Glyph_Index = 0
                then
-                  declare
-                     K : constant Float := Kern (Previous_Point, C, Part.Node);
-                     Last : Glyph renames Result.Items.Reference (Result.Items.Last_Index);
-                  begin
-                     Last.Advance := Last.Advance + K;
-                     Cursor := Cursor + K;
-                  end;
+                  Shift (Kern (Previous_Point, C, Part.Node));
                end if;
                Previous := J;
                Previous_Point := C;
@@ -459,14 +463,41 @@ package body Books.Layout is
                declare
                   Ordered : constant Guikit.Bidi.Line := Guikit.Bidi.Lay_Out (Content, Supports'Access);
                   Index : array (1 .. Content'Length) of Positive;
+                  Before : Guikit.Bidi.Cluster;
+                  Placed : Boolean := False;
                begin
                   for J in A .. B loop
                      Index (Points (J).First - Offset + 1 .. Points (J).Limit - Offset) := [others => J];
                   end loop;
+                  --  Visual neighbours of one text node and one direction kern by
+                  --  their base glyphs in stored order: left then right in a
+                  --  left-to-right run, right then left in a right-to-left one.
+                  --  The pair's left glyph takes the adjustment either way.
                   for Chunk of Ordered.Clusters loop
-                     for K in Chunk.Glyph_First .. Chunk.Glyph_First + Chunk.Glyph_Count - 1 loop
-                        Add (Ordered.Glyphs (K), Index (Chunk.First + 1));
-                     end loop;
+                     declare
+                        J : constant Positive := Index (Chunk.First + 1);
+                        Left_Of : constant Positive := (if Placed then Index (Before.First + 1) else J);
+                     begin
+                        if Placed and then Left_Of /= J and then Points (Left_Of).Node = Points (J).Node
+                          and then Before.Right_To_Left = Chunk.Right_To_Left
+                          and then Before.Glyph_Count > 0 and then Chunk.Glyph_Count > 0
+                        then
+                           declare
+                              L : constant Natural := Ordered.Glyphs (Before.Glyph_First);
+                              R : constant Natural := Ordered.Glyphs (Chunk.Glyph_First);
+                           begin
+                              Shift (if Chunk.Right_To_Left then Kern (R, L, Points (J).Node)
+                                     else Kern (L, R, Points (J).Node));
+                           end;
+                        end if;
+                        for K in Chunk.Glyph_First .. Chunk.Glyph_First + Chunk.Glyph_Count - 1 loop
+                           Add (Ordered.Glyphs (K), J);
+                        end loop;
+                        if Chunk.Glyph_Count > 0 then
+                           Before := Chunk;
+                           Placed := True;
+                        end if;
+                     end;
                   end loop;
                end;
             else
@@ -536,9 +567,7 @@ package body Books.Layout is
          if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
             Shape_Runs;
          end if;
-         if Kerned then
-            Kern_Clusters;
-         end if;
+         Kern_Clusters;
          Block := Points (1).Node;
          while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
             Block := Doc.Tree (Block).Parent;
