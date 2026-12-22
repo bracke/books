@@ -1,0 +1,127 @@
+with Ada.Containers.Vectors;
+with Ada.Strings.Unbounded;
+with Books.Containers;
+with Books.Documents;
+with Books.Errors;
+with Books.Jobs;
+with Books.Layout;
+with Books.Locations;
+with Books.Search;
+with Books.Navigation;
+with Books.Publications;
+with Books.Styles;
+with Books.Types;
+with Textrender;
+
+package Books.Reader is
+   type Location is record
+      Spine : Types.Occurrence_ID := 1;
+      Offset : Natural := 0;
+   end record;
+   package Trail is new Ada.Containers.Vectors (Positive, Location);
+   type Tint is (Gold, Green, Blue, Purple);
+   type Annotation is record
+      ID, Created, Modified, Note, Quote : Ada.Strings.Unbounded.Unbounded_String;
+      First, Limit : Locations.Anchor;
+      Color : Tint := Gold;
+      Is_Bookmark : Boolean := False;
+      Resolved : Boolean := True;
+   end record;
+   package Annotations is new Ada.Containers.Vectors (Positive, Annotation);
+   type Result_Item is record
+      Position : Location;
+      Limit : Natural;
+      Snippet : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+   package Results is new Ada.Containers.Vectors (Positive, Result_Item);
+   type Segment is record
+      First, Limit : Locations.Anchor;
+      Content : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+   package Segments is new Ada.Containers.Vectors (Positive, Segment);
+   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle);
+   package Totals is new Ada.Containers.Vectors (Positive, Natural);
+   type Session is limited record
+      Loading : Boolean := False;
+      Request : Types.Generation := 1;
+      Pending : Operation := Idle;
+      Origin : Location;
+      Destination : Location;
+      Target_Options : Styles.Preferences;
+      Target_Width, Target_Height : Positive := 1;
+      Query : Ada.Strings.Unbounded.Unbounded_String;
+      Backwards : Boolean := False;
+      Search_Settings : Search.Options;
+      Matches : Results.Vector;
+      Truncated, Wrapped : Boolean := False;
+      Book : Containers.Source;
+      Stop : Jobs.Cancellation;
+      Pub : Publications.Publication;
+      Guide : Navigation.Guide;
+      Doc : Documents.Chapter;
+      Flow : Layout.Flow;
+      Page_Totals : Totals.Vector;
+      Options : Styles.Preferences;
+      Page, Height : Positive := 1;
+      Past, Future : Trail.Vector;
+      Marks : Annotations.Vector;
+      Current_Mark : Natural := 0;
+      Writable : Boolean := True;
+      Revision : Types.Generation := 1;
+      Dirty, Reset_Pending, Save_Error_Pending : Boolean := False;
+      Status : Errors.Code := Errors.OK;
+      Notice : Errors.Code := Errors.OK;
+      Path : Ada.Strings.Unbounded.Unbounded_String;
+      Match, Match_End : Natural := 0;
+      Selection_Start, Selection_End : Natural := 0;
+      Extending_Left : Boolean := False;
+      Completed : Segments.Vector;
+   end record;
+   type Command is (Next, Previous, Next_Chapter, Previous_Chapter, First, Last, Back, Forward,
+                    Larger, Smaller, Reset, Toggle_Styles, Bookmark, Next_Mark);
+   function Here (S : Session) return Location;
+   --  Zero means no exact count for this layout or no linear page at the current location.
+   function Book_Page (S : Session) return Natural;
+   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural);
+   procedure Extend_Selection (S : in out Session; Forward : Boolean);
+   procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
+                            Forward : Boolean; Whole : Boolean := False);
+   procedure Clear_Selection (S : in out Session);
+   type Drag_Origin is record
+      Spine : Types.Occurrence_ID := 1;
+      First, Limit : Natural := 0;
+   end record;
+   procedure Drag_Page (S : in out Session; Font : in out Textrender.Renderer;
+                        Origin : Drag_Origin; Forward : Boolean);
+   procedure Drag_To (S : in out Session; Origin : Drag_Origin; X, Y : Float; Page : Positive);
+   function Covers (S : Session; M : Annotation; First, Limit : Natural) return Boolean;
+   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive);
+   procedure Start_Work (S, Candidate : in out Session);
+   procedure Process (Candidate : in out Session; Font : in out Textrender.Renderer);
+   procedure Collect (S, Candidate : in out Session);
+   function Mark_At_Page (S : Session) return Natural;
+   procedure Resolve_Marks (S : in out Session);
+   procedure Annotate (S : in out Session; Note : String; Color : Tint; Is_Bookmark : Boolean := False);
+   procedure Edit (S : in out Session; Index : Positive; Note : String; Color : Tint);
+   procedure Remove (S : in out Session; Index : Positive);
+   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor);
+   procedure Restore (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor);
+   --  Worker phase. The caller owns S exclusively until the result is handed back.
+   procedure Prepare (S : in out Session; Path : String; Width, Height : Positive;
+                      Defaults : Styles.Preferences := (others => <>));
+   procedure Apply_Defaults (S : in out Session; Font : in out Textrender.Renderer;
+                             Size : Positive; Publisher : Boolean);
+   procedure Finish (S : in out Session; Font : in out Textrender.Renderer);
+   procedure Open (S : in out Session; Path : String; Font : in out Textrender.Renderer; Width, Height : Positive);
+   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive);
+   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command);
+   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link);
+   procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0);
+   procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
+                       Web_Address : out Ada.Strings.Unbounded.Unbounded_String);
+   procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
+                   Page_1, Page_2 : Natural := 0);
+   function Selected_Text (S : Session) return String;
+   function Find (S : in out Session; Font : in out Textrender.Renderer; Query : String;
+                  Reverse_Order : Boolean := False) return Boolean;
+end Books.Reader;

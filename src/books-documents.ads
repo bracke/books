@@ -1,0 +1,52 @@
+with Books.Embedded;
+with Ada.Containers.Vectors;
+with Ada.Containers.Ordered_Maps;
+with Ada.Strings.Unbounded;
+with Books.Containers;
+with Books.Errors;
+with Books.Jobs;
+with Books.Media;
+with Books.Publications;
+with Books.Styles;
+with Books.Types;
+with Books.URIs;
+with Books.XML;
+
+package Books.Documents is
+   use Ada.Strings.Unbounded;
+   type Role is (Generic_Element, Text_Node, Heading, Paragraph, Emphasis, List, List_Item, Table,
+                 Row, Cell, Figure, Image, Link, Footnote, Note_Reference, Code_Block, Line_Break, Rule);
+   type Node is record
+      Kind : Role := Generic_Element;
+      First, Limit : Natural := 0;
+      Style : Styles.Computed;
+      Language, ID : Unbounded_String;
+      Reference : URIs.Target;
+      Web_Address : Unbounded_String;
+      Face : Natural := 0;
+      Ordinal, Children, Column, Table_Node : Natural := 0;
+      Link_Node : Natural := 0;
+      Suppressed : Boolean := False;
+   end record;
+   package Nodes is new Ada.Containers.Vectors (Positive, Node);
+   package Anchors is new Ada.Containers.Ordered_Maps (Unbounded_String, Natural);
+   type Chapter is record
+      Occurrence : Types.Occurrence_ID := 1;
+      Path, Visible : Unbounded_String;
+      Tree : XML.Elements.Vector;
+      Info : Nodes.Vector;
+      IDs : Anchors.Map;
+      Pictures : Media.Pictures.Map;
+      Fonts : Embedded.Sheet;
+      Blocked, Unsupported : Natural := 0;
+   end record;
+   --  Node.First and Limit are zero-based, half-open UTF-8 byte offsets in Visible.
+   --  XML text nodes retain their uncollapsed source. Ambiguous IDs resolve to zero.
+   function Anchor (Doc : Chapter; Fragment : String) return Natural;
+
+   --  Build one chapter. Result is empty after an error and does not borrow Book.
+   procedure Load
+     (Book : in out Containers.Source; P : Publications.Publication; ID : Types.Occurrence_ID;
+      Stop : Jobs.Cancellation; Result : out Chapter; Status : out Errors.Code;
+      Options : Styles.Preferences := (others => <>); Load_Images : Boolean := False);
+end Books.Documents;

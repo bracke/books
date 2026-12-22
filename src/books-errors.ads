@@ -1,0 +1,46 @@
+package Books.Errors with Pure is
+   type Category is (Success, IO, Malformed, Unsupported, Limit, Cancelled, Stale, Persistence, Renderer);
+   type Code is (OK, Read_Error, Invalid_Zip, Invalid_Path, Duplicate_Name, Integrity_Error,
+                 Encrypted, Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
+                 Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Fixed_Layout, Unsupported_Content,
+                 Save_Error, Layout_Error, Window_Error, No_Selection, No_Match);
+
+   --  Stable catalogue keys are independent of ordinal positions.
+   function Key (Value : Code) return String is
+     (case Value is
+         when OK => "status.ok",
+         when Read_Error => "error.read",
+         when Invalid_Zip => "error.zip",
+         when Invalid_Path => "error.path",
+         when Duplicate_Name => "error.duplicate",
+         when Integrity_Error => "error.integrity",
+         when Encrypted => "error.encrypted",
+         when Unsupported_Method => "error.method",
+         when Too_Large => "error.limit",
+         when Stopped => "error.cancelled",
+         when Source_Changed => "error.stale",
+         when Missing => "error.missing",
+         when Invalid_Mimetype => "error.mimetype",
+         when Invalid_URI => "error.uri",
+         when Invalid_XML => "error.xml",
+         when Invalid_Package => "error.package",
+         when Fixed_Layout => "error.fixed",
+         when Unsupported_Content => "error.content",
+         when Save_Error => "error.save",
+         when Layout_Error => "error.layout",
+         when Window_Error => "error.window",
+         when No_Selection => "error.selection",
+         when No_Match => "error.no_match");
+
+   function Kind (Value : Code) return Category is
+     (case Value is
+         when OK => Success,
+         when Read_Error => IO,
+         when Encrypted | Unsupported_Method | Fixed_Layout | Unsupported_Content => Unsupported,
+         when Too_Large => Limit,
+         when Stopped => Cancelled,
+         when Source_Changed => Stale,
+         when Save_Error => Persistence,
+         when Layout_Error | Window_Error => Renderer,
+         when others => Malformed);
+end Books.Errors;

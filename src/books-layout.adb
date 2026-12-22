@@ -1,0 +1,618 @@
+with Ada.Containers;
+with Books.Files;
+with Hostkit.Resources;
+with Shaping.Buffers;
+with Shaping.Faces;
+with Shaping.Features;
+with Shaping.Fonts;
+with Shaping.Results;
+with Shaping.Scripts;
+with Shaping.Shape_Results;
+with Shaping.Shaping;
+with Shaping.Tags;
+with Shaping.Text;
+with Books.Limits;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Guikit.Bidi;
+with Guikit.Utf8;
+with I18N.Segmentation;
+with Books.Styles;
+with Books.Media;
+with Books.Embedded;
+
+package body Books.Layout is
+   use Books.Errors, Books.Styles;
+   use type Textrender.Status_Code;
+   use type Documents.Role;
+   use type Limits.Size;
+   package Seg renames I18N.Segmentation;
+   type Cluster is record
+      First, Limit, Node : Natural;
+      Advance : Float;
+      Allowed : Boolean;
+      Glyph_Index : Natural;
+   end record;
+   package Clusters is new Ada.Containers.Vectors (Positive, Cluster);
+   Overflow, Missing_Font, Cancel : exception;
+
+   --  The face borrows immutable bytes for the lifetime of the program. Copies
+   --  used by worker tasks therefore never duplicate the entire font per run.
+   function Font_Bytes return Shaping.Byte_Array is
+      Data : Unbounded_String;
+   begin
+      Data := Files.Read (Hostkit.Resources.Beside_Executable ("share/fonts/DejaVuSans.ttf"), 2 * Limits.MiB);
+      return Bytes : Shaping.Byte_Array (1 .. Length (Data)) do
+         for I in Bytes'Range loop
+            Bytes (I) := Character'Pos (Element (Data, I));
+         end loop;
+      end return;
+   exception
+      when Files.File_Error => return [];
+   end Font_Bytes;
+
+   Bytes : aliased constant Shaping.Byte_Array := Font_Bytes;
+   Default_Face : Shaping.Faces.Face;
+   Settings : Shaping.Features.Feature_Set;
+   Can_Shape : constant Boolean := Bytes'Length > 0 and then Shaping.Results.Is_Success
+     (Shaping.Faces.From_Borrowed_Bytes (Bytes'Access, Default_Face)) and then Shaping.Results.Is_Success
+     (Shaping.Features.Include (Shaping.Features.Empty,
+       Shaping.Tags.Feature_Tag (Shaping.Tags.Make ('l', 'i', 'g', 'a')), 1, Settings));
+
+   --  Shaping asks its font service for every component of each candidate.
+   --  The bundled face never changes, so resolve its Latin alphabet once.
+   type Alphabet is array (Character range 'A' .. 'z') of Shaping.Glyph_ID;
+   type Latin_Service is new Shaping.Fonts.Font_Service with record
+      IDs : Alphabet := [others => 0];
+   end record;
+
+   overriding function Nominal_Glyph
+     (Service : Latin_Service; Value : Shaping.Code_Point; Glyph : out Shaping.Glyph_ID)
+      return Shaping.Fonts.Mapping_Status
+   is
+      use type Shaping.Glyph_ID;
+   begin
+      Glyph := 0;
+      if Value in Character'Pos ('A') .. Character'Pos ('z') then
+         Glyph := Service.IDs (Character'Val (Value));
+      end if;
+      return (if Glyph = 0 then Shaping.Fonts.Unsupported_Mapping else Shaping.Fonts.Mapped);
+   end Nominal_Glyph;
+
+   Service : aliased Latin_Service;
+   function Prepare_Font return Shaping.Fonts.Font is
+      use type Shaping.Fonts.Mapping_Status;
+      Source : constant Shaping.Fonts.Font := Shaping.Fonts.Create (Default_Face);
+   begin
+      if Can_Shape then
+         for C in Alphabet'Range loop
+            if Shaping.Fonts.Map_Nominal_Glyph (Source, Character'Pos (C), Service.IDs (C)) /= Shaping.Fonts.Mapped then
+               return Source;
+            end if;
+         end loop;
+      end if;
+      return Shaping.Fonts.With_Service (Source, Service'Access);
+   end Prepare_Font;
+   Latin_Font : constant Shaping.Fonts.Font := Prepare_Font;
+
+   function Page_At (Model : Flow; Offset : Natural) return Positive is
+   begin
+      for Row of Model.Rows loop
+         if Offset < Row.Limit then
+            return Row.Page;
+         end if;
+      end loop;
+      return Model.Pages;
+   end Page_At;
+
+   function First_Byte (Model : Flow; Page : Positive) return Natural is
+   begin
+      for Row of Model.Rows loop
+         if Row.Page = Page then
+            return Row.First;
+         end if;
+      end loop;
+      return 0;
+   end First_Byte;
+
+   function Hit (Model : Flow; Page : Positive; X, Y : Float) return Natural is
+   begin
+      for Row of Model.Rows loop
+         if Row.Page = Page and then Y >= Row.Y and then Y < Row.Y + Row.Height then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               declare
+                  G : Glyph renames Model.Items (I);
+               begin
+                  if X >= Row.X + G.X and then X < Row.X + G.X + G.Advance then
+                     return I;
+                  end if;
+               end;
+            end loop;
+         end if;
+      end loop;
+      return 0;
+   end Hit;
+
+   procedure Reflow
+     (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
+      Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
+   is
+      Text : constant String := To_String (Doc.Visible);
+      Node : Positive := 1;
+      Top : Float := 0.0;
+      New_Page : Boolean := False;
+      W : constant Float := Float (Width);
+      H : constant Float := Float (Height);
+      Metric : Textrender.Glyph_Metric;
+      Up, Down : Float;
+
+      function Supports (Point : Natural) return Boolean is (Font.Has_Glyph (Point));
+
+      function Advance (Point : Natural; N : Positive; Index : Natural := 0) return Float is
+         Style : Computed renames Doc.Info (N).Style;
+         Face : constant Textrender.Font_Style := (if Style.Italic then Textrender.Italic else Textrender.Regular);
+         C : constant Natural := (if Point = 9 then 32 else Point);
+         Face_ID : constant Natural := Doc.Info (N).Face;
+         Key : constant Natural := Embedded.Key (Face_ID, C);
+      begin
+         Up := Font.Ascent;
+         Down := Font.Descent;
+         if Guikit.Utf8.Is_Required_Zero_Width_Codepoint (C) then
+            return 0.0;
+         elsif Index /= 0 then
+            if Font.Get_Glyph_By_Index (Index, Metric, Style => Face) /= Textrender.Success then
+               raise Missing_Font;
+            end if;
+         elsif Face_ID /= 0 and then Doc.Fonts.Items.Contains (Key) then
+            declare
+               Entry_Data : Embedded.Character_Metrics renames Doc.Fonts.Items (Key);
+            begin
+               Metric := Entry_Data.Metric;
+               Up := Entry_Data.Ascent;
+               Down := Entry_Data.Descent;
+            end;
+         elsif Font.Get_Glyph (C, Metric, Face) /= Textrender.Success
+           and then Font.Get_Glyph (16#FFFD#, Metric, Face) /= Textrender.Success
+         then
+            raise Missing_Font;
+         end if;
+         return Metric.Advance_X * Style.Size / Float (Raster_Size) * (if Point = 9 then 4.0 else 1.0);
+      end Advance;
+
+      procedure Paragraph (Start, Last : Positive; LF : Boolean) is
+         Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
+         Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
+         Opportunities : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Line);
+         Points : Clusters.Vector;
+         Opportunity : Positive := 1;
+         First : Positive := 1;
+         Block : Natural;
+         Item : Computed;
+         Column_Size : Float := 0.0;
+         Initial_Row : constant Positive := Result.Rows.Last_Index + 1;
+
+         --  Compact same-node ASCII runs in place. A font substitution changes
+         --  only the displayed glyph and its geometry, never the source bytes.
+         procedure Shape_Runs is
+            Input, Output : Positive := 1;
+            Workspace : Shaping.Buffers.Shape_Workspace;
+            Glyphs : Shaping.Shape_Results.Glyph_Array (1 .. 256);
+            Count : Natural;
+
+            function Latin (P : Cluster) return Boolean is
+              (P.Limit = P.First + 1 and then Text (P.Limit) in 'a' .. 'z' | 'A' .. 'Z'
+               and then Doc.Info (P.Node).Face = 0);
+
+            procedure Emit (Part : Cluster) is
+            begin
+               Points.Replace_Element (Output, Part);
+               Output := Output + 1;
+            end Emit;
+         begin
+            while Input <= Points.Last_Index loop
+               if Stop.Requested then
+                  raise Cancel;
+               end if;
+               declare
+                  Head : constant Cluster := Points (Input);
+                  Finish : Positive := Input;
+               begin
+                  if Latin (Head) then
+                     while Finish < Points.Last_Index and then Finish - Input < 255
+                       and then Points (Finish + 1).Node = Head.Node and then Latin (Points (Finish + 1))
+                     loop
+                        Finish := Finish + 1;
+                     end loop;
+                  end if;
+                  if Finish = Input then
+                     Emit (Head);
+                  else
+                     declare
+                        Run : aliased Shaping.Byte_Array := [1 .. Finish - Input + 1 => 0];
+                     begin
+                        for K in Run'Range loop
+                           Run (K) := Character'Pos (Text (Head.First + K));
+                        end loop;
+                        if Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
+                          (Latin_Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
+                           (Script => Shaping.Scripts.Latin_Script, others => <>), Settings,
+                           Shaping.Shaping.Defaults, Workspace, Glyphs, Count, Compute_Advances => False))
+                        then
+                           for I in 1 .. Count loop
+                              declare
+                                 A : constant Positive := Input + Natural (Glyphs (I).Cluster);
+                                 B : constant Positive := (if I = Count then Finish
+                                   else Input + Natural (Glyphs (I + 1).Cluster) - 1);
+                                 Part : Cluster := Points (A);
+                              begin
+                                 if B > A then
+                                    Part.Limit := Points (B).Limit;
+                                    Part.Allowed := Points (B).Allowed;
+                                    Part.Glyph_Index := Natural (Glyphs (I).ID);
+                                    Part.Advance := Advance
+                                      (Character'Pos (Text (Part.First + 1)), Part.Node, Part.Glyph_Index);
+                                 end if;
+                                 Emit (Part);
+                              end;
+                           end loop;
+                        else
+                           for I in Input .. Finish loop
+                              Emit (Points.Element (I));
+                           end loop;
+                        end if;
+                     end;
+                  end if;
+                  Input := Finish + 1;
+               end;
+            end loop;
+            Points.Set_Length (Ada.Containers.Count_Type (Output - 1));
+         end Shape_Runs;
+
+         procedure Align_Cells is
+            Table : constant Natural := Doc.Info (Block).Table_Node;
+            Column : Natural := 0;
+            Used : Float := 0.0;
+         begin
+            if Doc.Info (Block).Kind /= Documents.Row or else Table = 0 or else
+              Doc.Info (Table).Children not in 2 .. 32 or else Guikit.Bidi.Needs_Layout (Data)
+            then
+               return;
+            end if;
+            Column_Size := (W - Item.Margin.Left - Item.Margin.Right - Item.Padding.Left - Item.Padding.Right)
+              / Float (Doc.Info (Table).Children);
+            for Part of Points loop
+               if Doc.Info (Part.Node).Column /= Column then
+                  Column := Doc.Info (Part.Node).Column;
+                  Used := 0.0;
+               end if;
+               Used := Used + Part.Advance;
+               if Column = 0 or else Used + 6.0 > Column_Size then
+                  Column_Size := 0.0;
+                  return;
+               end if;
+            end loop;
+         end Align_Cells;
+
+         --  Move only whole measured lines. Their logical spans and horizontal
+         --  hit regions stay intact. Oversized blocks still make forward progress.
+         procedure Balance is
+            Final : constant Positive := Result.Rows.Last_Index;
+            First_Page : constant Positive := Result.Rows (Initial_Row).Page;
+            Split : Positive := Initial_Row;
+            Total : Float := 0.0;
+
+            procedure Place (Start_At, Page : Positive) is
+            begin
+               Result.Pages := Page;
+               Top := 0.0;
+               for I in Start_At .. Final loop
+                  declare
+                     Row : Line renames Result.Rows (I);
+                  begin
+                     if Top > 0.0 and then Top + Row.Height > H then
+                        Top := 0.0;
+                        Result.Pages := Result.Pages + 1;
+                     end if;
+                     Row.Page := Result.Pages;
+                     Row.Baseline := Top + (Row.Baseline - Row.Y);
+                     Row.Y := Top;
+                     Top := Top + Row.Height;
+                  end;
+               end loop;
+            end Place;
+         begin
+            if First_Page = Result.Pages then
+               return;
+            end if;
+            while Split < Final and then Result.Rows (Split).Page = First_Page loop
+               Split := Split + 1;
+            end loop;
+            if Initial_Row > 1 and then Result.Rows (Initial_Row - 1).Page = First_Page then
+               if Split - Initial_Row < Item.Orphans then
+                  Place (Initial_Row, First_Page + 1);
+               elsif First_Page + 1 = Result.Pages and then (Item.Avoid_Split or else Final - Split + 1 < Item.Widows)
+               then
+                  for I in Initial_Row .. Final loop
+                     Total := Total + Result.Rows (I).Height;
+                  end loop;
+                  if Total <= H then
+                     Place (Initial_Row, First_Page + 1);
+                     return;
+                  end if;
+               end if;
+            end if;
+            --  Borrow lines from the preceding page only if both fragments fit.
+            if Item.Widows > Final - Initial_Row + 1 then
+               return;
+            end if;
+            Split := Final - Item.Widows + 1;
+            if Split - Initial_Row < Item.Orphans or else Result.Rows (Split).Page /= Result.Pages - 1
+              or else Result.Rows (Split - Item.Orphans).Page /= Result.Pages - 1
+            then
+               return;
+            end if;
+            Total := 0.0;
+            for I in Split .. Final loop
+               Total := Total + Result.Rows (I).Height;
+            end loop;
+            if Total <= H then
+               Place (Split, Result.Pages);
+            end if;
+         end Balance;
+
+         procedure Write_Line (A, B : Positive; Final : Boolean) is
+            Offset : constant Natural := Points (A).First;
+            Limit : constant Natural := Points (B).Limit;
+            Cursor : Float := 0.0;
+            Ascent, Descent, Leading : Float := 0.0;
+            Row : Line := (First => Offset, Limit => Limit + Boolean'Pos (Final and then LF),
+                           Start_Glyph => Result.Items.Last_Index + 1, End_Glyph => 0,
+                           Page => Result.Pages, others => 0.0);
+            X : constant Float := Item.Margin.Left + Item.Padding.Left + (if A = 1 then Item.Indent else 0.0);
+            Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right;
+            Content : constant String := Text (Offset + 1 .. Limit);
+            Column : Natural := 0;
+
+            procedure Add (C : Natural; J : Positive) is
+               Part : Cluster renames Points (J);
+               Style : Computed renames Doc.Info (Part.Node).Style;
+               Step : constant Float := Advance (C, Part.Node, Part.Glyph_Index);
+            begin
+               if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
+                  Column := Doc.Info (Part.Node).Column;
+                  Cursor := Float (Column - 1) * Column_Size;
+                  if C = 32 then
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0));
+                     return;
+                  end if;
+               end if;
+               Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
+               Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
+               Leading := Float'Max (Leading, Style.Leading * Style.Size);
+               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index));
+               Cursor := Cursor + Step;
+            end Add;
+         begin
+            if Guikit.Bidi.Needs_Layout (Content) then
+               if Content'Length > 8_192 then
+                  raise Overflow;
+               end if;
+               declare
+                  Ordered : constant Guikit.Bidi.Line := Guikit.Bidi.Lay_Out (Content, Supports'Access);
+                  Index : array (1 .. Content'Length) of Positive;
+               begin
+                  for J in A .. B loop
+                     Index (Points (J).First - Offset + 1 .. Points (J).Limit - Offset) := [others => J];
+                  end loop;
+                  for Chunk of Ordered.Clusters loop
+                     for K in Chunk.Glyph_First .. Chunk.Glyph_First + Chunk.Glyph_Count - 1 loop
+                        Add (Ordered.Glyphs (K), Index (Chunk.First + 1));
+                     end loop;
+                  end loop;
+               end;
+            else
+               for J in A .. B loop
+                  declare
+                     Pos : Integer := Points (J).First + 1;
+                     C : Natural;
+                  begin
+                     while Pos <= Points (J).Limit loop
+                        Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                        Add (C, J);
+                        exit when Points (J).Glyph_Index /= 0;
+                     end loop;
+                  end;
+               end loop;
+            end if;
+            Row.End_Glyph := Result.Items.Last_Index;
+            Row.Height := Float'Max (1.0, Float'Max (Leading, Ascent + Descent));
+            Row.Width := Cursor;
+            Row.X := X;
+            if Item.Align = Center then
+               Row.X := X + Float'Max (0.0, (Available - Cursor) / 2.0);
+            elsif Item.Align = Right or else (Item.Align = Styles.Start and then Item.Flow = RTL) then
+               Row.X := X + Float'Max (0.0, Available - Cursor);
+            end if;
+            if Top > 0.0 and then (New_Page or else Top + Row.Height > H) then
+               Result.Pages := Result.Pages + 1;
+               Top := 0.0;
+            end if;
+            New_Page := False;
+            Row.Page := Result.Pages;
+            Row.Y := Top;
+            Row.Baseline := Top + Ascent + (Row.Height - Ascent - Descent) / 2.0;
+            Top := Top + Row.Height;
+            Result.Rows.Append (Row);
+         end Write_Line;
+      begin
+         for J in 1 .. Boundaries'Last - 1 loop
+            declare
+               A : constant Positive := Start + Boundaries (J) - 1;
+               B : constant Positive := Start + Boundaries (J + 1) - 1;
+               Pos : Integer := A;
+               C : Natural;
+               Step : Float := 0.0;
+            begin
+               if Stop.Requested then
+                  raise Cancel;
+               end if;
+               while Node <= Doc.Info.Last_Index and then
+                 (Doc.Info (Node).Kind not in Documents.Text_Node | Documents.Image or else Doc.Info (Node).Limit < A)
+               loop
+                  Node := Node + 1;
+               end loop;
+               if Node > Doc.Info.Last_Index then
+                  raise Overflow;
+               end if;
+               while Opportunities (Opportunity) < Boundaries (J + 1) loop
+                  Opportunity := Opportunity + 1;
+               end loop;
+               while Pos < B loop
+                  Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                  Step := Step + Advance (C, Node);
+               end loop;
+               Points.Append (Cluster'(A - 1, B - 1, Node, Step, Opportunities (Opportunity) = Boundaries (J + 1), 0));
+            end;
+         end loop;
+         if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
+            Shape_Runs;
+         end if;
+         Block := Points (1).Node;
+         while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
+            Block := Doc.Tree (Block).Parent;
+         end loop;
+         Item := Doc.Info (Block).Style;
+         declare
+            Parent : Natural := Doc.Tree (Block).Parent;
+            Left : Float := Item.Margin.Left + Item.Padding.Left + Item.Border;
+            Right : Float := Item.Margin.Right + Item.Padding.Right + Item.Border;
+         begin
+            while Parent /= 0 loop
+               declare
+                  P : Computed renames Doc.Info (Parent).Style;
+               begin
+                  Left := Left + P.Margin.Left + P.Padding.Left + P.Border;
+                  Right := Right + P.Margin.Right + P.Padding.Right + P.Border;
+                  if Doc.Info (Parent).Kind = Documents.List and then Item.Marker /= None then
+                     Left := Left + 2.0 * Item.Size;
+                  end if;
+               end;
+               Parent := Doc.Tree (Parent).Parent;
+            end loop;
+            Item.Margin.Left := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Left));
+            Item.Margin.Right := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Right));
+            Item.Padding.Left := 0.0;
+            Item.Padding.Right := 0.0;
+            if Item.Width > 0.0 and then W <= 4096.0 then
+               Item.Margin.Right := Float'Max (Item.Margin.Right, W - Item.Margin.Left - Item.Width);
+            end if;
+            Item.Indent := Float'Max (-Item.Margin.Left, Float'Min (Item.Indent, W * 0.2));
+         end;
+         Align_Cells;
+         New_Page := New_Page or else Item.Break_Before;
+         if Top > 0.0 then
+            Top := Top + Float'Max (0.0, Item.Margin.Top + Item.Padding.Top);
+         end if;
+         while First <= Points.Last_Index loop
+            declare
+               Available : constant Float := W - Item.Margin.Left - Item.Margin.Right
+                 - Item.Padding.Left - Item.Padding.Right - (if First = 1 then Item.Indent else 0.0);
+               Used : Float := 0.0;
+               Break_At : Natural := 0;
+               Next : Positive := First;
+            begin
+               while Next <= Points.Last_Index loop
+                  exit when Next > First and then Used + Points (Next).Advance > Available;
+                  Used := Used + Points (Next).Advance;
+                  if Points (Next).Allowed then
+                     Break_At := Next;
+                  end if;
+                  Next := Next + 1;
+               end loop;
+               if Next <= Points.Last_Index and then Break_At >= First then
+                  Next := Break_At + 1;
+               end if;
+               Write_Line (First, Next - 1, Next > Points.Last_Index);
+               First := Next;
+            end;
+         end loop;
+         Balance;
+         Top := Top + Float'Max (0.0, Item.Margin.Bottom + Item.Padding.Bottom);
+         New_Page := Item.Break_After;
+      end Paragraph;
+
+      procedure Illustration (Start, Last : Positive) is
+         P : Media.Picture renames Doc.Pictures (Node);
+         Style : Computed renames Doc.Info (Node).Style;
+         Scale : constant Float := Float'Min
+           (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width))) / Float (P.Width),
+            Float'Min (H, (if Style.Height > 0.0 then Style.Height else H)) / Float (P.Height));
+         DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
+         DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
+         N : constant Positive := Result.Items.Last_Index + 1;
+      begin
+         if Top > 0.0 and then (New_Page or else Top + DY > H) then
+            Top := 0.0;
+            Result.Pages := Result.Pages + 1;
+         end if;
+         New_Page := False;
+         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0));
+         Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
+                                   (W - DX) / 2.0, Top, Top, DY, DX));
+         Top := Top + DY;
+      end Illustration;
+
+      Start : Positive := 1;
+   begin
+      Result := (others => <>);
+      Status := OK;
+      if Stop.Requested then
+         raise Cancel;
+      elsif not Seg.Available then
+         raise Missing_Font;
+      end if;
+      for I in 1 .. Text'Last + 1 loop
+         if I - Start > 32_768 then
+            raise Overflow;
+         elsif I > Text'Last or else Text (I) = ASCII.LF then
+            if I /= Start then
+               while Node <= Doc.Info.Last_Index and then
+                 (Doc.Info (Node).Kind not in Documents.Text_Node | Documents.Image
+                  or else Doc.Info (Node).Limit < Start)
+               loop
+                  Node := Node + 1;
+               end loop;
+               if Doc.Pictures.Contains (Node) then
+                  Illustration (Start, I);
+               else
+                  Paragraph (Start, I, I <= Text'Last);
+               end if;
+            elsif I <= Text'Last then
+               if Top > 0.0 and then Top + 20.0 > H then
+                  Top := 0.0;
+                  Result.Pages := Result.Pages + 1;
+               end if;
+               Result.Rows.Append (Line'(I - 1, I, 1, 0, Result.Pages, 0.0, Top, Top, 20.0, 0.0));
+               Top := Top + 20.0;
+            end if;
+            Start := I + 1;
+         end if;
+      end loop;
+      if not Budgets.Reserve
+        (Result.Reservation, Budgets.Layouts,
+         Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
+         Limits.Size (Result.Rows.Capacity) * (Line'Size / 8))
+      then
+         raise Overflow;
+      end if;
+   exception
+      when Cancel =>
+         Result := (others => <>);
+         Status := Stopped;
+      when Overflow | Storage_Error =>
+         Result := (others => <>);
+         Status := Too_Large;
+      when Missing_Font =>
+         Result := (others => <>);
+         Status := Layout_Error;
+   end Reflow;
+end Books.Layout;

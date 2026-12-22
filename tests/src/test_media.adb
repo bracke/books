@@ -1,0 +1,120 @@
+with Ada.Directories;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Reader;
+with Books.Files;
+with Books.Embedded;
+with Books.Rendering; use Books.Rendering;
+with Books.Errors; use Books.Errors;
+with Fixtures;
+with Imagelib.Encoding;
+with Guikit.Vulkan;
+with Textrender;
+
+procedure Test_Media is
+   Font : Textrender.Renderer;
+   S : aliased Books.Reader.Session;
+   File : constant String := "obj/picture.epub";
+   Start : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>");
+   Chapter : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+     & "<p>above</p><img src='image' alt='map'/><p>below</p></body></html>";
+   V : View;
+   Frame : Guikit.Vulkan.Submission_Batch;
+   procedure Check (Data, Mime : String; Valid : Boolean; Small : Boolean := False) is
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='" & Mime & "'/>");
+   begin
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Chapter, Picture => Data));
+      Books.Reader.Open (S, File, Font, 80, 320);
+      Assert (S.Status = OK and then Index (S.Doc.Visible, "map") /= 0, "alt text");
+      Assert (S.Doc.Pictures.Is_Empty /= Valid, "decode " & Mime);
+      Draw (S'Access, V, Font, Frame);
+      Assert ((Frame.Icon_Quad_Count > 0) = Valid, "submission " & Mime);
+      if Small then
+         Assert (S.Flow.Rows (2).Width = 2.0 and then S.Flow.Rows (2).Height = 1.0, "native small image");
+      elsif Valid then
+         Assert (S.Flow.Rows (2).Width = 80.0 and then S.Flow.Rows (2).Height = 40.0, "aspect");
+         V.Display := Continuous;
+         V.Scroll := Natural (S.Flow.Rows (2).Y) + 20;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Icon_Quad_Count = 1, "partly scrolled image remains visible");
+         V.Scroll := V.Scroll + 21;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Icon_Quad_Count = 0, "fully scrolled image disappears");
+         V.Scroll := 0;
+      end if;
+   end Check;
+   function PNG return String is
+      Image : Imagelib.Image := Imagelib.Blank (160, 80);
+   begin
+      Image.Pixels.Replace_Element (3, 255);
+      declare
+         Data : constant Imagelib.Byte_Array := Imagelib.Encoding.To_PNG (Image);
+         Result : String (1 .. Data'Length);
+         I : Positive := 1;
+      begin
+         for C of Data loop
+            Result (I) := Character'Val (C);
+            I := I + 1;
+         end loop;
+         return Result;
+      end;
+   end PNG;
+   type Octets is array (Positive range <>) of Natural range 0 .. 255;
+   function Bytes (Data : Octets) return String is
+     ([for C of Data => Character'Val (C)]);
+   --  Two pixels with a two-entry global palette and LZW clear, 0, 1, end.
+   GIF : constant String := "GIF89a" & Bytes ([2, 0, 1, 0, 128, 0, 0, 0, 0, 0, 255, 255, 255,
+     44, 0, 0, 0, 0, 2, 0, 1, 0, 0, 2, 2, 68, 10, 0, 59]);
+   --  A single gray 8x8 block cropped by the frame header to 2x1. Each
+   --  Huffman table has one one-bit code, for zero DC change and end of block.
+   Codes : constant String := Bytes ([1]) & String'(1 .. 16 => ASCII.NUL);
+   JPEG : constant String :=
+     Bytes ([255, 216, 255, 219, 0, 67, 0]) & String'(1 .. 64 => Character'Val (1))
+     & Bytes ([255, 192, 0, 11, 8, 0, 1, 0, 2, 1, 1, 17, 0])
+     & Bytes ([255, 196, 0, 38, 0]) & Codes & Bytes ([16]) & Codes
+     & Bytes ([255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 63, 255, 217]);
+begin
+   Assert (Initialize (Font), "font");
+   Check (PNG, "image/png", True);
+   Check (GIF, "image/gif", True, Small => True);
+   Check (JPEG, "image/jpeg", True, Small => True);
+   Check (JPEG (1 .. 35), "image/jpeg", False);
+   Check ("<svg xmlns='http://www.w3.org/2000/svg' width='160' height='80'>"
+          & "<rect width='160' height='80' fill='blue'/></svg>", "image/svg+xml", True);
+   Check ("GIF89a", "image/gif", False);
+   Check ("unknown", "image/png", False);
+   declare
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='face' href='image' media-type='font/ttf'/>");
+      procedure Typeface (URI, Data : String; Valid : Boolean) is
+         Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+           & "@font-face{font-family:'Example';font-weight:bold;font-style:normal;src:url('" & URI & "') "
+           & "format('truetype')}p{font-family:'Example', serif;font-weight:700}</style></head>"
+           & "<body><p>Wi Wi&#x10FFFD;</p><p style='font-weight:400'>plain</p></body></html>";
+      begin
+         Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data));
+         Books.Reader.Open (S, File, Font, 450, 320);
+         Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 2, "font flow " & S.Status'Image);
+         Draw (S'Access, V, Font, Frame);
+         Assert ((Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height) = Valid, "font submission " & URI);
+         if Valid then
+            Assert (S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, Character'Pos ('W')))
+                    and then S.Flow.Items (1).Advance > S.Flow.Items (2).Advance
+                    and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Face = 0, "family and weight");
+            Assert (not S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, 16#10FFFD#)), "missing glyph fallback");
+            Books.Reader.Resize (S, Font, 210, 320);
+            Draw (S'Access, V, Font, Frame);
+            Assert (not V.Combined.Is_Empty, "font atlas after resize");
+         else
+            Assert (S.Doc.Unsupported > 0 and then V.Combined.Is_Empty, "font fallback");
+         end if;
+      end Typeface;
+   begin
+      Typeface ("image", To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf")), True);
+      Typeface ("image", "not a valid font file", False);
+      Typeface ("https://example.org/font", "ignored", False);
+   end;
+   Ada.Directories.Delete_File (File);
+end Test_Media;

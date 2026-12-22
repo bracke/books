@@ -1,0 +1,65 @@
+with "humanize";
+with "giflib";
+with "jpeglib";
+with "opengl";
+with "df_vulkan";
+with "a11ykit";
+with "jsonlib";
+with "tomllib";
+with "imagelib";
+with "hostkit";
+with "guikit";
+with "textrender";
+with "shaping";
+with "opengl-glfw";
+with "archive_zip";
+with "config/books_config.gpr";
+with "zlib";
+with "cryptolib";
+with "messages";
+with "i18n";
+project Books is
+   package Documentation is
+      for Excluded_Project_Files use
+        ("archive_zip.gpr",
+         guikit'Project_Dir & "guikit.gpr",
+         textrender'Project_Dir & "textrender.gpr",
+         shaping'Project_Dir & "shaping.gpr",
+         cryptolib'Project_Dir & "cryptolib.gpr",
+         hostkit'Project_Dir & "hostkit.gpr",
+         a11ykit'Project_Dir & "a11ykit.gpr", OpenGL'Project_Dir & "opengl.gpr",
+         OpenGL.Glfw'Project_Dir & "opengl-glfw.gpr", Df_Vulkan'Project_Dir & "df_vulkan.gpr",
+         i18n'Project_Dir & "i18n.gpr",
+         messages'Project_Dir & "messages.gpr",
+         zlib'Project_Dir & "zlib.gpr",
+         humanize'Project_Dir & "humanize.gpr",
+         jsonlib'Project_Dir & "jsonlib.gpr",
+         tomllib'Project_Dir & "tomllib.gpr",
+         imagelib'Project_Dir & "imagelib.gpr",
+         giflib'Project_Dir & "giflib.gpr",
+         jpeglib'Project_Dir & "jpeglib.gpr");
+   end Documentation;
+   for Source_Dirs use ("src", "config");
+   for Object_Dir use "obj/" & Books_Config.Build_Profile;
+   for Exec_Dir use "bin";
+   for Main use ("books_main.adb");
+   package Builder is
+      for Executable ("books_main.adb") use "books";
+   end Builder;
+   package Binder is
+      for Switches ("Ada") use ("-Wb");
+   end Binder;
+   Coverage := external ("BOOKS_COVERAGE", "off");
+   Extra := ();
+   case Coverage is
+      when "on" => Extra := ("--coverage", "-O0", "-fno-inline");
+      when others => null;
+   end case;
+   package Linker is
+      for Default_Switches ("Ada") use Extra & ("-lvulkan");
+   end Linker;
+   package Compiler is
+      for Default_Switches ("Ada") use
+        Books_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnata", "-gnatX", "-gnatyM120") & Extra;
+   end Compiler;
+end Books;

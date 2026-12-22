@@ -1,0 +1,53 @@
+# Format support
+
+The executable checks packages and displays a subset of reflowable EPUB. It makes no reading-system conformance claim.
+
+| Input | Current behavior |
+|---|---|
+| OCF | Requires an uncompressed mimetype with data at offset 38 and the exact 20 bytes application/epub+zip. Requires META-INF/container.xml. |
+| ZIP | Stored and raw DEFLATE, signed data descriptors and ZIP64 end records tested. Checks CRC and expanded length when reading a resource. |
+| Container | Tries up to 16 OPF candidates in listed order. Reports other candidates in the model. |
+| XML | UTF-8 and BOM-marked UTF-16LE/BE, namespace bindings, ASCII qualified names, comments, CDATA, predefined and numeric entities. Allows plain HTML and the exact XHTML 1.1 and NCX 2005-1 declarations as inert syntax. Rejects entity declarations. No schema validation, full XML declaration validation, or general XML name support. |
+| OPF | Package versions 2.0 and 3.0, first title/creator/language, declared identifier, local manifest, XHTML fallback, ordered occurrences, linear flags and RTL. The checker requires local resources. Reading mode reports missing optional images and permits alt fallback. |
+| Navigation | EPUB 3 navigation and NCX, ordered nested contents and spine fallback. Internal links resolve local fragments. |
+| Fixed layout | Rejects declared pre-paginated packages and spine overrides, including mixed layouts. |
+| Encryption | Rejects encrypted ZIP entries and any encryption.xml, including obfuscated fonts. |
+
+The checker accepts a restricted subset of valid books. Script execution and remote resource
+retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and German diagnostic catalogues are included.
+
+## Reading support
+
+- XHTML mixed content, headings, paragraphs, links, notes, preformatted text, lists and
+  simple tables contribute logical text. Simple left-to-right rows use equal columns when they fit. Wider rows wrap as text. Local PNG, JPEG, GIF and SVG use Imagelib with alt fallback.
+- A bounded subset of embedded, linked and inline CSS controls sizes, line spacing,
+  alignment, margins, indentation, whitespace, page breaks and decorations. The first named family can use a local
+  unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
+- Chapter layout uses measured advances, Unicode grapheme and line boundaries
+  and Guikit bidi ordering. In paragraphs without bidi layout, runs of ASCII letters
+  in one node of the bundled face use Latin liga in chunks of up to 256 letters.
+  Selection and wrapping preserve each substituted glyph's full source range. Advanced script
+  shaping and full clipping remain open. Spreads pair adjacent pages within one chapter,
+  reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta within a chapter and moves to the adjacent chapter at its boundary.
+- Search covers the primary reading order and checks the current chapter first.
+  Unicode uppercase mapping and NFC normalization preserve original match ranges. Selection follows logical order across linear chapters.
+  History is session-local. Position, bookmarks, highlights and notes use versioned JSON.
+  The results list includes up to 100 matches in primary reading order.
+
+## CSS subset
+
+| Input | Behavior |
+|---|---|
+| Sheets | XHTML style, linked and inline styles, local imports with cycle detection, basic screen and width queries. External URLs are blocked. |
+| Selectors | Type, universal, class, ID, attribute presence or equality, descendant, child and sibling combinators. Supports first-child, root and link pseudo-classes. |
+| Cascade | HTML defaults, publisher specificity and source order, inline styles, important, initial, inherit and unset. P disables publisher CSS. |
+| Lengths | px, pt at 96 dpi, em relative to the computed size or parent for font-size, rem relative to the reader base size, percentages of the reader column for boxes and of parent size for font-size. Unitless line-height is a multiplier. |
+| Typography | Size, line-height, italic, alignment, indent, direction, whitespace, underline and strike. Justification and nowrap are approximate. |
+| Geometry | Block, inline and hidden, shorthand and individual margins and padding, paragraph page breaks. Fitting paragraphs honor break-inside avoidance. Positive integer widows and orphans inherit and default to two. The paginator honors those counts at the first and last split where space permits. Floating point positions round to integer pixels for rectangles. |
+| Fonts | Up to four @font-face rules, local url() source, exact family, weight and italic match. The reader approximates bold with a second slightly offset glyph when no face is selected. |
+| Appearance | Common named colors and three or six digit hex colors map to Guikit palette roles. The high-contrast theme overrides publisher colors. Background tints and uniform border widths apply per line. |
+| Lists and tables | Disc, decimal and none markers. Equal-width columns for simple rows of up to 32 cells. Oversized or bidi rows wrap as text. |
+| Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, WOFF, detailed borders, counters, spanning cells, full multi-page fragmentation. |
+
+Unsupported syntax can increment chapter diagnostics or leave rules unmatched. Invalid dimensions and unsupported display values
+leave earlier valid declarations in place. Full CSS conformance is unverified.

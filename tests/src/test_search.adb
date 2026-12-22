@@ -1,0 +1,145 @@
+with Ada.Directories;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded;
+with Books.Containers;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Jobs;
+with Books.Errors; use Books.Errors;
+with Books.Reader;
+with Books.Rendering;
+with Books.Search; use Books.Search;
+with Books.Types;
+with Fixtures;
+with Guikit.Utf8;
+with Textrender;
+
+procedure Test_Search is
+   use type Books.Types.Occurrence_ID;
+   Token : Books.Jobs.Cancellation;
+   Hit, Wrap : Span;
+   Status : Code;
+   File : constant String := "obj/search.epub";
+   Start : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, "<spine>");
+   OPF : constant String := Ada.Strings.Fixed.Replace_Slice
+     (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='c' linear='no'/>");
+   Font : Textrender.Renderer;
+   S : Books.Reader.Session;
+   function UTF (C : Natural) return String renames Guikit.Utf8.Encode;
+   Sample : constant String := "e" & UTF (16#301#) & "cole" & ASCII.LF & "Stra" & UTF (16#DF#) & "e";
+begin
+   Assert (Books.Rendering.Initialize (Font), "font");
+   Scan (Sample, UTF (16#C9#) & "COLE", 0, False, Token, Hit, Wrap, Status);
+   Assert (Status = OK and then Hit = (0, 7), "composed query, decomposed content");
+   Scan (Sample, "ecole", 0, False, Token, Hit, Wrap, Status, (False, False));
+   Assert (Hit = (0, 7), "ignore accents");
+   Scan (Sample, "STRASSE", 0, False, Token, Hit, Wrap, Status);
+   Assert (Hit = (8, Sample'Length), "case expansion");
+   Scan (Sample, "STRASSE", 0, False, Token, Hit, Wrap, Status, (True, True));
+   Assert (Hit = (0, 0), "match case");
+   Scan (Sample, "le" & ASCII.LF & "ST", 0, True, Token, Hit, Wrap, Status);
+   Assert (Hit = (0, 0) and then Wrap = (5, 10), "backward wrap over newline");
+   Scan ("ababababac", "ababac", 0, False, Token, Hit, Wrap, Status);
+   Assert (Hit = (4, 10), "overlapping prefix");
+   Scan ("sample", "", 0, False, Token, Hit, Wrap, Status);
+   Assert (Status = OK and then Hit = (0, 0), "empty");
+   Scan ("sample", [1 .. 4097 => 'a'], 0, False, Token, Hit, Wrap, Status);
+   Assert (Status = Too_Large, "query limit");
+   Token.Cancel;
+   Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status);
+   Assert (Status = Stopped, "cancel");
+   Fixtures.Write (File, Fixtures.Build (Package_XML => Ada.Strings.Fixed.Replace_Slice
+     (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='n'/>"),
+     Chapter_XML => "<broken>"));
+   Books.Reader.Open (S, File, Font, 400, 300);
+   Assert (S.Status = OK and then S.Notice = Invalid_XML and then S.Doc.Occurrence = 2,
+           "preserve chapter error while opening next readable occurrence");
+   Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>one <i>two</i></p></body></html>"));
+   Books.Reader.Open (S, File, Font, 400, 300);
+   Assert (Books.Reader.Find (S, Font, "one two") and then S.Doc.Occurrence = 1, "inline boundary");
+   Assert (Books.Reader.Find (S, Font, "one two") and then S.Doc.Occurrence = 3, "skip nonlinear occurrence");
+   Assert (Books.Reader.Find (S, Font, "one two") and then S.Doc.Occurrence = 1 and then S.Wrapped, "book wrap");
+   Assert (Books.Reader.Find (S, Font, "one two", True) and then S.Doc.Occurrence = 3, "reverse book wrap");
+   Books.Reader.Execute (S, Font, Books.Reader.Previous);
+   Assert (S.Doc.Occurrence = 1, "previous chapter");
+   Books.Reader.Execute (S, Font, Books.Reader.Next);
+   Assert (S.Doc.Occurrence = 3, "next chapter");
+   declare
+      Candidate, Superseded, Retry, Listed, Capped, Counted : Books.Reader.Session;
+      use type Books.Reader.Operation;
+   begin
+      S.Pending := Books.Reader.Look_Up;
+      S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("one two");
+      S.Match_End := 7;
+      Books.Reader.Start_Work (S, Candidate);
+      Assert (not Books.Containers.Ready (S.Book) and then Books.Containers.Ready (Candidate.Book), "worker owns file");
+      Books.Reader.Process (Candidate, Font);
+      Books.Reader.Collect (S, Candidate);
+      Assert (S.Doc.Occurrence = 1 and then S.Match_End = 7 and then S.Pending = Books.Reader.Idle, "worker result");
+      S.Pending := Books.Reader.Paginate;
+      S.Target_Width := 200;
+      S.Target_Height := 80;
+      Books.Reader.Start_Work (S, Superseded);
+      Superseded.Stop.Cancel;
+      Books.Reader.Process (Superseded, Font);
+      Books.Reader.Collect (S, Superseded);
+      Assert (S.Options.Width = 400 and then Books.Containers.Ready (S.Book), "stale result discarded");
+      S.Pending := Books.Reader.Look_Up;
+      S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("not there");
+      Books.Reader.Start_Work (S, Retry);
+      Books.Reader.Process (Retry, Font);
+      Books.Reader.Collect (S, Retry);
+      Assert (S.Notice = No_Match and then S.Match_End = 0, "missing result");
+      S.Pending := Books.Reader.List_Matches;
+      S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("one two");
+      Books.Reader.Start_Work (S, Listed);
+      Books.Reader.Process (Listed, Font);
+      Books.Reader.Collect (S, Listed);
+      Assert (S.Matches.Last_Index = 2 and then not S.Truncated, "list linear occurrences");
+      Books.Reader.Go_To_Result (S, Font, 2);
+      Assert (S.Doc.Occurrence = 3 and then S.Match_End = 7, "jump to listed result");
+      S.Pending := Books.Reader.List_Matches;
+      S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("a");
+      Books.Reader.Start_Work (S, Capped);
+      Capped.Doc.Visible := Ada.Strings.Unbounded.To_Unbounded_String ([1 .. 120 => 'a']);
+      Books.Reader.Process (Capped, Font);
+      Books.Reader.Collect (S, Capped);
+      Assert (S.Matches.Last_Index = 100 and then S.Truncated, "bounded list reports truncation");
+      S.Pending := Books.Reader.Count_Pages;
+      Books.Reader.Start_Work (S, Counted);
+      Books.Reader.Process (Counted, Font);
+      Books.Reader.Collect (S, Counted);
+      Assert (Books.Reader.Book_Page (S) = 2 and then S.Page_Totals.Last_Element = 2, "linear totals");
+      Books.Reader.Go_To_Page (S, Font, 1);
+      Assert (S.Doc.Occurrence = 1 and then Books.Reader.Book_Page (S) = 1, "go to first page");
+      Books.Reader.Go_To_Page (S, Font, 2);
+      Assert (S.Doc.Occurrence = 3 and then Books.Reader.Book_Page (S) = 2, "skip nonlinear page");
+      Books.Reader.Go_To_Page (S, Font, 3);
+      Assert (S.Notice = Invalid_URI and then S.Doc.Occurrence = 3, "out of range");
+      Books.Reader.Resize (S, Font, 360, 250);
+      Assert (Books.Reader.Book_Page (S) = 0, "discard stale count after reflow");
+      declare
+         Turned, Styled : Books.Reader.Session;
+      begin
+         S.Pending := Books.Reader.Turn;
+         S.Destination := (1, Natural'Last);
+         Books.Reader.Start_Work (S, Turned);
+         Books.Reader.Process (Turned, Font);
+         Books.Reader.Collect (S, Turned);
+         Assert (S.Pending = Books.Reader.Idle and then S.Doc.Occurrence = 1
+                 and then S.Page = S.Flow.Pages, "background chapter turn");
+         S.Pending := Books.Reader.Restyle;
+         S.Target_Options := S.Options;
+         S.Target_Options.Base_Size := 28;
+         S.Target_Width := 320;
+         S.Target_Height := 160;
+         Books.Reader.Start_Work (S, Styled);
+         Books.Reader.Process (Styled, Font);
+         Books.Reader.Collect (S, Styled);
+         Assert (S.Notice = OK and then S.Options.Base_Size = 28 and then S.Options.Width = 320, "worker style");
+         Books.Reader.Execute (S, Font, Books.Reader.Next_Chapter);
+      end;
+   end;
+   Ada.Directories.Delete_File (File);
+   Assert (not Books.Reader.Find (S, Font, "missing") and then S.Notice = Source_Changed, "interrupted scan");
+end Test_Search;

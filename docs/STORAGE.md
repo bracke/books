@@ -1,0 +1,31 @@
+# Local reading data
+
+The desktop acquires an exclusive nonblocking Hostkit lock on writer.lock inside the private
+books directory under Hostkit.Fs.Config_Directory. A second process can read books without
+writing state. The command smoke uses its own temporary directory. Package inspection and
+headless frame rendering leave user settings alone.
+
+- settings.toml schema 1 holds window dimensions, theme, view mode, margins, column width,
+  default text size, language, Alt shortcut bindings, publisher CSS preference and at most 20 recent absolute paths. Earlier
+  schema 1 files without the view fields use defaults. An unrecoverable or newer file disables
+  writes. Forgetting a path also replaces the recovery copy on the next settings commit.
+- The lowercase SHA-256 of the entire EPUB names a schema 1 JSON file. Its contents include
+  the digest, last location, text preferences and at most 256 annotations. UUID-style IDs
+  use 16 random bytes. Each mark has timestamps, color, a bookmark flag, two anchors,
+  up to 4096 bytes of note text and up to 512 bytes of quoted text. The JSON limit is 4 MiB.
+- Anchors include a spine occurrence, member path, node identity, scalar and byte offsets,
+  affinity and nearby text. Context repair requires an unambiguous match. These local
+  anchors do not implement EPUB CFI. A changed digest selects independent state.
+- Position changes wait one second. Annotation changes commit promptly. A dedicated Ada task serializes
+  writes, syncs private temporary files beside the target, renames and requests directory
+  sync. A last valid snapshot goes to .bak. A reset updates both copies. Recovery can move
+  damaged JSON to a .broken- file. Undoing a reset from that file is unsupported.
+- Exports are separate JSON or Markdown files. Treat them and backups as private. Resetting
+  state does not erase existing exports, quarantined files or filesystem snapshots.
+
+A failed write can leave unsaved changes in memory. A save warning is displayed and retries
+are possible while the tab remains open. A revision check prevents a stale
+acknowledgement from clearing a newer edit. Opening, closing and shutdown drain the writer.
+If a tab still has unsaved state, Enter retries, Escape cancels the close and Ctrl+D discards.
+There is no durable pending-edit journal. If settings are missing or malformed, a valid backup is restored automatically.
+A malformed primary is quarantined before replacement. Future schemas disable writing.

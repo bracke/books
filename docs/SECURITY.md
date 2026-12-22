@@ -1,0 +1,79 @@
+# Resource policy and remaining risks
+
+All ZIP reads use the sibling Archive implementation. Books never extracts an entry.
+Member names are validated as UTF-8. Invalid segments, backslashes, controls, absolute
+paths and colons are refused. URI components are separated before percent decoding.
+Escaped separators and encoded dot segments are rejected. Literal parent segments can
+only pop an existing container path component. No result can open a host resource.
+
+Initial open and source checks use Hostkit.Regular_Files.Open_Read to validate the
+opened descriptor and reject devices, FIFOs and directories. The original source
+descriptor stays open across all Archive requests via /proc/self/fd.
+A missing descriptor filesystem prevents opening the publication. The selected file's
+SHA-256 is checked at resource boundaries. This is expensive on large books.
+A path change to different bytes or disappearance invalidates the source. This is
+not an atomic filesystem snapshot against concurrent in-place writes and restoration.
+
+| Budget | Enforcement |
+|---|---|
+| File | 2 GiB minus one byte, the upstream Natural offset limit |
+| Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path |
+| Output | 64 MiB per member, 4 GiB declared aggregate, 512 MiB cumulative reads per open including retries |
+| XML and XHTML | 512 KiB per document to bound GNAT UTF conversion scratch space, 20,000 elements, depth 256 |
+| XML names | 256 bytes per name, 64 attributes including bindings per element, 512 bytes per binding URI, one million namespace comparisons |
+| Fallback | Maximum 32 manifest items in a chain |
+
+Cancellation is checked between hash chunks, central directory entries, payload callbacks,
+and XML events. Archive checks the entry count and directory byte limit before building
+the index. This bounds encoded metadata. Decoded strings and index records have additional
+allocation costs. Repeated hashing costs are outside the expanded-byte budget. Books.Budgets charges
+retained pixel data, embedded font atlases and glyph and line vector capacity against
+the process-wide Books.Limits pools of 128, 64 and 256 MiB respectively. Shared
+leases return capacity when the last owner releases a resource. These limits exclude
+decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,
+metadata and other heap overhead. They do not establish an overall process memory limit.
+
+A chapter has a 256 KiB stylesheet budget, 32 imports, import depth eight, a four
+million unit CSS work budget and a 32 KiB paragraph limit for segmentation scratch
+space. Bidi layout rejects a line exceeding 8192 bytes. The desktop holds up to 32
+tabs and queues 128 events. An overflowing input batch is discarded, the prompt is cancelled and a warning is shown. Global memory use and input
+responsiveness on large or hostile books still require qualification.
+
+Books.Media accepts PNG, JPEG, GIF and SVG bytes from local manifest entries. It caps
+input at 8 MiB, source dimensions at 16,384 per side and area at 8,388,608 pixels.
+The output has a 768 pixel side limit. Chapter loading stops requesting images after
+16 attempts or after reaching 12 MiB of decoded buffers. The last buffer may cross
+that threshold. No external font or stylesheet location is fetched. The XHTML 1.1 and NCX 2005-1
+public and system identifiers must match literal text. Neither can authorize DTD loading.
+
+User state is sensitive. See [storage](STORAGE.md) for private files, recovery and
+export behavior. Export refuses .epub paths, links and the active publication. The
+desktop also checks open paths and the user configuration directory. Atomic rename
+does not protect against a hostile process racing an ancestor directory change.
+
+## Web links
+
+Books.URIs.Web_Link permits a limited subset of HTTP and HTTPS anchors, up to 256
+ASCII bytes with a DNS-style host, no credentials or explicit port, and a restricted
+path, query and fragment. This check is separate from publication resource lookup.
+The reader returns the target to a read-only confirmation view. Ctrl+Enter can
+request the handoff only after the complete address fits the view. Escape cancels.
+Repeated key events cannot trigger the action. The desktop checks the address again
+and passes it as one argument to Hostkit.Process.Open_Native. Smoke tests and headless
+runs never launch an external application. A browser may follow redirects after handoff.
+
+## Publication fonts and file chooser
+
+Only the document loader can request publication fonts. The CSS source must resolve
+to a local resource with a supported manifest font type. At most four face descriptors
+per chapter can request up to 4 MiB each. Each face considers at most 2,048 distinct
+code points and accepts raster rectangles up to 192 pixels per side. All faces share
+one 2048 by 512 chapter atlas. The view combines this with its regular atlas while
+displaying embedded glyphs. No font file is extracted or registered with the system.
+Unsupported fonts, blocked URLs and missing glyphs fall back to the reader font.
+A hostile font can still consume time inside a single upstream parse or raster call.
+
+Only an explicit open command displays a folder listing. The chooser processes at
+most 2,048 entries from a directory search, skips hidden names and symlinks, and
+displays directories and EPUB files. Enumeration itself uses Ada.Directories and
+may block on a slow filesystem. The limit covers entries processed by Books.

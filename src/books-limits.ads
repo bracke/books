@@ -1,0 +1,29 @@
+--  Binary sizes. Charge cumulative work separately from resident storage.
+package Books.Limits with Pure, SPARK_Mode is
+   type Size is range 0 .. 2 ** 63 - 1;
+   MiB : constant := 2 ** 20;
+   Max_File : constant Size := 2 ** 31 - 1;
+   Max_Entries : constant := 50_000;
+   Max_Path : constant := 4_096;
+   Max_Resource : constant Size := 64 * MiB;
+   Max_Expanded : constant Size := 4_096 * MiB;
+   Max_Work : constant Size := 512 * MiB;
+   Max_Document : constant Size := 16 * MiB;
+   Max_CSS : constant Size := 4 * MiB;
+   Max_Depth : constant := 256;
+   Max_Nodes : constant := 1_000_000;
+   Max_Pixels : constant := 32_000_000;
+   Image_Cache : constant Size := 128 * MiB;
+   Font_Cache : constant Size := 64 * MiB;
+   Layout_Cache : constant Size := 256 * MiB;
+   Max_Workers : constant := 4;
+   Max_Queued : constant := 64;
+
+   --  Test an addition without ever evaluating an overflowing sum.
+   function Fits (Used, Extra, Ceiling : Size) return Boolean is
+     (Used <= Ceiling and then Extra <= Ceiling - Used);
+
+   --  Test a product before allocating a buffer.
+   function Product_Fits (Rows, Columns, Ceiling : Size) return Boolean is
+     (Rows = 0 or else Columns <= Ceiling / Rows);
+end Books.Limits;

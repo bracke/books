@@ -1,0 +1,257 @@
+with Hostkit.Fs;
+with Ada.Directories;
+with Ada.Streams.Stream_IO;
+with Books.URIs;
+with Archive.Archives.Readers.Zip;
+with Archive.Archives.Errors;
+with Archive.Types;
+with CryptoLib.Hashes;
+with Interfaces;
+with Zlib;
+
+package body Books.Containers is
+   procedure Move (From, Into : in out Source) is
+   begin
+      Into.Valid := False;
+      Into.Path := From.Path;
+      Into.ID := From.ID;
+      Into.Work := From.Work;
+      Into.Index.Move (From.Index);
+      Handles.Move (From.File, Into.File);
+      Into.Valid := From.Valid;
+      From.Valid := False;
+   end Move;
+   use Ada.Strings.Unbounded, Books.Errors, Books.Limits, Entries;
+   use type Types.Publication_ID, Archive.Types.Uncompressed_Size, Archive.Types.Source_Offset;
+   package Zip renames Archive.Archives.Readers.Zip;
+   package Results renames Archive.Archives.Errors;
+   subtype Failure is Code range Read_Error .. Layout_Error;
+   function Failed (Status : Failure) return Resource is (Status => Status);
+   use type Ada.Directories.File_Kind;
+   use type Results.Error_Code;
+
+   function Ready (Book : Source) return Boolean is (Book.Valid);
+   function Fingerprint (Book : Source) return Types.Publication_ID is (Book.ID);
+   function Contains (Book : Source; Name : String) return Boolean is
+     (Book.Valid and then Book.Index.Contains (Name));
+
+   function Digest
+     (Path : String; Stop : Jobs.Cancellation; ID : out Types.Publication_ID) return Code
+   is
+      use Ada.Streams;
+      package IO renames Ada.Streams.Stream_IO;
+      package Hash renames CryptoLib.Hashes;
+      Context : Hash.SHA256_Context;
+      File : IO.File_Type;
+      Chunk : Stream_Element_Array (1 .. 65_536);
+      Last : Stream_Element_Offset;
+      Total : Size := 0;
+   begin
+      if Stop.Requested then
+         return Stopped;
+      elsif Ada.Directories.Kind (Path) /= Ada.Directories.Ordinary_File then
+         return Read_Error;
+      elsif Size (Ada.Directories.Size (Path)) > Max_File then
+         return Too_Large;
+      end if;
+      Hostkit.Fs.Open_Stream (File, IO.In_File, Path);
+      Hash.Initialize_SHA256 (Context);
+      while not IO.End_Of_File (File) loop
+         if Stop.Requested then
+            return Stopped;
+         end if;
+         IO.Read (File, Chunk, Last);
+         if Last = 0 then
+            return Read_Error;
+         elsif not Fits (Total, Size (Last), Max_File) then
+            return Too_Large;
+         end if;
+         Total := Total + Size (Last);
+         Hash.Update (Context, Chunk (1 .. Last));
+      end loop;
+      IO.Close (File);
+      ID := [for B of Hash.Finalize (Context) => Interfaces.Unsigned_8 (B)];
+      return OK;
+   exception
+      when Ada.Directories.Name_Error | Ada.Directories.Use_Error | IO.Device_Error => return Read_Error;
+   end Digest;
+
+   function Check (Book : in out Source; Stop : Jobs.Cancellation) return Code is
+      ID : Types.Publication_ID;
+      Current : Handles.Handle;
+      Status : constant Code := (if Stop.Requested then Stopped
+                                 elsif Handles.Acquire (Current, To_String (Book.Path))
+                                 then Digest (Handles.Reader_Path (Current), Stop, ID)
+                                 else Read_Error);
+   begin
+      if Status = Stopped then
+         return Stopped;
+      elsif Status /= OK or else Book.ID /= ID then
+         Book.Valid := False;
+         Handles.Close (Book.File);
+         return Source_Changed;
+      end if;
+      return OK;
+   end Check;
+
+   function Read
+     (Book : in out Source; Name : String; Stop : Jobs.Cancellation;
+      Maximum : Size := Max_Resource) return Resource
+   is
+      Buffer : Unbounded_String;
+      Expected : Size;
+      Status : Code := OK;
+      Result : Zip.Stream_Result;
+      procedure Collect (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
+      begin
+         if Stop.Requested then
+            Status := Stopped;
+         elsif not Fits (Size (Length (Buffer)), Bytes'Length, Expected) then
+            Status := Integrity_Error;
+         else
+            Append (Buffer, String'[for B of Bytes => Character'Val (B)]);
+         end if;
+         Continue := Status = OK;
+      end Collect;
+   begin
+      if Stop.Requested then
+         return (Status => Stopped);
+      elsif not Book.Valid then
+         return (Status => Source_Changed);
+      elsif not Book.Index.Contains (Name) then
+         return (Status => Missing);
+      end if;
+      declare
+         Item : constant Archive_Entry := Book.Index.Element (Name);
+      begin
+         Expected := Size (Item.Uncompressed.Value);
+         if Expected > Maximum or else not Fits (Book.Work, Expected, Max_Work) then
+            return (Status => Too_Large);
+         end if;
+         Status := Check (Book, Stop);
+         if Status /= OK then
+            return Failed (Status);
+         end if;
+         Book.Work := Book.Work + Expected;
+         Result := Zip.Stream_Payload_File (Handles.Reader_Path (Book.File), Item, Collect'Access);
+      end;
+      if Status = OK then
+         Status := Check (Book, Stop);
+      end if;
+      if Status /= OK then
+         return Failed (Status);
+      elsif Result.Status = Results.Limit_Exceeded then
+         return (Status => Too_Large);
+      elsif Result.Status /= Results.Ok or else Result.Integrity /= Verified
+        or else Size (Length (Buffer)) /= Expected
+      then
+         return (Status => Integrity_Error);
+      end if;
+      return (OK, Buffer);
+   exception
+      when Storage_Error => return (Status => Too_Large);
+   end Read;
+
+   function Build_Index (Book : in out Source; Path : String; Stop : Jobs.Cancellation) return Code is
+      function Cancelled return Boolean is (Stop.Requested);
+      Total : Size := 0;
+   begin
+      if Stop.Requested then
+         return Stopped;
+      end if;
+      declare
+         Result : constant Zip.Zip_Index_Result :=
+           Zip.Index_File (Path, Max_Entries, 16 * MiB, Max_Path, Cancelled'Access);
+      begin
+         if Result.Status = Results.Limit_Exceeded then
+            return Too_Large;
+         elsif Result.Status = Results.Cancelled then
+            return Stopped;
+         elsif Result.Status /= Results.Ok or else Result.Entries.Is_Empty then
+            return Invalid_Zip;
+         end if;
+         for Item of Result.Entries loop
+            declare
+               Name : constant String := To_String (Item.Original_Path);
+            begin
+               if Stop.Requested then
+                  return Stopped;
+               elsif not URIs.Safe (Name) then
+                  return Invalid_Path;
+               elsif Book.Index.Contains (Name) then
+                  return Duplicate_Name;
+               elsif Item.Encryption /= Not_Encrypted then
+                  return Encrypted;
+               elsif Item.Method not in Zip_Stored | Zip_Deflate then
+                  return Unsupported_Method;
+               elsif not Item.Uncompressed.Present or else not Item.Compressed.Present
+                 or else not Item.Data_Offset.Present or else not Item.CRC32.Present
+                 or else (Item.Method = Zip_Stored and then Item.Compressed.Value /= Item.Uncompressed.Value)
+               then
+                  return Invalid_Zip;
+               elsif Item.Uncompressed.Value > Archive.Types.Uncompressed_Size (Max_Resource)
+                 or else not Fits (Total, Size (Item.Uncompressed.Value), Max_Expanded)
+               then
+                  return Too_Large;
+               elsif Name = "mimetype" and then (Item.Method /= Zip_Stored or else Item.Data_Offset.Value /= 38) then
+                  return Invalid_Mimetype;
+               end if;
+               Total := Total + Size (Item.Uncompressed.Value);
+               Book.Index.Insert (Name, Item);
+            end;
+         end loop;
+      end;
+      return (if Book.Index.Contains ("mimetype") then OK else Invalid_Mimetype);
+   end Build_Index;
+
+   procedure Open (Book : in out Source; Path : String; Stop : Jobs.Cancellation; Status : out Code) is
+   begin
+      Book.Valid := False;
+      Book.Index.Clear;
+      Book.Work := 0;
+      Handles.Close (Book.File);
+      if Stop.Requested then
+         Status := Stopped;
+      elsif not Handles.Acquire (Book.File, Path) then
+         Status := Read_Error;
+      else
+         Status := Digest (Handles.Reader_Path (Book.File), Stop, Book.ID);
+      end if;
+      if Status = OK then
+         Book.Path := To_Unbounded_String (Ada.Directories.Full_Name (Path));
+         Status := Build_Index (Book, Handles.Reader_Path (Book.File), Stop);
+      end if;
+      if Status = OK then
+         Book.Valid := True;
+         declare
+            Mime : constant Resource := Read (Book, "mimetype", Stop, 20);
+         begin
+            if Mime.Status /= OK then
+               Status := Mime.Status;
+            elsif Mime.Data /= "application/epub+zip" then
+               Status := Invalid_Mimetype;
+            elsif not Contains (Book, "META-INF/container.xml") then
+               Status := Missing;
+            end if;
+         end;
+      end if;
+      Book.Valid := Status = OK;
+      if not Book.Valid then
+         Handles.Close (Book.File);
+         Book.Index.Clear;
+      end if;
+   exception
+      when Storage_Error =>
+         Book.Valid := False;
+         Handles.Close (Book.File);
+         Status := Too_Large;
+      when Constraint_Error =>
+         Book.Valid := False;
+         Handles.Close (Book.File);
+         Status := Invalid_Zip;
+      when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+         Book.Valid := False;
+         Handles.Close (Book.File);
+         Status := Read_Error;
+   end Open;
+end Books.Containers;

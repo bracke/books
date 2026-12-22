@@ -1,0 +1,6 @@
+alire/
+bin/
+obj/
+config/
+*.gcov
+alire.lock

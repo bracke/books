@@ -1,0 +1,9 @@
+with "../books.gpr";
+project Corpus is
+   for Source_Dirs use ("corpus", "fixtures");
+   for Main use ("check_corpus.adb", "stress_reader.adb", "check_crash.adb");
+   for Object_Dir use "obj/corpus";
+   for Exec_Dir use "bin";
+   package Compiler renames Books.Compiler;
+   package Linker renames Books.Linker;
+end Corpus;

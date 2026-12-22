@@ -1,0 +1,135 @@
+# Execution record
+
+Linux x86_64, 2026-12-22. No readable Books Git HEAD was available. See DEPENDENCIES.md
+for sibling revisions. Mandatory owner and live-platform gates remain open. Later tasks
+were exercised with headless tests and retain those dependencies for final acceptance.
+
+| Task | Evidence | Remaining work |
+|---|---|---|
+| T00 | Three Alire roots, pinned compiler, executable builds and AUnit. An intentional false assertion produced one failure and exit 1, then was removed. | Broader live host probes and release tooling. |
+| T01 | Checked arithmetic, diagnostic keys, typed identities, generation matching, protected cancellation, deterministic Ada fixtures, known font and notice. | Worker and state lifecycle covered below. |
+| T02 | Direct Archive ZIP projection, no extraction. Tests cover stored, raw DEFLATE, signed descriptor, ZIP64 end records, checksums, truncation, duplicate names, bad offsets, encryption, method and size limits. Patched Archive checks encoded size, count, names and cancellation during indexing. | Portable handle interface, decoded metadata heap budget and full ZIP64 matrix. |
+| T03 | Proportional iiii 2276 vs WWWW 8100 font units. Glyph IDs, cluster offsets, combining mark, line segmentation, Hebrew order and Arabic beh joining passed. Patched Shaping substitutes fi and preserves feature ranges. AUnit covers ffi hit testing and copying. | Kerning, complex scripts, mixed baselines, fallback, clipping and wider hit testing remain open. |
+| T04 | Linux descriptor-backed reads, incremental SHA-256, nonblocking descriptor validation, named pipe replacement and removal checks, lazy payload validation, URI and encoded traversal tests. | Portable snapshots and aggregate metadata accounting. |
+| T05 | Namespace and UTF-8/16 tests, entity rejection, OPF 2/3, metadata, fallback, dangling and duplicate IDs, repeated occurrences, RTL and fixed-layout rejection. | Restricted metadata parser, no font obfuscation support. Mixed layouts and all encryption documents are rejected. Multi-rendition corpus validation outstanding. |
+| T06 | AUnit exercises nested nav and NCX, broken targets and spine fallback. | Larger corpus and complete diagnostics. |
+| T07 | Mixed XHTML, text order, IDs, hidden content, links, notes, tables, lists and alt text. Malformed opening XHTML advances to the next readable occurrence with a notice. | Semantic and hostile-input coverage is partial. |
+| T08 | Bounded local imports, selectors, cascade, global keywords, media subset and invalid value tests. | See FORMAT_SUPPORT.md for limitations including font selection and box styling. |
+| T09 | DejaVu Sans, local @font-face selection and rasterization, local PNG, JPEG, GIF, SVG subset, alt fallback and missing-image warning. Tested PNG, JPEG, GIF, SVG, bad image bytes and image fit. | Obfuscated fonts and WOFF, additional codecs and broader decoder qualification. |
+| T10 | Byte, scalar, node and occurrence anchors with context. Tests cover UTF-8 boundaries, unique repair, ambiguity and unresolved ranges. | Full shaped cluster and fallback mapping depends on T03. No CFI claim. |
+| T11 | Proportional advances, aligned simple tables, list markers, palette colors, line breaking, bidi, alignment, margins, decorations, fitted image blocks and hit testing. | Spanning table cells, complete nested boxes, fallback qualification, full clipping, baseline and DPI qualification. |
+| T12 | On-demand whole-book pagination, RTL-aware spreads, stepped continuous viewing, clipped illustrations, short block avoidance, 512-paragraph range checks, CSS widow and orphan counts and resize anchor recovery. | Smooth cross-chapter scrolling and broader layout stress tests. |
+| T13 | One loader for open, resize, chapter turns, typography changes and search, separate save task, cancellation, stale completion disposal, input overflow warning, bounded tabs and joined shutdown. | Direct links, drag turns, history and some jumps still synchronous. More stress and latency tests needed. |
+| T14 | Guikit draw and Vulkan batches, GLFW callbacks, Hostkit resources, directory chooser, path entry and drops, clickable toolbar, command menu, tabs and panels. | Live smoke presented a Vulkan frame under XWayland. Interactive input, device scaling and platform chooser integration remain unverified. |
+| T15 | Themes, typography, publisher CSS, layouts, margins, column width, focus mode, fullscreen, resizable navigation, annotations, metadata, language selection, remappable Alt shortcuts, page navigation and confirmed HTTP(S) links. | Live browser handoff. |
+| T16 | Locked TOML and JSON storage, 20 recents, atomic replacement, backup, quarantine, reset, revision-aware saves, close retry, restore by hash. Test_Storage covers invalid and future schemas, rename by copy, changed bytes, immutable snapshots, competing writer processes and settings backup recovery. The limited writer probe covers short writes. | Real disk-full and power loss. Ten interrupted writer processes recovered. |
+| T17 | Logical drag with wheel-based chapter turns, keyboard extension across pages and primary chapters, chapter selection, copy, background normalized search, case and accent controls, wrap and capped results with snippets. | Automatic edge scrolling and live pointer and clipboard verification. |
+| T18 | Bookmarks, cross-chapter colored ranges, quotes, note editing, jump and delete, unresolved indicators, persistence, confirmed overwrite, JSON and Markdown exports. | Live editing and selection workflows. |
+| T19 | Both catalogues checked, control and document semantics, headings and links, Guikit accessibility publication and activation. | Live screen-reader testing, richer text-range actions, focus and RTL UI verification. |
+| T20 | Hostile ZIP, URI, XML, CSS, image, font and state cases. Process-wide layout, image and font budgets. Repeated opens and 512-paragraph layout checks. Three TeX Live books, two public-domain works and four W3C tests exercised in place. See TESTING.md for provenance, hashes and risk mapping. | Wider W3C coverage, aggregate memory enforcement and multi-hour measurements. |
+| T21 | Linux package with executable, runtime assets, desktop entry, installer, component notices and generated icons. Clean prefix install, installed render and removal tested. | Live file association, full notice review, Windows and macOS builds, installers and live testing. |
+| T22 | Ada check_all, coverage, GNATdoc, schema 1 evidence report, release builds and staged artifact verification. | See failing and unverified gates below. |
+
+## Validation environment
+
+Alire attempted writes to read-only dependency build metadata and the AUnit cache.
+Validation used XDG_RUNTIME_DIR=/tmp and isolated development and release trees under /tmp.
+Both linked the actual Books sources, GPRs, assets and sibling sources with copies of
+dependency manifests and writable build outputs. Temporary pins selected cached AUnit
+26.0.0 and graphics dependencies. The workspace test manifest uses the Alire version
+constraint. The shared Archive and Shaping changes were first built in isolated
+copies of the owner source trees. On 2026-12-22 they were merged into main of the
+sibling archive (c860cd2, eaa80f9) and shaping (8b89dc4) repositories. Books does not build against those checkouts without them.
+Archive_tests then passed 63/63 and shaping_tests exited 0.
+
+During validation Textrender gained a new Type1_Outlines variant without a matching
+case arm in its working tree. Both validation trees therefore used an unmodified
+archive of the Textrender commit recorded in DEPENDENCIES.md.
+After the missing implementation appeared, a separate snapshot of the updated
+Textrender working tree also passed tools/bin/check_all in the development tree.
+Release validation retained the documented commit.
+
+## Commands and evidence
+
+- `alr -n test` at the root and in tests ran books_tests. The Alire logs report 11
+  successful AUnit groups. The development check also runs the CLI, fixture byte
+  comparison, empty view, headless submission and command smoke.
+- `tools/bin/check_coverage` measures every Books production body or standalone spec
+  including the desktop. The final result was 5157 of 5713 executable lines, 90.26%
+  truncated to basis points. See obj/coverage-units.txt for raw gcov records. The empty
+  namespace has no executable lines and emits no gcda.
+- `alr -n build --profiles='*=release'` built the root, tests and tools. These builds
+  use Alire's release switches across dependencies. Archive emitted possible storage
+  warnings and Giflib emitted interface warnings. Check the dependency audit before
+  distributing a binary.
+- `tools/bin/release_report --validate --check` emits obj/release-report.json when
+  redirected as in RELEASE.md. The required failures cause an overall exit of 1.
+  `tools/bin/release_check` invokes the same validation.
+- GNATdoc generated obj/books-api/index.html. GNATprove flow succeeded for Books.Limits
+  via books_proof.gpr. Proof mode at level 1 proved all 4 checks of Books.Limits
+  (2 run-time, 2 termination), with none unproved. The earlier failure was the
+  sandbox refusing the Why3 socket. The non-SPARK parser, host, GUI and worker code is
+  covered by tests, outside the arithmetic proof scope.
+- The text probe passed fi substitution, ranged liga and source cluster checks.
+  The rebuilt Shaping test binary exited 0 from its project root. Archive passed
+  63/63 after applying the ZIP change and the separate command palette compatibility
+  patch in its test checkout. Earlier Textrender and Guikit binaries passed 49/49
+  and 182/182 respectively.
+- Twelve consecutive command smoke runs passed. German, Danish and Arabic locale
+  environments passed the catalogue and command probes. Only German and English
+  catalogues ship. Fallback success does not establish translated RTL UI behavior.
+- The fixture hash remained unchanged. The TeX Live files passed reader simulation,
+  with two strict validation successes and a missing-resource failure on the third.
+  Alice and Pride and Prejudice passed package, rendering and command checks.
+  The same three commands passed on four W3C packages. The separate corpus driver
+  checked their actual reading order and link behavior. All six hashes matched.
+- `desktop-file-validate share/applications/books.desktop` passed. A fresh installation,
+  installed reader launch and complete uninstall passed. Installation into an existing
+  directory and uninstall with a modified README were rejected. A staged missing
+  German key, stale fixture, stale PNG, invalid desktop entry and missing Unicode data each produced
+  exit 1. The clean package passed again after restoration.
+- Earlier negative controls included an intentionally failing AUnit test and a
+  below-threshold coverage run. No seeded defect is part of the deliverable.
+- On a KDE Wayland session with XWayland, live smoke passed: it opened the fixture
+  and presented a Vulkan frame (VULKAN_PRESENTED, exit 0). The system GLFW 3.3 is the
+  X11 build, so DISPLAY must name the XWayland server. With only WAYLAND_DISPLAY set,
+  Glfw.Init raises Initialization_Exception and the smoke prints FAIL with exit 1.
+- In the earlier sandbox, live smoke returned 1 with an inaccessible window server and
+  77 with DISPLAY and
+  WAYLAND_DISPLAY unset. The sandbox prevented a local virtual display from binding
+  its socket. Live presentation, screen-reader actions and launcher association
+  remain unverified. No platform is marked release-ready.
+- In a disposable XDG home, update-desktop-database succeeded, xdg-mime identified
+  application/epub+zip and queried books.desktop as the handler. The installed books
+  command resolved from PATH and rendered the fixture. The environment emitted a
+  missing qtpaths warning. This checks registration separately from launching a GUI.
+
+## Final Linux development package
+
+The full release report on 2026-12-22 (DISPLAY=:0) recorded 19 passes and two
+unverified gates: platform_accessibility, which needs a live screen-reader check, and
+file_association, which needs a file opened through the desktop launcher. Both are
+owner gates and keep the overall status at failed. An earlier sandboxed run recorded
+17 passes, two failures and two unverified gates.
+The checked Linux staging tree was archived as obj/package/books-0.1.0-dev-linux.tar.gz
+with an adjacent SHA-256 file. Archive comparison, extraction into a fresh directory,
+installation, the installed command smoke and removal passed. The copied release
+test executable also passed all 11 groups. The release executable opened all three
+TeX Live samples for headless rendering and command simulation without changing their
+hashes. The known strict validation failure on the demo remained reproducible.
+
+## Supplemental Linux checks
+
+- The development test suite and reader command smoke passed under
+  `prlimit --nofile=32`. Test_Endurance compared descriptor and thread totals.
+- The 32-byte short-write injection preserved the original state and left no
+  temporary file. The unlimited control returned 1 as expected.
+- A modified Imagelib notice in a disposable package made --check fail. Restoring
+  the notice allowed verification, installation and removal to pass.
+- Repeating the XDG registration test in a disposable prefix left only the generated
+  share/applications/mimeinfo.cache after uninstall. The installer preserves files
+  it did not install. The desktop database tool created that cache.
+- The optional stress_reader test completed 10,000 source replacement attempts
+  and 10,000 reopen and resize cycles with unchanged descriptor and task totals.
+  check_crash recovered the writer lock and verified complete state in ten trials.
+  See TESTING.md for measurements and reproduction.

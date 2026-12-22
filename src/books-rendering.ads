@@ -1,0 +1,65 @@
+with Ada.Strings.Unbounded;
+with Books.Reader;
+with Books.Embedded;
+with Books.Chooser;
+with Books.Navigation;
+with Books.Settings;
+with Guikit.Draw;
+with Guikit.Vulkan;
+with Textrender;
+
+package Books.Rendering is
+   type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
+                 Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
+                 Confirm_Web);
+   type Display_Mode is (Single, Spread, Continuous);
+   type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
+                 Fullscreen, Menu_Button);
+   type Titles is array (1 .. 32) of Ada.Strings.Unbounded.Unbounded_String;
+   type View is record
+      Width, Height : Positive := 1024;
+      Current, Count : Natural := 0;
+      Tab_Names : Titles;
+      Panel_Width : Positive range 160 .. 560 := 280;
+      Info : Boolean := False;
+      Theme : Guikit.Draw.Theme_Kind := Guikit.Draw.Theme_Light;
+      Panel : Boolean := False;
+      Section : Navigation.Section := Navigation.Contents;
+      Selected : Positive := 1;
+      Menu_Position : Settings.Menu_Item := Settings.Open_Book;
+      Input : Mode := Reading;
+      Picker : Chooser.Listing;
+      Web_Shown : Boolean := False;
+      Display : Display_Mode := Single;
+      Scroll : Natural := 0;
+      Margin : Natural range 8 .. 140 := 36;
+      Column : Positive range 320 .. 1400 := 820;
+      Focus_Mode : Boolean := False;
+      Access_Tree : Guikit.Draw.Accessibility_Node_Vectors.Vector;
+      Preferences : Settings.Config;
+      Notes, Export_MD, Save_Failed : Boolean := False;
+      Ink : Reader.Tint := Reader.Gold;
+      Buffer : Ada.Strings.Unbounded.Unbounded_String;
+      Caret, Origin : Natural := 0;
+      Overflow : Boolean := False;
+      Miss : Boolean := False;
+      Version : Natural := 0;
+      Combined : Embedded.Buffers.Holder;
+   end record;
+   function Left (V : View) return Natural;
+   function Sidebar (V : View) return Natural;
+   function Tab_Width (V : View) return Positive;
+   function First_Row (V : View) return Positive;
+   function Menu_Start (V : View) return Positive;
+   function Two (V : View) return Boolean;
+   function Button_Width (V : View) return Positive;
+   procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
+   function Width (V : View) return Positive;
+   function Height (V : View) return Positive;
+   Top : constant := 84;
+   function Initialize (Font : in out Textrender.Renderer) return Boolean;
+   --  The batch borrows Font's atlas or V.Combined until presentation.
+   procedure Draw
+     (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
+      Batch : out Guikit.Vulkan.Submission_Batch);
+end Books.Rendering;

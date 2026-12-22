@@ -1,0 +1,919 @@
+with Ada.Calendar.Formatting;
+with Books.Files;
+with Guikit.Utf8;
+package body Books.Reader is
+   use Ada.Strings.Unbounded, Books.Errors;
+   use type Types.Occurrence_ID, Types.Generation;
+   function Here (S : Session) return Location is (S.Doc.Occurrence, Layout.First_Byte (S.Flow, S.Page));
+
+   procedure Push (List : in out Trail.Vector; Value : Location) is
+   begin
+      if List.Last_Index = 256 then
+         List.Delete_First;
+      end if;
+      List.Append (Value);
+   end Push;
+
+   function Timestamp return Unbounded_String is
+     (To_Unbounded_String (Ada.Calendar.Formatting.Image (Ada.Calendar.Clock, Include_Time_Fraction => True)));
+
+   function Mark_At_Page (S : Session) return Natural is
+   begin
+      for I in 1 .. S.Marks.Last_Index loop
+         declare
+            M : Annotation renames S.Marks (I);
+         begin
+            if M.Is_Bookmark and then M.Resolved and then M.First.Spine = S.Doc.Occurrence
+              and then Layout.Page_At (S.Flow, M.First.Offset) = S.Page
+            then
+               return I;
+            end if;
+         end;
+      end loop;
+      return 0;
+   end Mark_At_Page;
+
+   function Covers (S : Session; M : Annotation; First, Limit : Natural) return Boolean is
+     (M.Resolved and then not M.Is_Bookmark
+      and then S.Doc.Occurrence in M.First.Spine .. M.Limit.Spine
+      and then (M.First.Spine = M.Limit.Spine or else S.Pub.Spine (Positive (S.Doc.Occurrence)).Linear)
+      and then (S.Doc.Occurrence /= M.First.Spine or else Limit > M.First.Offset)
+      and then (S.Doc.Occurrence /= M.Limit.Spine or else First < M.Limit.Offset));
+
+   procedure Resolve_Marks (S : in out Session) is
+   begin
+      for M of S.Marks loop
+         if M.First.Spine /= M.Limit.Spine then
+            if M.First.Spine = S.Doc.Occurrence or else M.Limit.Spine = S.Doc.Occurrence then
+               declare
+                  Point : constant Locations.Anchor := (if M.First.Spine = S.Doc.Occurrence then M.First else M.Limit);
+                  Offset : constant Integer := Locations.Resolve (S.Doc, Point);
+               begin
+                  if Offset < 0 then
+                     M.Resolved := False;
+                  elsif M.First.Spine = S.Doc.Occurrence then
+                     M.First.Offset := Offset;
+                  else
+                     M.Limit.Offset := Offset;
+                  end if;
+               end;
+            end if;
+         elsif M.First.Spine = S.Doc.Occurrence then
+            declare
+               A : constant Integer := Locations.Resolve (S.Doc, M.First);
+               B : constant Integer := Locations.Resolve (S.Doc, M.Limit);
+            begin
+               M.Resolved := A >= 0 and then (if M.Is_Bookmark then B = A else B > A);
+               if M.Resolved then
+                  M.First.Offset := A;
+                  M.Limit.Offset := B;
+               end if;
+            end;
+         end if;
+      end loop;
+   end Resolve_Marks;
+
+   procedure Annotate (S : in out Session; Note : String; Color : Tint; Is_Bookmark : Boolean := False) is
+      M : Annotation;
+   begin
+      S.Notice := OK;
+      if S.Marks.Last_Index >= 256 or else Note'Length > 4096 or else not Guikit.Utf8.Is_Valid (Note) then
+         S.Notice := Too_Large;
+         return;
+      elsif Is_Bookmark then
+         M.First := Locations.Capture (S.Doc, Here (S).Offset);
+         M.Limit := M.First;
+      elsif S.Selection_End <= S.Selection_Start and then S.Completed.Is_Empty then
+         S.Notice := No_Selection;
+         return;
+      else
+         M.First := Locations.Capture (S.Doc, S.Selection_Start);
+         M.Limit := Locations.Capture (S.Doc, S.Selection_End, Types.Before);
+         if not S.Completed.Is_Empty then
+            if S.Completed.First_Element.First.Spine < S.Doc.Occurrence then
+               M.First := S.Completed.First_Element.First;
+            else
+               M.Limit := S.Completed.First_Element.Limit;
+            end if;
+         end if;
+         declare
+            Quote : constant String := Selected_Text (S);
+            Last : Natural := Integer'Min (Quote'Last, 512);
+         begin
+            while Last < Quote'Last and then Character'Pos (Quote (Last + 1)) in 128 .. 191 loop
+               Last := Last - 1;
+            end loop;
+            M.Quote := To_Unbounded_String (Quote (1 .. Last));
+         end;
+      end if;
+      M.ID := To_Unbounded_String (Files.Random_ID);
+      M.Created := Timestamp;
+      M.Modified := M.Created;
+      M.Note := To_Unbounded_String (Note);
+      M.Color := Color;
+      M.Is_Bookmark := Is_Bookmark;
+      S.Marks.Append (M);
+      S.Current_Mark := S.Marks.Last_Index;
+   exception
+      when Files.File_Error => S.Notice := Save_Error;
+   end Annotate;
+
+   procedure Edit (S : in out Session; Index : Positive; Note : String; Color : Tint) is
+   begin
+      if Index > S.Marks.Last_Index or else Note'Length > 4096 or else not Guikit.Utf8.Is_Valid (Note) then
+         S.Notice := Save_Error;
+         return;
+      end if;
+      S.Marks (Index).Note := To_Unbounded_String (Note);
+      S.Marks (Index).Modified := Timestamp;
+      S.Marks (Index).Color := Color;
+      S.Notice := OK;
+   end Edit;
+
+   procedure Remove (S : in out Session; Index : Positive) is
+   begin
+      if Index <= S.Marks.Last_Index then
+         S.Marks.Delete (Index);
+         S.Current_Mark := 0;
+      end if;
+   end Remove;
+
+   --  Stage replacements so a malformed link or chapter cannot discard the current page.
+   procedure Visit
+     (S : in out Session; Font : in out Textrender.Renderer; At_Point : Location;
+      Fragment : String := ""; Remember : Boolean := False; Reload : Boolean := False;
+      Logical : Locations.Anchor := (others => <>))
+   is
+      Doc : Documents.Chapter;
+      Flow : Layout.Flow;
+      Before : constant Location := Here (S);
+      Offset : Natural := At_Point.Offset;
+      Changed : constant Boolean := Reload or else At_Point.Spine /= Before.Spine;
+      Anchor : Natural;
+   begin
+      S.Notice := OK;
+      if Changed then
+         Documents.Load (S.Book, S.Pub, At_Point.Spine, S.Stop, Doc, S.Notice, S.Options, True);
+         if S.Notice /= OK then
+            return;
+         end if;
+      end if;
+      if Logical.Path /= "" then
+         declare
+            Resolved : constant Integer := (if Changed then Locations.Resolve (Doc, Logical)
+                                            else Locations.Resolve (S.Doc, Logical));
+         begin
+            if Resolved < 0 then
+               S.Notice := Invalid_URI;
+               return;
+            end if;
+            Offset := Resolved;
+         end;
+      elsif Fragment /= "" then
+         if Changed then
+            Anchor := Documents.Anchor (Doc, Fragment);
+            if Anchor /= 0 then
+               Offset := Doc.Info (Anchor).First;
+            end if;
+         else
+            Anchor := Documents.Anchor (S.Doc, Fragment);
+            if Anchor /= 0 then
+               Offset := S.Doc.Info (Anchor).First;
+            end if;
+         end if;
+         if Anchor = 0 then
+            S.Notice := Invalid_URI;
+            return;
+         end if;
+      end if;
+      if Changed then
+         Layout.Reflow (Doc, Font, S.Options.Width, S.Height, S.Stop, Flow, S.Notice);
+         if S.Notice /= OK then
+            return;
+         end if;
+         if Reload then
+            S.Page_Totals.Clear;
+         end if;
+         if At_Point.Spine /= Before.Spine or else S.Doc.Visible /= Doc.Visible then
+            S.Match := 0;
+            S.Match_End := 0;
+            Clear_Selection (S);
+         end if;
+         S.Doc := Doc;
+         Resolve_Marks (S);
+         S.Flow.Items.Move (Flow.Items);
+         S.Flow.Rows.Move (Flow.Rows);
+         S.Flow.Pages := Flow.Pages;
+         S.Flow.Reservation := Flow.Reservation;
+      end if;
+      if Remember then
+         Push (S.Past, Before);
+         S.Future.Clear;
+      end if;
+      S.Page := Layout.Page_At (S.Flow, Offset);
+   end Visit;
+
+   procedure Jump_To (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor) is
+   begin
+      Visit (S, Font, (Value.Spine, Value.Offset), Remember => True, Logical => Value);
+   end Jump_To;
+
+   procedure Restore (S : in out Session; Font : in out Textrender.Renderer; Value : Locations.Anchor) is
+   begin
+      Visit (S, Font, (Value.Spine, Value.Offset), Reload => True, Logical => Value);
+   end Restore;
+
+   procedure Apply_Defaults (S : in out Session; Font : in out Textrender.Renderer;
+                             Size : Positive; Publisher : Boolean) is
+      Old : constant Styles.Preferences := S.Options;
+   begin
+      S.Options.Base_Size := Size;
+      S.Options.Publisher := Publisher;
+      Visit (S, Font, Here (S), Reload => True);
+      if S.Notice /= OK then
+         S.Options := Old;
+      end if;
+   end Apply_Defaults;
+
+   procedure Prepare (S : in out Session; Path : String; Width, Height : Positive;
+                      Defaults : Styles.Preferences := (others => <>)) is
+   begin
+      S.Path := To_Unbounded_String (Path);
+      S.Query := Null_Unbounded_String;
+      S.Pending := Idle;
+      S.Page_Totals.Clear;
+      S.Search_Settings := (others => <>);
+      S.Matches.Clear;
+      S.Wrapped := False;
+      S.Truncated := False;
+      S.Target_Width := Width;
+      S.Target_Height := Height;
+      S.Past.Clear;
+      S.Future.Clear;
+      S.Marks.Clear;
+      S.Current_Mark := 0;
+      S.Writable := True;
+      S.Dirty := False;
+      S.Reset_Pending := False;
+      S.Save_Error_Pending := False;
+      S.Options := (Defaults with delta Width => Width);
+      S.Match := 0;
+      S.Match_End := 0;
+      Clear_Selection (S);
+      S.Doc := (others => <>);
+      S.Flow := (others => <>);
+      S.Pub := (others => <>);
+      S.Guide := (others => <>);
+      S.Page := 1;
+      S.Notice := OK;
+      S.Height := Height;
+      Containers.Open (S.Book, Path, S.Stop, S.Status);
+      if S.Status = OK then
+         Publications.Load (S.Book, S.Stop, S.Pub, S.Status, Allow_Missing_Images => True);
+         if S.Pub.Missing_Images > 0 then
+            S.Notice := Missing;
+         end if;
+      end if;
+      if S.Status = OK then
+         Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, S.Status);
+      end if;
+      if S.Status = OK then
+         for C of S.Pub.Spine loop
+            if C.Linear then
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Doc, S.Status, S.Options, True);
+               if S.Status not in Invalid_XML | Unsupported_Content then
+                  return;
+               end if;
+               S.Notice := S.Status;
+            end if;
+         end loop;
+         if S.Status = OK then
+            S.Status := Invalid_Package;
+         end if;
+      end if;
+   end Prepare;
+
+   procedure Finish (S : in out Session; Font : in out Textrender.Renderer) is
+   begin
+      if S.Status = OK then
+         Layout.Reflow (S.Doc, Font, S.Options.Width, S.Height, S.Stop, S.Flow, S.Status);
+      end if;
+      S.Loading := False;
+   end Finish;
+
+   procedure Open (S : in out Session; Path : String; Font : in out Textrender.Renderer; Width, Height : Positive) is
+   begin
+      Prepare (S, Path, Width, Height);
+      Finish (S, Font);
+   end Open;
+
+   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive) is
+      Old : constant Styles.Preferences := S.Options;
+      H : constant Positive := S.Height;
+   begin
+      if S.Status = OK and then (Width /= Old.Width or else Height /= H) then
+         S.Options.Width := Width;
+         S.Height := Height;
+         Visit (S, Font, Here (S), Reload => True);
+         if S.Notice /= OK then
+            S.Options := Old;
+            S.Height := H;
+         end if;
+      end if;
+   end Resize;
+
+   procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command) is
+      Old : constant Styles.Preferences := S.Options;
+      Index : Integer := Positive (S.Doc.Occurrence);
+      procedure Jump (From, Into : in out Trail.Vector) is
+         Before : constant Location := Here (S);
+      begin
+         if not From.Is_Empty then
+            Visit (S, Font, From.Last_Element);
+            if S.Notice = OK then
+               Push (Into, Before);
+               From.Delete_Last;
+            end if;
+         end if;
+      end Jump;
+   begin
+      if S.Status /= OK then
+         return;
+      end if;
+      S.Notice := OK;
+      case Action is
+         when Next | Previous | Next_Chapter | Previous_Chapter =>
+            if Action = Next and then S.Page < S.Flow.Pages then
+               S.Page := S.Page + 1;
+            elsif Action = Previous and then S.Page > 1 then
+               S.Page := S.Page - 1;
+            else
+               loop
+                  Index := Index + (if Action in Next | Next_Chapter then 1 else -1);
+                  exit when Index not in 1 .. S.Pub.Spine.Last_Index;
+                  if S.Pub.Spine (Index).Linear then
+                     Visit (S, Font, (S.Pub.Spine (Index).ID, (if Action = Previous then Natural'Last else 0)));
+                     exit;
+                  end if;
+               end loop;
+            end if;
+         when First => S.Page := 1;
+         when Last => S.Page := S.Flow.Pages;
+         when Back => Jump (S.Past, S.Future);
+         when Forward => Jump (S.Future, S.Past);
+         when Bookmark =>
+            if Mark_At_Page (S) /= 0 then
+               Remove (S, Mark_At_Page (S));
+            else
+               Annotate (S, "", Gold, True);
+            end if;
+         when Next_Mark =>
+            if not S.Marks.Is_Empty then
+               S.Current_Mark := S.Current_Mark mod S.Marks.Last_Index + 1;
+               Jump_To (S, Font, S.Marks.Element (S.Current_Mark).First);
+               if S.Notice /= OK then
+                  S.Marks (S.Current_Mark).Resolved := False;
+               end if;
+            end if;
+         when Larger | Smaller | Reset | Toggle_Styles =>
+            case Action is
+               when Larger => S.Options.Base_Size := Integer'Min (72, Old.Base_Size + 2);
+               when Smaller => S.Options.Base_Size := Integer'Max (8, Old.Base_Size - 2);
+               when Reset => S.Options.Base_Size := 18;
+               when others => S.Options.Publisher := not Old.Publisher;
+            end case;
+            Visit (S, Font, Here (S), Reload => True);
+            if S.Notice /= OK then
+               S.Options := Old;
+            end if;
+      end case;
+   end Execute;
+
+   procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link) is
+   begin
+      if Target.Accessible then
+         Visit (S, Font, (Target.Occurrence, 0), To_String (Target.Fragment), True);
+      else
+         S.Notice := Invalid_URI;
+      end if;
+   end Follow;
+
+   procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0) is
+      Ignored : Unbounded_String;
+   begin
+      Activate (S, Font, X, Y, Page, Ignored);
+   end Activate;
+
+   procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
+                       Web_Address : out Unbounded_String) is
+      G : constant Natural := Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y);
+      N : Natural;
+   begin
+      Web_Address := Null_Unbounded_String;
+      if G = 0 then
+         return;
+      end if;
+      N := S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
+      if N = 0 then
+         return;
+      end if;
+      declare
+         Link : constant Documents.Node := S.Doc.Info (N);
+      begin
+         if Length (Link.Web_Address) > 0 then
+            Web_Address := Link.Web_Address;
+            return;
+         elsif Link.Reference.Valid then
+            for C of S.Pub.Spine loop
+               if S.Pub.Manifest (C.Reference).Path = Link.Reference.Path then
+                  Visit (S, Font, (C.ID, 0), To_String (Link.Reference.Fragment), True);
+                  return;
+               end if;
+            end loop;
+         end if;
+         S.Notice := Invalid_URI;
+      end;
+   end Activate;
+
+   procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
+                   Page_1, Page_2 : Natural := 0) is
+      A : constant Natural := Layout.Hit (S.Flow, (if Page_1 = 0 then S.Page else Page_1), X1, Y1);
+      B : constant Natural := Layout.Hit (S.Flow, (if Page_2 = 0 then S.Page else Page_2), X2, Y2);
+   begin
+      Clear_Selection (S);
+      if A /= 0 and then B /= 0 then
+         S.Selection_Start := Natural'Min (S.Flow.Items (A).First, S.Flow.Items (B).First);
+         S.Selection_End := Natural'Max (S.Flow.Items (A).Limit, S.Flow.Items (B).Limit);
+         S.Extending_Left := S.Flow.Items (B).First < S.Flow.Items (A).First;
+      end if;
+   end Drag;
+
+   procedure Clear_Selection (S : in out Session) is
+   begin
+      S.Selection_Start := 0;
+      S.Selection_End := 0;
+      S.Extending_Left := False;
+      S.Completed.Clear;
+   end Clear_Selection;
+
+   procedure Extend_Selection (S : in out Session; Forward : Boolean) is
+      Anchor : Natural := (if S.Extending_Left then S.Selection_End else S.Selection_Start);
+      Cursor : Natural := (if S.Extending_Left then S.Selection_Start else S.Selection_End);
+      Target : Natural := (if Forward then Length (S.Doc.Visible) else 0);
+   begin
+      if S.Selection_End = 0 and then S.Completed.Is_Empty then
+         Anchor := Layout.First_Byte (S.Flow, S.Page);
+         Cursor := Anchor;
+      end if;
+      --  Visual order can reverse inside a line. Walk cluster boundaries in
+      --  logical order and keep the stationary end fixed when changing direction.
+      for Row of S.Flow.Rows loop
+         if Cursor in Row.First .. Row.Limit then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               declare
+                  G : Layout.Glyph renames S.Flow.Items (I);
+               begin
+                  if Forward and then G.Limit > Cursor then
+                     Target := Natural'Min (Target, G.Limit);
+                  elsif not Forward and then G.First < Cursor then
+                     Target := Natural'Max (Target, G.First);
+                  end if;
+               end;
+            end loop;
+         end if;
+         if Forward and then Row.Limit > Cursor then
+            Target := Natural'Min (Target, Row.Limit);
+            exit;
+         elsif not Forward and then Row.Limit < Cursor then
+            Target := Row.Limit;
+         end if;
+      end loop;
+      S.Extending_Left := Target < Anchor;
+      S.Selection_Start := Natural'Min (Anchor, Target);
+      S.Selection_End := Natural'Max (Anchor, Target);
+      S.Page := Layout.Page_At (S.Flow, (if Target > Anchor then Target - 1 else Target));
+   end Extend_Selection;
+
+   procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
+                            Forward : Boolean; Whole : Boolean := False) is
+      ID : constant Positive := Positive (S.Doc.Occurrence);
+      Next : Integer := ID;
+      Anchor : Natural := (if S.Extending_Left then S.Selection_End else S.Selection_Start);
+      Cursor : constant Natural := (if S.Extending_Left then S.Selection_Start else S.Selection_End);
+      Parts : Segments.Vector;
+      Size : Natural := 0;
+      Shrink : constant Boolean := not S.Completed.Is_Empty and then
+        Forward /= (S.Completed.First_Element.First.Spine < S.Doc.Occurrence);
+   begin
+      if S.Selection_End = 0 and then S.Completed.Is_Empty then
+         Anchor := Here (S).Offset;
+      end if;
+      if not Whole and then (if Forward then Cursor < Length (S.Doc.Visible) else
+                                (if S.Selection_End = 0 then Anchor > 0 else Cursor > 0))
+      then
+         Extend_Selection (S, Forward);
+         return;
+      end if;
+      if not S.Pub.Spine (ID).Linear then
+         return;
+      end if;
+      loop
+         Next := Next + (if Forward then 1 else -1);
+         if Next not in 1 .. S.Pub.Spine.Last_Index then
+            return;
+         end if;
+         exit when S.Pub.Spine (Next).Linear;
+      end loop;
+      Parts := S.Completed;
+      if not Shrink then
+         declare
+            A : constant Natural := (if Forward then Anchor else 0);
+            B : constant Natural := (if Forward then Length (S.Doc.Visible) else Anchor);
+         begin
+            for Part of Parts loop
+               Size := Size + Length (Part.Content) + 1;
+            end loop;
+            if Parts.Last_Index >= 64 or else Size + B - A + 1 > 1_048_576 then
+               S.Notice := Too_Large;
+               return;
+            end if;
+            Parts.Append (Segment'(Locations.Capture (S.Doc, A), Locations.Capture (S.Doc, B, Types.Before),
+                                   Unbounded_Slice (S.Doc.Visible, A + 1, B)));
+         end;
+      end if;
+      Visit (S, Font, (Types.Occurrence_ID (Next), (if Forward then 0 else Natural'Last)));
+      if S.Notice /= OK then
+         return;
+      end if;
+      if Shrink then
+         declare
+            Part : constant Segment := Parts.Last_Element;
+            A : constant Integer := Locations.Resolve (S.Doc, Part.First);
+            B : constant Integer := Locations.Resolve (S.Doc, Part.Limit);
+         begin
+            if A < 0 or else B < A then
+               S.Notice := Invalid_URI;
+               return;
+            end if;
+            S.Selection_Start := A;
+            S.Selection_End := B;
+            S.Extending_Left := Forward;
+            Parts.Delete_Last;
+         end;
+      else
+         S.Selection_Start := (if Forward then 0 else Length (S.Doc.Visible));
+         S.Selection_End := S.Selection_Start;
+         S.Extending_Left := not Forward;
+      end if;
+      S.Completed.Move (Parts);
+      if Whole and then not Shrink then
+         S.Selection_Start := 0;
+         S.Selection_End := Length (S.Doc.Visible);
+         S.Page := (if Forward then S.Flow.Pages else 1);
+      elsif not Whole then
+         Extend_Selection (S, Forward);
+      end if;
+   end Extend_Across;
+
+   procedure Drag_Page (S : in out Session; Font : in out Textrender.Renderer;
+                        Origin : Drag_Origin; Forward : Boolean) is
+      From : constant Types.Occurrence_ID := S.Doc.Occurrence;
+   begin
+      if (if Forward then S.Page < S.Flow.Pages else S.Page > 1) then
+         Execute (S, Font, (if Forward then Next else Previous));
+      else
+         if From = Origin.Spine then
+            S.Selection_Start := Origin.First;
+            S.Selection_End := Origin.Limit;
+            S.Extending_Left := not Forward;
+         end if;
+         Extend_Across (S, Font, Forward, Whole => True);
+         if From /= S.Doc.Occurrence then
+            S.Page := (if Forward then 1 else S.Flow.Pages);
+         end if;
+      end if;
+   end Drag_Page;
+
+   procedure Drag_To (S : in out Session; Origin : Drag_Origin; X, Y : Float; Page : Positive) is
+      Hit : constant Natural := Layout.Hit (S.Flow, Page, X, Y);
+      A : constant Natural := (if Hit = 0 then Layout.First_Byte (S.Flow, Page) else S.Flow.Items (Hit).First);
+      B : constant Natural := (if Hit /= 0 then S.Flow.Items (Hit).Limit
+                               elsif Page < S.Flow.Pages then Layout.First_Byte (S.Flow, Page + 1)
+                               else Length (S.Doc.Visible));
+   begin
+      S.Extending_Left := S.Doc.Occurrence < Origin.Spine or else
+        (S.Doc.Occurrence = Origin.Spine and then A < Origin.First);
+      S.Selection_Start := (if S.Doc.Occurrence < Origin.Spine then A
+                            elsif S.Doc.Occurrence > Origin.Spine then 0 else Natural'Min (A, Origin.First));
+      S.Selection_End := (if S.Doc.Occurrence > Origin.Spine then B
+                          elsif S.Doc.Occurrence < Origin.Spine then Length (S.Doc.Visible)
+                          else Natural'Max (B, Origin.Limit));
+   end Drag_To;
+
+   function Selected_Text (S : Session) return String is
+      Value : Unbounded_String;
+      Reverse_Direction : constant Boolean := not S.Completed.Is_Empty and then
+        S.Completed.First_Element.First.Spine > S.Doc.Occurrence;
+   begin
+      if Reverse_Direction then
+         Value := Unbounded_Slice (S.Doc.Visible, S.Selection_Start + 1, S.Selection_End);
+         for Part of reverse S.Completed loop
+            Append (Value, ASCII.LF);
+            Append (Value, Part.Content);
+         end loop;
+      else
+         for Part of S.Completed loop
+            Append (Value, Part.Content);
+            Append (Value, ASCII.LF);
+         end loop;
+         Append (Value, Unbounded_Slice (S.Doc.Visible, S.Selection_Start + 1, S.Selection_End));
+      end if;
+      return To_String (Value);
+   end Selected_Text;
+
+   function Find (S : in out Session; Font : in out Textrender.Renderer; Query : String;
+                  Reverse_Order : Boolean := False) return Boolean
+   is
+      Origin : constant Positive := Positive (S.Doc.Occurrence);
+      Total : constant Natural := S.Pub.Spine.Last_Index;
+      Candidate : Documents.Chapter;
+      Hit, Fallback, Unused : Search.Span;
+      Index : Positive;
+
+      function Show (Value : Search.Span; ID : Types.Occurrence_ID) return Boolean is
+      begin
+         if ID /= S.Doc.Occurrence then
+            Visit (S, Font, (ID, Value.First), Remember => True);
+            if S.Notice /= OK then
+               return False;
+            end if;
+         end if;
+         S.Match := Value.First;
+         S.Match_End := Value.Limit;
+         if Value.Limit > 0 then
+            S.Page := Layout.Page_At (S.Flow, Value.First);
+         end if;
+         return Value.Limit > 0;
+      end Show;
+   begin
+      if S.Status /= OK then
+         return False;
+      end if;
+      S.Notice := OK;
+      S.Wrapped := False;
+      if Query = "" then
+         return Show ((0, 0), S.Doc.Occurrence);
+      end if;
+      Search.Scan (To_String (S.Doc.Visible), Query, (if Reverse_Order then S.Match else S.Match_End),
+                   Reverse_Order, S.Stop, Hit, Fallback, S.Notice, S.Search_Settings);
+      if S.Notice /= OK then
+         return False;
+      elsif Hit.Limit > 0 then
+         return Show (Hit, S.Doc.Occurrence);
+      end if;
+      for Step in 1 .. Total - 1 loop
+         Index := (Origin - 1 + (if Reverse_Order then -Step else Step)) mod Total + 1;
+         if S.Pub.Spine (Index).Linear then
+            Documents.Load (S.Book, S.Pub, Types.Occurrence_ID (Index), S.Stop, Candidate, S.Notice, S.Options);
+            if S.Notice /= OK then
+               return False;
+            end if;
+            Search.Scan (To_String (Candidate.Visible), Query, (if Reverse_Order then Natural'Last else 0),
+                         Reverse_Order, S.Stop, Hit, Unused, S.Notice, S.Search_Settings);
+            if S.Notice /= OK then
+               return False;
+            elsif Hit.Limit > 0 then
+               S.Wrapped := (if Reverse_Order then Index > Origin else Index < Origin);
+               return Show (Hit, Candidate.Occurrence);
+            end if;
+         end if;
+      end loop;
+      S.Wrapped := Fallback.Limit > 0;
+      return Show (Fallback, S.Doc.Occurrence);
+   end Find;
+
+   procedure Gather (S : in out Session) is
+      Full : exception;
+      Doc : Documents.Chapter;
+      Hit, Other : Search.Span;
+
+      procedure Record_Hit (Value : Search.Span) is
+         Last : Natural := Natural'Min (Length (Doc.Visible), Value.First + 96);
+      begin
+         if not S.Matches.Is_Empty and then S.Matches.Last_Element.Position = (Doc.Occurrence, Value.First) then
+            return;
+         elsif S.Matches.Last_Index = 100 then
+            raise Full;
+         end if;
+         while Last < Length (Doc.Visible) and then Character'Pos (Element (Doc.Visible, Last + 1)) in 128 .. 191 loop
+            Last := Last - 1;
+         end loop;
+         S.Matches.Append (Result_Item'((Doc.Occurrence, Value.First), Value.Limit,
+                           Unbounded_Slice (Doc.Visible, Value.First + 1, Last)));
+      end Record_Hit;
+   begin
+      S.Matches.Clear;
+      S.Truncated := False;
+      if S.Query = "" then
+         return;
+      end if;
+      for C of S.Pub.Spine loop
+         if C.Linear then
+            if C.ID = S.Doc.Occurrence then
+               Doc.Occurrence := C.ID;
+               Doc.Visible := S.Doc.Visible;
+            else
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Doc, S.Notice, S.Options);
+               exit when S.Notice /= OK;
+            end if;
+            Search.Scan (To_String (Doc.Visible), To_String (S.Query), 0, False, S.Stop, Hit, Other,
+                         S.Notice, S.Search_Settings, Record_Hit'Access);
+            exit when S.Notice /= OK;
+         end if;
+      end loop;
+      if S.Notice /= OK then
+         S.Truncated := True;
+      elsif S.Matches.Is_Empty then
+         S.Notice := No_Match;
+      end if;
+   exception
+      when Full => S.Truncated := True;
+   end Gather;
+
+   procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive) is
+   begin
+      if Index <= S.Matches.Last_Index then
+         declare
+            Item : constant Result_Item := S.Matches.Element (Index);
+         begin
+            Visit (S, Font, Item.Position, Remember => True);
+            if S.Notice = OK then
+               S.Match := Item.Position.Offset;
+               S.Match_End := Item.Limit;
+               S.Wrapped := False;
+            end if;
+         end;
+      end if;
+   end Go_To_Result;
+
+   function Book_Page (S : Session) return Natural is
+      Index : constant Positive := Positive (S.Doc.Occurrence);
+   begin
+      if S.Page_Totals.Is_Empty or else not S.Pub.Spine (Index).Linear then
+         return 0;
+      end if;
+      return S.Page_Totals (Index) - S.Flow.Pages + S.Page;
+   end Book_Page;
+
+   procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural) is
+      Previous : Natural := 0;
+   begin
+      if Page > 0 then
+         for I in 1 .. S.Page_Totals.Last_Index loop
+            if Page <= S.Page_Totals (I) then
+               Visit (S, Font, (Types.Occurrence_ID (I), 0), Remember => True);
+               if S.Notice = OK then
+                  S.Page := Page - Previous;
+               end if;
+               return;
+            end if;
+            Previous := S.Page_Totals (I);
+         end loop;
+      end if;
+      S.Notice := Invalid_URI;
+   end Go_To_Page;
+
+   procedure Measure_Book (S : in out Session; Font : in out Textrender.Renderer) is
+      Count : Natural := 0;
+      Chapter : Documents.Chapter;
+      Model : Layout.Flow;
+   begin
+      S.Page_Totals.Clear;
+      for C of S.Pub.Spine loop
+         if S.Stop.Requested then
+            S.Notice := Stopped;
+            return;
+         elsif C.Linear then
+            if C.ID = S.Doc.Occurrence then
+               Count := Count + S.Flow.Pages;
+            else
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Chapter, S.Notice, S.Options, True);
+               if S.Notice /= OK then
+                  return;
+               end if;
+               Layout.Reflow (Chapter, Font, S.Options.Width, S.Height, S.Stop, Model, S.Notice);
+               if S.Notice /= OK then
+                  return;
+               elsif Model.Pages > Natural'Last - Count then
+                  S.Notice := Too_Large;
+                  return;
+               end if;
+               Count := Count + Model.Pages;
+            end if;
+         end if;
+         S.Page_Totals.Append (Count);
+      end loop;
+   end Measure_Book;
+
+   procedure Start_Work (S, Candidate : in out Session) is
+   begin
+      Candidate.Request := S.Request;
+      Candidate.Origin := Here (S);
+      Candidate.Destination := S.Destination;
+      Candidate.Target_Options := S.Target_Options;
+      Candidate.Pending := S.Pending;
+      Candidate.Pub := S.Pub;
+      Candidate.Options := S.Options;
+      Candidate.Doc.Occurrence := S.Doc.Occurrence;
+      Candidate.Doc.Visible := S.Doc.Visible;
+      Candidate.Flow.Pages := S.Flow.Pages;
+      Candidate.Height := S.Height;
+      Candidate.Target_Width := S.Target_Width;
+      Candidate.Target_Height := S.Target_Height;
+      Candidate.Search_Settings := S.Search_Settings;
+      Candidate.Query := S.Query;
+      Candidate.Backwards := S.Backwards;
+      Candidate.Match := S.Match;
+      Candidate.Match_End := S.Match_End;
+      Containers.Move (S.Book, Candidate.Book);
+   end Start_Work;
+
+   procedure Process (Candidate : in out Session; Font : in out Textrender.Renderer) is
+      Found : Boolean;
+   begin
+      case Candidate.Pending is
+         when Turn =>
+            Visit (Candidate, Font, Candidate.Destination, Reload => True);
+         when Restyle =>
+            Candidate.Options := Candidate.Target_Options;
+            Candidate.Options.Width := Candidate.Target_Width;
+            Candidate.Height := Candidate.Target_Height;
+            Visit (Candidate, Font, Candidate.Origin, Reload => True);
+         when Count_Pages => Measure_Book (Candidate, Font);
+         when List_Matches => Gather (Candidate);
+         when Look_Up =>
+            Found := Find (Candidate, Font, To_String (Candidate.Query), Candidate.Backwards);
+            if not Found and then Candidate.Notice = OK then
+               Candidate.Notice := No_Match;
+            end if;
+         when Paginate =>
+            Candidate.Options.Width := Candidate.Target_Width;
+            Candidate.Height := Candidate.Target_Height;
+            Visit (Candidate, Font, Candidate.Origin, Reload => True);
+         when Idle => null;
+      end case;
+   end Process;
+
+   procedure Collect (S, Candidate : in out Session) is
+   begin
+      Containers.Move (Candidate.Book, S.Book);
+      if Candidate.Stop.Requested or else S.Pending /= Candidate.Pending or else S.Request /= Candidate.Request then
+         return;
+      end if;
+      S.Pending := Idle;
+      S.Notice := (if Candidate.Status /= OK then Candidate.Status else Candidate.Notice);
+      if Candidate.Pending = Count_Pages then
+         if S.Notice = OK and then Candidate.Page_Totals.Last_Index = S.Pub.Spine.Last_Index then
+            S.Page_Totals.Move (Candidate.Page_Totals);
+         end if;
+         return;
+      elsif Candidate.Pending = List_Matches then
+         S.Matches.Move (Candidate.Matches);
+         S.Truncated := Candidate.Truncated;
+         S.Wrapped := False;
+         return;
+      elsif Candidate.Pending = Look_Up then
+         S.Wrapped := Candidate.Wrapped;
+      end if;
+      if S.Notice = No_Match then
+         S.Match := 0;
+         S.Match_End := 0;
+      elsif S.Notice = OK then
+         if Candidate.Doc.Occurrence /= S.Doc.Occurrence and then Candidate.Pending /= Turn then
+            Push (S.Past, Candidate.Origin);
+            S.Future.Clear;
+         end if;
+         if Candidate.Pending in Paginate | Restyle | Turn or else Candidate.Doc.Occurrence /= S.Doc.Occurrence then
+            if Candidate.Pending in Paginate | Restyle then
+               S.Page_Totals.Clear;
+            end if;
+            if S.Doc.Visible /= Candidate.Doc.Visible or else S.Doc.Occurrence /= Candidate.Doc.Occurrence then
+               Clear_Selection (S);
+            end if;
+            S.Doc := Candidate.Doc;
+            Resolve_Marks (S);
+            S.Flow.Items.Move (Candidate.Flow.Items);
+            S.Flow.Rows.Move (Candidate.Flow.Rows);
+            S.Flow.Pages := Candidate.Flow.Pages;
+            S.Flow.Reservation := Candidate.Flow.Reservation;
+            S.Options := Candidate.Options;
+            S.Height := Candidate.Height;
+            S.Page := Candidate.Page;
+         elsif Candidate.Match_End > 0 then
+            S.Page := Layout.Page_At (S.Flow, Candidate.Match);
+         end if;
+         S.Match := Candidate.Match;
+         S.Match_End := Candidate.Match_End;
+      end if;
+   end Collect;
+end Books.Reader;

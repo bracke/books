@@ -1,0 +1,46 @@
+name = "books_tools"
+description = "Native reflowable EPUB reader"
+version = "0.1.0-dev"
+project-files = ["books_tools.gpr"]
+executables = ["check_all", "release_check", "release_report", "make_fixture", "probe_text", "check_coverage", "package_release", "books_setup"]
+licenses = "MIT OR Apache-2.0 WITH LLVM-exception"
+
+[[depends-on]]
+books = "*"
+gnat_native = "=15.2.1"
+jsonlib = "*"
+tomllib = "*"
+imagelib = "*"
+guikit = "*"
+hostkit = "*"
+df_vulkan = "~0.1.0"
+openglada_glfw = "~0.9.0"
+project_tools = "*"
+textrender = "*"
+shaping = "*"
+zlib = "*"
+cryptolib = "*"
+messages = "*"
+i18n = "*"
+
+[[pins]]
+jpeglib = { path = "../../jpeglib" }
+giflib = { path = "../../giflib" }
+imagelib = { path = "../../imagelib" }
+tomllib = { path = "../../tomllib" }
+jsonlib = { path = "../../jsonlib" }
+guikit = { path = "../../guikit" }
+hostkit = { path = "../../hostkit" }
+humanize = { path = "../../humanize" }
+a11y = { path = "../../a11ykit" }
+project_tools = { path = "../../project_tools" }
+textrender = { path = "../../textrender" }
+shaping = { path = "../../shaping" }
+books = { path = ".." }
+zlib = { path = "../../zlib" }
+cryptolib = { path = "../../cryptolib" }
+messages = { path = "../../messages" }
+i18n = { path = "../../i18n" }
+
+[build-profiles]
+"*" = "development"

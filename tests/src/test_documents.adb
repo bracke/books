@@ -1,0 +1,121 @@
+with Ada.Directories;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Containers;
+with Books.Errors; use Books.Errors;
+with Books.Documents; use Books.Documents;
+with Books.Jobs;
+with Books.Publications;
+with Books.Styles; use Books.Styles;
+with Fixtures;
+
+procedure Test_Documents is
+   File : constant String := "obj/chapter.epub";
+   Book : Books.Containers.Source;
+   Stop : Books.Jobs.Cancellation;
+   P : Books.Publications.Publication;
+   Doc : Chapter;
+   Status : Code;
+   Prefix : constant String :=
+     "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'>";
+   Sample : constant String := Prefix & "<head><title>Hidden</title>"
+     & "<link rel='stylesheet' href='theme.css'/><style>/* layout */ p {font-size:125%;color:red}"
+     & "#a {color:green!important} section > p.lead {margin:1em 2px 3px; padding: 5%;font-weight:bold}"
+     & "p + p {text-align:center} section p[data-x='y'] {font-style:italic}"
+     & "@media print {p {display:none}} @media screen and (min-width:600px){.small {display:none}}"
+     & "</style></head><body lang='en'><section><p id='a' class='lead' style='color:blue'>"
+     & "  A <b id='b'>B</b> C <a href='#note' e:type='noteref' id='r'>1</a></p>"
+     & "<p data-x='y' id='d'>two<br/>line</p><p class='small'>small</p></section>"
+     & "<aside id='note' e:type='footnote' dir='rtl'>note</aside>"
+     & "<script>bad()</script><object>bad</object><i hidden=''>secret</i>"
+     & "<pre>  a  b</pre><p><img src='http://bad' alt='map'/><a href='javascript:x'>!</a></p>"
+     & "<table><tr><th>head</th><td>data</td></tr></table><ul><li>one<ul><li>nested</li></ul></li></ul>"
+     & "<div id='dup'/><span id='dup'/></body></html>";
+
+   procedure Read (Data : String; Expected : Code := OK) is
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Data,
+                      CSS => "@import 'theme.css'; @import url(https://bad); #b {font-size:2em}"));
+      Books.Containers.Open (Book, File, Stop, Status);
+      Assert (Status = OK, "open");
+      Books.Publications.Load (Book, Stop, P, Status);
+      Assert (Status = OK, "package");
+      Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
+      Assert (Status = Expected, Status'Image);
+   end Read;
+
+   function Item (ID : String) return Node is (Doc.Info.Element (Anchor (Doc, ID)));
+   LF : constant Character := ASCII.LF;
+begin
+   Read (Sample);
+   Assert (Doc.Visible = "A B C 1" & LF & "two" & LF & "line" & LF & "note" & LF & "  a  b" & LF & "map!"
+           & LF & "head data" & LF & "one" & LF & "nested", "flow " & To_String (Doc.Visible));
+   Assert (Item ("a").Style.Foreground = "green" and then Item ("a").Style.Margin.Top = 20.0
+           and then Item ("a").Style.Margin.Left = 2.0 and then Item ("a").Style.Padding.Top = 40.0
+           and then Item ("b").Style.Size = 40.0, "cascade");
+   Assert (Item ("d").Style.Align = Center and then Item ("d").Style.Italic, "selectors");
+   Assert (Item ("note").Kind = Footnote and then Item ("r").Reference.Fragment = "note"
+           and then Item ("note").Language = "en" and then Item ("note").Style.Flow = RTL, "footnote");
+   Assert (Anchor (Doc, "dup") = 0 and then Anchor (Doc, "absent") = 0, "ambiguous");
+   Assert (Doc.Blocked = 2 and then Doc.Unsupported >= 2, "inactive links and imports");
+   Load (Book, P, 1, Stop, Doc, Status, (Publisher => False, others => <>));
+   Assert (Item ("a").Style.Size = 18.0 and then Index (Doc.Visible, "small") /= 0, "override");
+   Read (Prefix & "<body><p style='font-size:bogus;unknown:yes'>a &amp; b</p></body></html>");
+   Assert (Doc.Unsupported = 2 and then Doc.Visible = "a & b", "invalid property recovery");
+   Read (Prefix & "<body><p id='a' style='font-size:24px;font-size:nonsense;display:block;"
+         & "display:unrecognized;border:2px solid;list-style-type:none'>ok</p></body></html>");
+   Assert (Item ("a").Style.Size = 24.0 and then Item ("a").Style.Border = 2.0
+           and then Item ("a").Style.Marker = None and then Doc.Unsupported = 2, "previous valid CSS wins");
+   Read (Prefix & "<head><style>@import 'missing.css';:root {font-size:1rem} body > p:first-child {"
+         & "font-family:serif;font-weight:600;line-height:1.75;direction:rtl;white-space:pre-line;"
+         & "text-decoration:underline line-through;background-color:red;display:block;text-indent:12pt;"
+         & "width:50%;height:100px;break-before:page;page-break-after:always;break-inside:avoid}"
+         & "p:unknown{display:none} p > {bad} span {display:inline;font-weight:normal}"
+         & "</style></head><body><p id='text'>a" & LF & "b<span>c</span></p></body></html>");
+   declare
+      C : constant Computed := Item ("text").Style;
+   begin
+      Assert (C.Family = "serif" and then C.Weight = 600 and then C.Leading = 1.75 and then C.Flow = RTL
+              and then C.Underline and then C.Strike and then C.Background = "red", "typography");
+      Assert (C.Indent = 16.0 and then C.Width = 400.0 and then C.Height = 100.0 and then C.Break_Before
+              and then C.Break_After and then C.Avoid_Split and then Doc.Visible = "a" & LF & "bc", "boxes");
+   end;
+   Read (Prefix & "<body><p style='width:5000px;height:7vw;font-weight:1001;display:grid;bad'>a</p></body></html>");
+   Assert (Doc.Unsupported >= 5 and then Doc.Visible = "a", "invalid computed values");
+   Read (Prefix & "<head><style>.l\65 ad { color: /* ;} */ blue; fo\6et-size: 2em; "
+         & "font-family:'A/*b*/';font-weight:bold; margin:4px; padding:6px; direction:rtl; width:12px}"
+         & " .lead > span {color:unset;font-size:initial; margin:inherit; padding:unset;direction:inherit;"
+         & "font-family:inherit;font-weight:unset;font-style:initial;line-height:unset;text-align:inherit;"
+         & "white-space:initial;text-decoration:initial;background:unset;display:initial;text-indent:unset;"
+         & "width:inherit;height:initial;break-before:unset;break-after:initial;break-inside:inherit}"
+         & "</style></head><body><p class='lead' id='a'>a<span id='b'>b</span></p></body></html>");
+   Assert (Item ("a").Style.Size = 32.0 and then Item ("a").Style.Family = "a/*b*/", "CSS escapes and comments");
+   declare
+      C : constant Computed := Item ("b").Style;
+   begin
+      Assert (C.Size = 16.0 and then C.Margin.Bottom = 4.0 and then C.Padding.Top = 0.0 and then C.Weight = 700
+              and then C.Foreground = "blue" and then C.Width = 12.0 and then C.Flow = RTL, "CSS global values");
+   end;
+   Read ("<html/>", Invalid_XML);
+   Read (Prefix & "<body/><body/></html>", Invalid_XML);
+   Read (Prefix & "<body><figure xml:lang='da' id='fig'><img src='local'/></figure><hr id='rule'/>"
+         & "<p style='margin-top:1px;margin-bottom:2px;margin-left:3px;margin-right:4px;"
+         & "padding-top:2px;padding-bottom:4px;padding-left:6px;padding-right:8px;white-space:nowrap;"
+         & "font-family:\73 \65 rif' id='a'>ok</p></body></html>");
+   Assert (Anchor (Doc, "") = 1 and then Item ("fig").Kind = Figure and then Item ("fig").Language = "da"
+           and then Item ("rule").Kind = Rule and then Item ("a").Style.Spaces = No_Wrap
+           and then Item ("a").Style.Margin = (1.0, 4.0, 2.0, 3.0)
+           and then Item ("a").Style.Padding = (2.0, 8.0, 4.0, 6.0), "box sides and figure");
+   Read (Prefix & "<head><style>@unknown foo; @other {body{display:none}}"
+         & ".\e9 {margin:1px 2px 3px 4px 5px} \p {padding: ; font-family:'a\'b'}"
+         & "div > > p{display:none} div[unclosed{color:green}</style></head><body><p>safe</p></body></html>");
+   Assert (Doc.Visible = "safe" and then Doc.Unsupported >= 3, "bounded syntax recovery");
+   Read (Prefix & "<head><style>" & String'(1 .. 262_145 => ' ') & "</style></head><body/></html>", Too_Large);
+   Assert (Doc.Info.Is_Empty, "oversize style");
+   Read (Prefix & "<head/></html>", Invalid_XML);
+   Read ("<bad>", Invalid_XML);
+   Assert (Doc.Tree.Is_Empty, "no partial tree");
+   Load (Book, P, 2, Stop, Doc, Status);
+   Assert (Status = Missing, "absent occurrence");
+   Ada.Directories.Delete_File (File);
+end Test_Documents;

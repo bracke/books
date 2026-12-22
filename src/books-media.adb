@@ -1,0 +1,60 @@
+with Books.Limits;
+with Ada.Streams;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
+with Imagelib;
+with Interfaces;
+
+package body Books.Media is
+   use Books.Errors;
+   use type Imagelib.Outcome, Imagelib.Format;
+   type Buffer is access Imagelib.Byte_Array;
+   procedure Free is new Ada.Unchecked_Deallocation (Imagelib.Byte_Array, Buffer);
+   procedure Decode
+     (Book : in out Containers.Source; Path : String; Stop : Jobs.Cancellation; Result : out Picture;
+      Status : out Errors.Code)
+   is
+      Bounds : constant Imagelib.Limits := (16_384, 8_388_608, 8_388_608);
+      Data : constant Containers.Resource := Containers.Read (Book, Path, Stop, 8_388_608);
+      Raw : Buffer;
+      Source : Imagelib.Image;
+      Outcome : Imagelib.Outcome;
+      Pixels : Guikit.Shared_Bytes.Byte_Vectors.Vector;
+   begin
+      Result := (others => <>);
+      Status := Data.Status;
+      if Status /= OK then
+         return;
+      end if;
+      Raw := new Imagelib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Length (Data.Data)));
+      for I in Raw'Range loop
+         Raw (I) := Character'Pos (Element (Data.Data, Positive (I)));
+      end loop;
+      if Imagelib.Detect (Raw.all) not in Imagelib.PNG | Imagelib.JPEG | Imagelib.GIF | Imagelib.SVG then
+         Free (Raw);
+         Status := Unsupported_Content;
+         return;
+      end if;
+      Imagelib.Decode (Raw.all, Source, Outcome, Max_Side => 768, Bounds => Bounds);
+      Free (Raw);
+      if Stop.Requested then
+         Status := Stopped;
+      elsif Outcome /= Imagelib.Decoded or else Source.Width = 0 or else Source.Height = 0 then
+         Status := (if Outcome in Imagelib.Over_Limit | Imagelib.Out_Of_Memory then Too_Large else Unsupported_Content);
+      elsif not Budgets.Reserve (Result.Reservation, Budgets.Images, Limits.Size (Source.Pixels.Length)) then
+         Status := Too_Large;
+      else
+         Pixels.Reserve_Capacity (Source.Pixels.Length);
+         for B of Source.Pixels loop
+            Pixels.Append (Interfaces.Unsigned_8 (B));
+         end loop;
+         Result.Width := Source.Width;
+         Result.Height := Source.Height;
+         Result.Pixels := Guikit.Shared_Bytes.To_Shared (Pixels);
+      end if;
+   exception
+      when Storage_Error | Constraint_Error =>
+         Free (Raw);
+         Status := Too_Large;
+   end Decode;
+end Books.Media;

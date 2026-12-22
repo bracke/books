@@ -1,0 +1,85 @@
+# Books
+
+Books is an Ada 2022 EPUB reader in development. It opens local reflowable books in place.
+The Linux desktop uses Guikit, GLFW and Vulkan. Live presentation still needs verification.
+
+## Build and run
+
+Use Alire with GNAT Native 15.2.1. Place this project next to archive, cryptolib, zlib, i18n and
+messages, textrender, shaping, guikit, a11ykit, humanize, hostkit, imagelib, giflib, jpeglib, jsonlib and tomllib. Install GLFW and Vulkan
+development libraries. The tools also need project_tools. The test crate uses
+AUnit 26. Alire needs writable build directories for its dependencies.
+
+Books needs Archive at eaa80f9 or later and Shaping at 8b89dc4 or later.
+
+```
+alr -n update
+alr -n build
+bin/books tests/fixtures/basic.epub
+bin/books --headless-gui tests/fixtures/basic.epub
+bin/books --check tests/fixtures/basic.epub
+bin/books --check /path/to/first.epub /path/to/second.epub
+alr -n test
+(cd tools && alr -n update && alr -n build)
+tools/bin/check_all
+tools/bin/check_coverage
+```
+
+The check prints one result per input in argument order, continues after an error and exits
+with status 1 if any input failed. Use `--help` for usage and `--headless-smoke` to check the
+bundled English and German catalogues. No book is copied, modified or registered. There is no library.
+
+The check covers the ZIP index, EPUB mimetype, container.xml, package metadata, manifest
+references, fallback chains and reading order. Chapter contents are read lazily. Passing
+does not certify every resource or EPUB conformance.
+
+See [task status](docs/TASK_STATUS.md), [supported formats](docs/FORMAT_SUPPORT.md),
+[dependencies](docs/DEPENDENCIES.md), [security](docs/SECURITY.md) and
+[testing](docs/TESTING.md). The original [implementation plan](books_implementation_plan.md)
+defines the V1 acceptance criteria.
+
+Licensed under MIT OR Apache-2.0 WITH LLVM-exception. Font terms are in
+[DejaVu-NOTICE](share/fonts/DejaVu-NOTICE).
+
+## Reading controls
+
+Launch without arguments for the start screen or supply local paths to open separate tabs.
+Drop files on the window or press Ctrl+O to browse folders. Click a row or use Up, Down and Enter.
+You can also type or paste a path relative to the displayed folder or an absolute path.
+Ctrl+Tab switches tabs, Ctrl+W closes
+one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
+
+| Action | Controls |
+|---|---|
+| Command menu | F1 or Menu, arrows and Enter. Press 1–9 to assign Alt+digit to a command, Backspace to remove |
+| Language | Ctrl+L cycles system, English and German |
+| Go to a page | Ctrl+G counts pages in linear chapters for the current layout. Type a page number and press Enter |
+| Turn pages | Arrows, wheel, Page Up, Page Down or Space |
+| Move between linear chapters | Ctrl+Page Up or Ctrl+Page Down |
+| First or last page in this chapter | Home or End |
+| Browse navigation | T, then Tab to change section, Up or Down to select, Enter to follow, Esc to close |
+| Publication information | I to open, Esc to close. Drag the sidebar edge or press F9 or Shift+F9 to resize |
+| Follow a link or return | Click the text, then Alt+Left or Alt+Right for history |
+| Web link | Click to review the address, then Ctrl+Enter to open it in the default browser or Esc to cancel |
+| Search | Ctrl+F, type, Enter or Shift+Enter, then F3 or Shift+F3. F4 toggles case and F5 toggles accents while typing |
+| List matches | Ctrl+Enter in Find, then arrows and Enter. Results stop at 100 and indicate truncation |
+| Select and copy | Drag over text and turn the wheel while holding the button to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter, Ctrl+C to copy |
+| Extend across chapters | Shift+Page Down or Shift+Page Up for a chapter at a time. Shift+arrows extend by cluster |
+| Bookmarks | B toggles the page bookmark, Shift+B jumps to the next |
+| Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color |
+| Browse annotations | M, arrows, Enter to jump, F2 to edit or Delete to remove |
+| Export | Ctrl+E for JSON or Ctrl+Shift+E for Markdown, enter a path, confirm before replacing |
+| Reset position and marks | Ctrl+Shift+Delete, then Enter to confirm |
+| Recent paths | Ctrl+R, arrows and Enter. Delete forgets one, Shift+Delete clears the list |
+| Text and styles | Ctrl+= or Ctrl+-, P toggles publisher CSS, Ctrl+S saves these defaults, Ctrl+0 reapplies them |
+| Layout | F6 cycles single, spread and continuous. F7 and F8 adjust margin and column width. Hold Shift to decrease |
+| Theme, focus mode and fullscreen | D, F10 and F11 |
+
+Escape dismisses prompts and panels or cancels pending search. Keep share alongside bin.
+The normal desktop stores preferences, up to 20 recent paths and reading state under the
+Hostkit user configuration directory in books. Marks and position follow identical file bytes
+across a rename. Exports contain book metadata, quotes and notes. See [storage](docs/STORAGE.md).
+
+Local illustrations have alt-text fallback. The renderer uses DejaVu Sans. Complex shaping,
+embedded fonts and platform accessibility remain incomplete.
+See [release checks](docs/RELEASE.md) for staging and known blockers.

@@ -1,0 +1,13 @@
+with "../books.gpr";
+with "aunit";
+with "config/books_tests_config.gpr";
+project Books_Tests is
+   for Source_Dirs use ("src", "fixtures");
+   for Main use ("books_tests.adb");
+   for Object_Dir use "obj/" & Books_Tests_Config.Build_Profile;
+   for Exec_Dir use "bin";
+   package Linker renames Books.Linker;
+   package Compiler is
+      for Default_Switches ("Ada") use Books_Tests_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnata", "-gnatyM120");
+   end Compiler;
+end Books_Tests;

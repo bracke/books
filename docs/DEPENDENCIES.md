@@ -1,0 +1,82 @@
+# Dependency audit
+
+Linux x86_64, 2026-12-22. HEADs from local sibling checkouts. Archive, Files and Guikit
+pin gnat_native 15.2.1. Books uses that release in all three manifests. Its gnatls reports
+15.2.0 from the gnat_native_15.2.1 toolchain directory. All build profiles default to development.
+
+| Owner | HEAD | Inspected capability and boundary |
+|---|---|---|
+| archive | eaa80f9 | T02 Archive.Archives.Readers.Zip.Index_File and Stream_Payload_File, CRC and DEFLATE completion. Path-based reads. |
+| files | 783b05a936094021eaf86871658b23d370cc14ee | Companion app settings and packaging conventions. |
+| guikit | d5fd576e1872a7d95743bd856a5c8c710aac4419 | T03 Bidi.Resolve_Levels, Visual_Order, Lay_Out. Draw.Glyph_Command has positioned atlas quads. Icon_Command accepts shared pixels and aspect-specific dimensions. Clip_Bottom alone is insufficient for arbitrary page clips. Text.Build_Glyphs uses cells. |
+| textrender | b688ae4677102bbcf0607850c4c561694894c0b0 | T03 Fonts.Load_From_Memory, Ascent, Descent, Advance_Width, Glyph_Index_Of and Rasterizer.Rasterize_Glyph. |
+| shaping | 8b89dc4 | T03 Faces.From_Owned_Bytes copies validated bytes. Shape_Bounded maps nominal glyphs and variation selectors, assigns advances and reverses RTL output. It also applies explicit Latin liga on left-to-right runs. |
+| imagelib | 093a9905ebf4715c667a6170952cfbd8c7c768c5 | T09 Detect and Decode from bytes with limits and straight RGBA. SVG subset needs alt fallback. |
+| zlib | b381bd8ad764761f0469e6ec3cd80513d8e459f2 | Deflate_Raw for fixtures. Archive owns production inflation. |
+| cryptolib | 2e5c415f65fd49c2a496c97813740fa9b83e02fa | Hashes.Initialize_SHA256, Update and Finalize on stream elements. SHA1 available. Checksums.CRC32 for fixtures. |
+| hostkit | 5f096c14c2630938ccc500f86a17680ee985190f | T14 Fs and Resources.Beside_Executable, desktop entries. No portable chooser confirmed. Archive uses its own path dialog. Host URL launch unverified. |
+| a11ykit | 672e18b2628217574298bb9f086d9dbaf3afe22d | T19 Guikit.Accessibility converts frame nodes and handles requests. Stable document IDs, text ranges and live bridges unverified. |
+| i18n | 7e942449656da48f208d2982eea7b31a7e1fbe73 | Segmentation returns one-based UTF-8 byte boundaries. Data_Store needs segmentation.i18ndata. Normalization and casing require data packaging. |
+| messages | 08984eeed9ff7252c36844522d6ec8ca3a31f59a | Program_Catalog and Program_Locale provide CLI language fallback. |
+| humanize | 60c99ebd3d4080e92b8455fba47adc9c50f19fc3 | Locale-specific file sizes in sibling apps. No runtime use here. |
+| tomllib | e79115f9a823e14435e8bee077cec7fa68f5c1be | T16 Parsers.Parse and Serializers for typed TOML documents. Cap bytes before parsing. |
+| jsonlib | 24a1b18a7be19bb65725d8114c4f069658ced614 | T16 strict Parsers.Parse with depth and duplicate policies, Serializers.To_String. Backup recovery tested. |
+| regexp | 1925917d84e16a7a8890df8a1668b45c69a2ac55 | Optional and unused. |
+| project_tools | f52d6857c2fb7da97329105a1d34769b1e479d25 | Processes.Run, Capture, Files and Gcov. |
+| giflib | 7dd79761a619c719c89c622e2d913cd95ddd8231 | Imagelib codec dependency. |
+| jpeglib | 55dd4db3a7fd2a987b34c0ed3d7b122c1c438d7a | Imagelib codec dependency. |
+
+The trees were live. The project_tools checkout advanced to
+7cecd4c5e996ae3e53ae3947f5511d8aef7400cc during validation. Local modifications were observed in zlib compression sources,
+project_tools gcov handling and unused regexp. HEADs alone cannot reproduce those changes.
+The Archive projection compiles ZIP units from the sibling checkout. Books links the full
+Guikit and Hostkit projects. Guikit supplies bidi processing, draw commands and Vulkan
+submissions. Hostkit supplies input streams, resource paths, host detection and locale.
+
+## Remaining shared work
+
+* T02 uses the bounded, cancellable Index_File overload added in Archive c860cd2.
+  Index_File reads each header by reopening the path. Books supplies a descriptor-backed path
+  on Linux. A portable handle API is still needed.
+* T03 uses the default Latin language system and explicit liga. The probe checks the
+  DejaVu Sans fi glyph ID and a restricted cluster range. Full GSUB and GPOS remain open. Guikit Arabic presentation forms work on a pair of beh letters.
+  This does not establish general Arabic shaping. Candidate verification set before layout
+  is Latin with marks and ligatures, Hebrew mixed with Latin, Arabic and Devanagari.
+  No script set is certified. Guikit needs proportional run integration, rectangular
+  clipping and hit mapping. GLFW drop, content scale, window teardown, and accessibility
+  have only been inspected in source or sibling tests.
+* T05 found Imagelib.Codecs.SVG.XML private and SVG-specific. It interprets prefixes
+  directly and admits internal entities. Books.XML supports bounded mixed content and metadata.
+* T14 follows Archive.Main and Archive.Application.Windows for startup, size,
+  event polling and teardown. Archive.Settings stores recent paths and locale settings.
+  Books uses Hostkit locks and atomic replacement for TOML preferences and JSON state.
+
+## Notices
+
+Books and the referenced Archive, Guikit and Textrender units use MIT OR Apache-2.0
+WITH LLVM-exception. The runtime Alire dependencies zlib, cryptolib, i18n and messages
+declare MIT, as do the Shaping library and the tools' project_tools dependency. AUnit 26 declares
+GPL-3.0-or-later WITH GCC-exception-3.1 and is used only for testing. Preserve upstream
+notices when distributing binaries. The installer uses a dedicated Linux prefix. DejaVuSans.ttf is a runtime
+asset from the locally installed fonts-dejavu-core. Its Bitstream Vera notice is in
+share/fonts/DejaVu-NOTICE.
+
+The segmentation, normalization and Unicode property files in share/i18n were copied from the i18n
+checkout. That directory also contains its MIT license and the Unicode license from
+the local CLDR distribution. Verify upstream versions before packaging.
+
+## Additional dependency checks
+
+The release tree used the Textrender revision in the table. The development tree
+also passed against sources identical to 3a4fba5d553f2b12c1772e40d5ad514f7910425d.
+The upstream Textrender executable at this revision passed 52 tests.
+Books.Embedded uses Fonts.Load_From_Memory, Lookup_Glyph, Atlases and Rasterizer.
+Guikit computes texture coordinates from the pixel rectangles in the combined atlas.
+Guikit palettes limit publisher color matching to predefined roles. Linux
+Hostkit.Process.Open_Native spawns the opener with a single argument.
+
+The payload includes share/licenses/COMPONENTS and the available separate license
+files for the packaged components, including Imagelib's NOTICE and the Apache-2.0
+license from df_vulkan. The component list identifies the shared license terms for
+the sibling projects without separate license files. The final distribution audit
+and verification of platform-specific dependencies remain open.

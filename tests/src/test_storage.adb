@@ -1,0 +1,236 @@
+with Ada.Directories;
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Files; use Books.Files;
+with Books.Storage; use Books.Storage;
+with Books.Settings;
+with Books.Localization;
+with Books.Reader; use Books.Reader;
+with Books.Rendering;
+with Books.Errors; use Books.Errors;
+with Books.Locations;
+with Books.Documents;
+with Fixtures;
+with Textrender;
+with Jsonlib.Parsers;
+with Jsonlib.Documents;
+with Jsonlib.Errors;
+with GNAT.OS_Lib;
+with Hostkit.Fs;
+
+procedure Test_Storage is
+   use type Annotations.Vector;
+   use type Books.Localization.Language;
+   use type Books.Settings.Action;
+   Root : constant String := "obj/state-" & Random_ID;
+   File : constant String := Root & "/sample.epub";
+   Copy : constant String := Root & "/copy.epub";
+   Store : Owner;
+   S, Other : Session;
+   Font : Textrender.Renderer;
+   Path : Unbounded_String;
+   Note : constant String := "<b>hello</b> ""quote""" & ASCII.LF & "[]()";
+   Initial : Unbounded_String;
+   D : Jsonlib.Documents.Document;
+   Error : Jsonlib.Errors.Error_Info;
+   function Save_File return String is (To_String (Path));
+   function Probe_Writer return Integer is
+      package OS renames GNAT.OS_Lib;
+      Arguments : OS.Argument_List := [new String'("--probe-writer"), new String'(Ada.Directories.Full_Name (Root))];
+      Result : constant Integer := OS.Spawn (Hostkit.Fs.Own_Executable, Arguments);
+   begin
+      for Item of Arguments loop
+         OS.Free (Item);
+      end loop;
+      return Result;
+   end Probe_Writer;
+   procedure Reject (From, Into : String) is
+      Data : constant String := To_String (Initial);
+      I : constant Positive := Ada.Strings.Fixed.Index (Data, From);
+      Changed : constant String := Ada.Strings.Fixed.Replace_Slice (Data, I, I + From'Length - 1, Into);
+   begin
+      Assert (Write (Save_File, Changed, True), "inject malformed value");
+      Assert (Load (Store, Other, Font) = Invalid and then not Other.Writable, "reject " & From);
+   end Reject;
+begin
+   Assert (Acquire (Store, Root), "lock");
+   Assert (Probe_Writer = 73, "second process cannot acquire writer lock");
+   declare
+      C, D : Books.Settings.Config;
+   begin
+      Assert (Books.Settings.Load (Store, C), "fresh settings");
+      for I in 1 .. 21 loop
+         Books.Settings.Remember (C, Root & "/sample" & I'Image);
+      end loop;
+      Books.Settings.Remember (C, Root & "/sample 2");
+      C.Width := 990;
+      C.Locale := Books.Localization.German;
+      C.Bindings (3) := Books.Settings.Contents;
+      C.Mode := 2;
+      C.Margin := 48;
+      C.Column := 600;
+      C.Base_Size := 22;
+      C.Publisher := False;
+      Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
+      Assert (D.Recent.Last_Index = 20 and then D.Width = 990 and then D.Recent.First_Element = C.Recent.First_Element,
+              "settings values");
+      D.Recent.Clear;
+      Assert (D.Mode = 2 and then D.Margin = 48 and then D.Column = 600 and then D.Base_Size = 22
+              and then not D.Publisher, "reading defaults");
+      Assert (Books.Settings.Save (Store, D) and then Books.Settings.Save (Store, D), "clear recent");
+      Assert (Index (Read (Root & "/settings.toml.bak"), "sample") = 0, "forget backup paths");
+      Assert (Write (Root & "/settings.toml", "schema = [", True), "truncate config");
+      Assert (Books.Settings.Load (Store, C) and then C.Recovered and then C.Recent.Is_Empty
+              and then C.Locale = D.Locale and then C.Width = 990 and then C.Bindings (3) = Books.Settings.Contents,
+              "restore last safe settings");
+      Books.Localization.Select_Language (C.Locale);
+      Assert (Books.Localization.Text ("tool.OPEN_FILE") /= "Open", "German locale override");
+      Books.Localization.Select_Language (Books.Localization.English);
+      Assert (Books.Localization.Text ("tool.OPEN_FILE") = "Open", "English locale override");
+      Books.Localization.Select_Language (Books.Localization.Automatic);
+      Assert (Write (Root & "/settings.toml", "schema = 2", True), "future settings");
+      Assert (not Books.Settings.Load (Store, C) and then not Books.Settings.Save (Store, C)
+              and then not Books.Settings.Save (Store, D), "protect unknown settings");
+   end;
+   Assert (Books.Rendering.Initialize (Font), "font");
+   Fixtures.Write (File, Fixtures.Build);
+   Fixtures.Write (Copy, Fixtures.Build);
+   Open (S, File, Font, 150, 45);
+   Assert (Load (Store, S, Font) = Absent, "fresh");
+   Path := To_Unbounded_String (Folder (Store) & Key (S.Pub.ID) & ".json");
+   Annotate (S, "", Gold);
+   Assert (S.Notice = No_Selection, "empty selection");
+   Annotate (S, [1 .. 4097 => 'a'], Gold, True);
+   Assert (S.Notice = Too_Large, "note limit");
+   Edit (S, 5, "invalid", Purple);
+   Assert (S.Notice = Save_Error, "invalid index");
+   Execute (S, Font, Larger);
+   Execute (S, Font, Last);
+   Execute (S, Font, Bookmark);
+   S.Selection_Start := 4;
+   S.Selection_End := 9;
+   Annotate (S, "old", Green);
+   Edit (S, 2, Note, Blue);
+   Assert (S.Marks (2).Quote = "Hello" and then S.Marks (2).Note = Note, "note");
+   declare
+      Pending : constant Pending_Save := Capture (S);
+      Original : constant Annotations.Vector := S.Marks;
+   begin
+      S.Marks.Clear;
+      Assert (Commit (Store, Pending) = Saved and then Index (Read (Save_File), "Hello") > 0,
+              "snapshot owns immutable marks");
+      S.Marks := Original;
+   end;
+   Assert (Save (Store, S) = Saved and then Save (Store, S) = Saved, "atomic save");
+   Initial := Read (Save_File);
+   Open (Other, Copy, Font, 150, 45);
+   Reject ("""schema"":1", """schema"":0");
+   Reject ("""size"":20", """size"":false");
+   Reject ("""size"":20", """size"":100");
+   Reject ("""spine"":1", """spine"":99");
+   Reject ("""prefix"":""", """prefix"":""123456789012345678901234567890123");
+   Reject ("""suffix"":""", """suffix"":""no match");
+   Reject ("""annotations"":[", """annotations"":[null,");
+   Assert (Write (Save_File, To_String (Initial), True), "restore clean state");
+   Assert (Load (Store, Other, Font) = Saved and then Other.Page = S.Page and then Other.Options.Base_Size = 20
+           and then Other.Marks = S.Marks, "copy same bytes");
+   Other.Marks (2).Limit.Suffix := To_Unbounded_String ("lost");
+   Resolve_Marks (Other);
+   Assert (not Other.Marks (2).Resolved, "unresolved limit suppresses entire highlight");
+   Other.Marks (2).Limit := S.Marks (2).Limit;
+   Other.Marks (2).First.Offset := 0;
+   Resolve_Marks (Other);
+   Assert (Other.Marks = S.Marks, "repair unique highlight context");
+   Remove (Other, 1);
+   Assert (Save (Store, Other) = Saved and then Read (Save_File & ".bak") = Initial, "backup");
+   Assert (Write (Save_File, "{", True), "truncate");
+   Assert (Load (Store, Other, Font) = Recovered and then Read (Save_File) = Initial, "recover");
+   Other.Marks.Clear;
+   Assert (Save (Store, Other, Reset => True) = Saved and then Read (Save_File & ".bak") = Read (Save_File),
+           "clear marks from recovery snapshot");
+   Assert (Write (Save_File, "{""schema"":99}", True), "seed future");
+   Assert (Load (Store, Other, Font) = Newer_Schema and then Save (Store, Other) = Unavailable, "future");
+   Assert (Save (Store, S) = Newer_Schema and then Read (Save_File) = "{""schema"":99}", "safe write");
+   Assert (Export (S, Root & "/notes.json", False), "json");
+   Jsonlib.Parsers.Parse (To_String (Read (Root & "/notes.json")), D, Error);
+   Assert (not Jsonlib.Errors.Failed (Error), "parse export");
+   Assert (Export (S, Root & "/notes.md", True) and then not Export (S, Root & "/notes.md", True)
+           and then Index (Read (Root & "/notes.md"), "\<b\>") /= 0, "escaped markdown and refusal");
+   Assert (not Export (S, File, True, True) and then Read (File) = Fixtures.Build, "preserve source");
+   Fixtures.Write (Copy, Fixtures.Build (Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'>"
+                   & "<body><p>changed</p></body></html>"));
+   Open (Other, Copy, Font, 150, 45);
+   Assert (Load (Store, Other, Font) = Absent and then Other.Marks.Is_Empty, "changed identity");
+   declare
+      A : constant Books.Locations.Anchor := Books.Locations.Capture (S.Doc, 4);
+      Doc : Books.Documents.Chapter := S.Doc;
+   begin
+      Doc.Visible := "xx" & S.Doc.Visible;
+      Assert (Books.Locations.Resolve (Doc, A) = 6, "unique quote");
+      Doc.Visible := Doc.Visible & S.Doc.Visible;
+      Assert (Books.Locations.Resolve (Doc, A) = -1, "ambiguous");
+   end;
+   declare
+      Start : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, "<spine>");
+      OPF : constant String := Ada.Strings.Fixed.Replace_Slice
+        (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='c' linear='no'/>");
+      Name : constant String := Root & "/multi.epub";
+      Word : constant String := "abcd";
+      Both : constant String := Word & ASCII.LF & Word;
+   begin
+      Fixtures.Write (Name, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>abcd</p></body></html>"));
+      Open (S, Name, Font, 400, 300);
+      declare
+         Origin : constant Drag_Origin := (S.Doc.Occurrence, 1, 2);
+      begin
+         Drag_Page (S, Font, Origin, True);
+         Drag_To (S, Origin, S.Flow.Items (2).X + 1.0, 1.0, 1);
+         Assert (Selected_Text (S) = "bcd" & ASCII.LF & "ab", "wheel drag crosses non-linear chapter");
+         Drag_Page (S, Font, Origin, False);
+         Drag_To (S, Origin, 1.0, 1.0, 1);
+         Assert (Selected_Text (S) = "ab" and then S.Completed.Is_Empty, "pointer returns past anchor");
+         Clear_Selection (S);
+      end;
+      Extend_Across (S, Font, True);
+      Assert (Selected_Text (S) = "a", "ordinary cluster");
+      Extend_Across (S, Font, True, Whole => True);
+      Assert (Selected_Text (S) = Both, "forward selection skips nonlinear chapter");
+      Annotate (S, "across", Green);
+      Assert (S.Marks.First_Element.Quote = Both and then Covers (S, S.Marks.First_Element, 0, 1),
+              "quote and trailing chapter highlight");
+      Assert (Save (Store, S) = Saved, "save spanning note");
+      Open (Other, Name, Font, 320, 220);
+      Assert (Load (Store, Other, Font) = Saved and then Other.Marks = S.Marks, "spanning note restart");
+      Jump_To (Other, Font, Other.Marks.First_Element.First);
+      Assert (Covers (Other, Other.Marks.First_Element, 2, 4), "leading chapter highlight");
+      Assert (Export (Other, Root & "/multi.md", True) and then Index (Read (Root & "/multi.md"), "( 3, 4)") > 0,
+              "export both endpoints");
+      Extend_Across (S, Font, False, Whole => True);
+      Assert (Selected_Text (S) = Word, "retract across boundary");
+      Extend_Across (S, Font, True);
+      Assert (Selected_Text (S) = Word & ASCII.LF & "a", "one cluster across boundary");
+      Extend_Across (S, Font, False);
+      Extend_Across (S, Font, False);
+      Assert (Selected_Text (S) = "abc", "reverse cursor crosses chapter boundary");
+      Execute (S, Font, Next_Chapter);
+      S.Selection_End := 4;
+      S.Extending_Left := True;
+      Extend_Across (S, Font, False, Whole => True);
+      Assert (Selected_Text (S) = Both, "backward selection stays in logical order");
+      Annotate (S, "backwards", Blue);
+      Assert (S.Marks.Last_Element.Quote = Both, "reverse quote");
+   end;
+   Assert (not Acquire (Store, ""), "release");
+   Assert (Probe_Writer = 0, "another process can acquire after release");
+   Assert (Load (Store, Other, Font) = Unavailable, "no lock");
+   begin
+      Initial := Read (Save_File, 1);
+      Assert (False, "read cap");
+   exception
+      when File_Error => null;
+   end;
+   Assert (not Write (Root & "/missing/path", "data"), "unwritable target");
+   Ada.Directories.Delete_Tree (Root);
+end Test_Storage;

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Books
+GenericName=EPUB Reader
+GenericName[de]=EPUB-Leseprogramm
+Comment=Read local EPUB books
+Comment[de]=Lokale EPUB-Bücher lesen
+Exec=books %F
+Icon=books
+Terminal=false
+Categories=Office;Viewer;
+MimeType=application/epub+zip;
+StartupNotify=true

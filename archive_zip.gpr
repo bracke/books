@@ -1,0 +1,22 @@
+with "config/books_config.gpr";
+with "zlib";
+with "cryptolib";
+project Archive_Zip is
+   for Source_Dirs use ("../archive/src");
+   for Source_Files use (
+      "archive.ads", "archive-types.ads",
+      "archive-archives.ads", "archive-archives-entries.ads",
+      "archive-archives-errors.ads", "archive-archives-errors.adb",
+      "archive-archives-paths.ads", "archive-archives-paths.adb",
+      "archive-archives-streams.ads", "archive-archives-streams.adb",
+      "archive-archives-readers.ads", "archive-archives-readers-zip.ads", "archive-archives-readers-zip.adb",
+      "archive-resource_limits.ads", "archive-resource_limits.adb",
+      "archive-compression.ads", "archive-compression-zlib.ads", "archive-compression-zlib.adb",
+      "archive-verification.ads", "archive-verification-crc32.ads", "archive-verification-crc32.adb",
+      "archive-tasking.ads", "archive-tasking-cancellation.ads", "archive-tasking-cancellation.adb");
+   for Object_Dir use "obj/archive/" & Books_Config.Build_Profile;
+   package Compiler is
+      for Default_Switches ("Ada") use
+        Books_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnata", "-gnatX", "-gnatyM120");
+   end Compiler;
+end Archive_Zip;

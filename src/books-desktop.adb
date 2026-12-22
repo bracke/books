@@ -1,0 +1,1710 @@
+with A11y.Hosts;
+with Glfw.Windows.Native;
+with Guikit.Accessibility.Session;
+with Ada.Command_Line;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Unchecked_Deallocation;
+with Books.Errors; use Books.Errors;
+with Books.Localization; use Books.Localization;
+with Books.Navigation;
+with Books.Reader;
+with Books.Files;
+with Books.Settings;
+with Books.Storage;
+with Hostkit.Fs;
+with Hostkit.Process;
+with Books.URIs;
+with Books.Chooser;
+with Ada.Calendar;
+with Ada.Directories;
+with I18N.Segmentation;
+with Books.Types;
+with Books.Rendering; use Books.Rendering;
+with Glfw.Input.Keys;
+with Glfw.Input.Mouse;
+with Glfw.Windows.Clipboard;
+with Glfw.Windows.Drop.Paths;
+with Glfw.Windows.Full_Screen;
+with Guikit.Draw;
+with Guikit.Utf8;
+with Guikit.Vulkan;
+with Hostkit.Host;
+with Textrender;
+
+package body Books.Desktop is
+   package K renames Glfw.Input.Keys;
+   package W renames Glfw.Windows;
+   package GPU renames Guikit.Vulkan;
+   package AT_Session renames Guikit.Accessibility.Session;
+   use type A11y.Hosts.Request_Kind;
+   package Paths renames Glfw.Windows.Drop.Paths;
+   type Inbox is new Paths.Receiver with record
+      Pending : Paths.Path_Vectors.Vector;
+   end record;
+   overriding procedure Receive (Into : in out Inbox; Dropped : Paths.Path_Vectors.Vector) is
+   begin
+      for Item of Dropped loop
+         exit when Into.Pending.Last_Index >= 33;
+         Into.Pending.Append (Item);
+      end loop;
+   end Receive;
+   use type K.Action, K.Key, Glfw.Input.Mouse.Button, Glfw.Input.Button_State, Hostkit.Host.Kind;
+   type Event is record
+      Key : K.Key := K.Unknown;
+      Primary, Shift, Alt, Click : Boolean := False;
+      Scalar : Natural := 0;
+      Framebuffer : Boolean := False;
+      Repeated : Boolean := False;
+      Dragging, First_Drag, Last_Drag : Boolean := False;
+      Wheel : Float := 0.0;
+      X, Y, Start_X, Start_Y : Float := 0.0;
+   end record;
+   type Queue is array (1 .. 128) of Event;
+   type Window is new W.Window with record
+      Drops : aliased Inbox;
+      Saved : W.Full_Screen.Windowed_Place;
+      Input : Queue;
+      Count : Natural := 0;
+      Overflow : Boolean := False;
+      X, Y, Start_X, Start_Y : Float := 0.0;
+      Pressed : Boolean := False;
+      Turned : Boolean := False;
+      Dirty : Boolean := True;
+   end record;
+   type Handle is access all Window;
+   overriding procedure Character_Entered (Object : not null access Window; Char : Wide_Wide_Character);
+   overriding procedure Key_Changed
+     (Object : not null access Window; Key : K.Key; Scancode : K.Scancode; Action : K.Action; Mods : K.Modifiers);
+   overriding procedure Mouse_Position_Changed (Object : not null access Window; X, Y : Glfw.Input.Mouse.Coordinate);
+   overriding procedure Mouse_Button_Changed
+     (Object : not null access Window; Button : Glfw.Input.Mouse.Button;
+      State : Glfw.Input.Button_State; Mods : K.Modifiers);
+   overriding procedure Mouse_Scrolled (Object : not null access Window; X, Y : Glfw.Input.Mouse.Scroll_Offset);
+   overriding procedure Refresh (Object : not null access Window);
+
+   procedure Enqueue (Object : not null access Window; E : Event) is
+   begin
+      if Object.Count = Queue'Last then
+         Object.Overflow := True;
+         Object.Count := 0;
+      elsif not Object.Overflow then
+         Object.Count := Object.Count + 1;
+         Object.Input (Object.Count) := E;
+         Object.Dirty := True;
+      end if;
+   end Enqueue;
+
+   overriding procedure Character_Entered (Object : not null access Window; Char : Wide_Wide_Character) is
+   begin
+      Enqueue (Object, (Scalar => Wide_Wide_Character'Pos (Char), others => <>));
+   end Character_Entered;
+
+   overriding procedure Key_Changed
+     (Object : not null access Window; Key : K.Key; Scancode : K.Scancode; Action : K.Action; Mods : K.Modifiers)
+   is
+      pragma Unreferenced (Scancode);
+   begin
+      if Action /= K.Release then
+         Enqueue (Object, (Key, (if Hostkit.Host.Current = Hostkit.Host.MacOS then Mods.Super else Mods.Control),
+                           Mods.Shift, Mods.Alt, Repeated => Action = K.Repeat, others => <>));
+      end if;
+   end Key_Changed;
+
+   overriding procedure Mouse_Position_Changed (Object : not null access Window; X, Y : Glfw.Input.Mouse.Coordinate) is
+   begin
+      Object.X := Float (X);
+      Object.Y := Float (Y);
+   end Mouse_Position_Changed;
+
+   overriding procedure Mouse_Button_Changed
+     (Object : not null access Window; Button : Glfw.Input.Mouse.Button;
+      State : Glfw.Input.Button_State; Mods : K.Modifiers)
+   is
+      pragma Unreferenced (Mods);
+   begin
+      if Button /= Glfw.Input.Mouse.Left_Button then
+         return;
+      elsif State = Glfw.Input.Pressed then
+         Object.Pressed := True;
+         Object.Turned := False;
+         Object.Start_X := Object.X;
+         Object.Start_Y := Object.Y;
+      elsif Object.Pressed then
+         Object.Pressed := False;
+         Enqueue (Object, (Click => True, Dragging => Object.Turned, Last_Drag => True,
+                           X => Object.X, Y => Object.Y, Start_X => Object.Start_X,
+                           Start_Y => Object.Start_Y, others => <>));
+      end if;
+   end Mouse_Button_Changed;
+
+   overriding procedure Mouse_Scrolled (Object : not null access Window; X, Y : Glfw.Input.Mouse.Scroll_Offset) is
+      pragma Unreferenced (X);
+   begin
+      if Float (Y) = 0.0 then
+         return;
+      end if;
+      Enqueue (Object, (Key => (if Float (Y) > 0.0 then K.Up else K.Down), Wheel => Float (Y),
+                        Click => Object.Pressed, Dragging => Object.Pressed, First_Drag => not Object.Turned,
+                        X => Object.X, Y => Object.Y, Start_X => Object.Start_X, Start_Y => Object.Start_Y,
+                        others => <>));
+      Object.Turned := Object.Pressed;
+   end Mouse_Scrolled;
+
+   overriding procedure Refresh (Object : not null access Window) is
+   begin
+      Object.Dirty := True;
+   end Refresh;
+
+   type Tab is access Reader.Session;
+   procedure Free is new Ada.Unchecked_Deallocation (Reader.Session, Tab);
+   procedure Free_Window is new Ada.Unchecked_Deallocation (Window, Handle);
+
+   function Run (First_Path : Positive; Headless, Smoke : Boolean) return Books.Errors.Code is
+      use type Glfw.Size, GPU.Vulkan_Status;
+      Tabs : array (0 .. 32) of Tab := [others => null];
+      V : View;
+      Font : Textrender.Renderer;
+      Batch : GPU.Submission_Batch;
+      Device : GPU.Vulkan_Renderer;
+      Result : GPU.Vulkan_Status := GPU.Vulkan_Not_Initialized;
+      Started, Quit, Success : Boolean := False;
+      Win : Handle;
+      Drag_Start : Reader.Drag_Origin;
+      Drag_Tab : Natural := 0;
+      function Native return W.Window_Reference is (W.Window_Reference (Win));
+      function Active return Tab is (Tabs (V.Current));
+      use type Types.Generation;
+      use type Reader.Command, Reader.Operation;
+      Serial, Running : Types.Generation := 1;
+      Work : Tab;
+      Store : Files.Owner;
+      Persistent : Boolean := False;
+      Scratch : Unbounded_String;
+      use type Ada.Calendar.Time, Storage.Outcome, Types.Publication_ID;
+      Save_At : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Saving : Tab;
+      Saving_Revision : Types.Generation := 1;
+      Frozen : Storage.Pending_Save;
+      task Writer with Storage_Size => 16 * 1024 * 1024 is
+         entry Start;
+         entry Collect (Result : out Storage.Outcome);
+      end Writer;
+
+      task body Writer is
+         Status : Storage.Outcome;
+      begin
+         loop
+            select
+               accept Start;
+            or
+               terminate;
+            end select;
+            Status := Storage.Commit (Store, Frozen);
+            select
+               accept Collect (Result : out Storage.Outcome) do
+                  Result := Status;
+               end Collect;
+            or
+               terminate;
+            end select;
+         end loop;
+      end Writer;
+
+      procedure Begin_Save (Value : Tab) is
+      begin
+         Frozen := Storage.Capture (Value.all, Value.Reset_Pending);
+         Saving_Revision := Value.Revision;
+         Saving := Value;
+         Writer.Start;
+      end Begin_Save;
+
+      procedure Finish_Save (Wait : Boolean) is
+         Status : Storage.Outcome;
+      begin
+         if Saving = null then
+            return;
+         elsif Wait then
+            Writer.Collect (Status);
+         else
+            select
+               Writer.Collect (Status);
+            else
+               return;
+            end select;
+         end if;
+         if Saving.Revision = Saving_Revision then
+            Saving.Save_Error_Pending := Status /= Storage.Saved;
+            Saving.Dirty := Saving.Save_Error_Pending;
+            if not Saving.Dirty then
+               Saving.Reset_Pending := False;
+            else
+               Save_At := Ada.Calendar.Clock + 10.0;
+            end if;
+            V.Save_Failed := not V.Preferences.Writable or else
+              (for some I in 1 .. V.Count => Tabs (I).Save_Error_Pending);
+         end if;
+         Saving := null;
+         if Win /= null then
+            Win.Dirty := True;
+         end if;
+      end Finish_Save;
+
+      procedure Flush is
+      begin
+         Finish_Save (True);
+         for I in 1 .. V.Count loop
+            if Tabs (I).Dirty then
+               Begin_Save (Tabs (I));
+               Finish_Save (True);
+            end if;
+         end loop;
+      end Flush;
+
+      procedure Service_Saves is
+      begin
+         Finish_Save (False);
+         if Saving = null and then Ada.Calendar.Clock >= Save_At then
+            for I in 1 .. V.Count loop
+               if Tabs (I).Dirty then
+                  Begin_Save (Tabs (I));
+                  exit;
+               end if;
+            end loop;
+         end if;
+      end Service_Saves;
+
+      procedure Changed (Immediate : Boolean := False; Reset : Boolean := False) is
+      begin
+         if not Persistent or else Active = null or else Active.Loading or else Active.Status /= OK then
+            return;
+         end if;
+         Active.Revision := Active.Revision + 1;
+         Active.Dirty := True;
+         Active.Reset_Pending := Active.Reset_Pending or else Reset;
+         Save_At := Ada.Calendar.Clock + (if Immediate then 0.0 else 1.0);
+         for I in 1 .. V.Count loop
+            if Tabs (I) /= Active and then not Tabs (I).Loading and then Tabs (I).Pub.ID = Active.Pub.ID then
+               --  A single fingerprint has one position and one set of annotations.
+               Active.Reset_Pending := Active.Reset_Pending or else Tabs (I).Reset_Pending;
+               Tabs (I).Revision := Tabs (I).Revision + 1;
+               Tabs (I).Dirty := False;
+               Tabs (I).Reset_Pending := False;
+               Tabs (I).Save_Error_Pending := False;
+               if Immediate then
+                  Tabs (I).Marks := Active.Marks;
+                  Reader.Resolve_Marks (Tabs (I).all);
+                  Tabs (I).Current_Mark := 0;
+               end if;
+            end if;
+         end loop;
+         if Immediate then
+            Service_Saves;
+         end if;
+      end Changed;
+
+      --  Pending tabs form the bounded input queue. A single worker owns a
+      --  detached candidate between Start and Collect. No GPU objects cross.
+      task Loader with Storage_Size => 16 * 1024 * 1024 is
+         entry Start (Value : Tab);
+         entry Collect;
+      end Loader;
+      task body Loader is
+         Candidate : Tab;
+         Metrics : Textrender.Renderer;
+         Loaded : Boolean := False;
+      begin
+         loop
+            select
+               accept Start (Value : Tab) do
+                  Candidate := Value;
+               end Start;
+            or
+               terminate;
+            end select;
+            begin
+               if Candidate.Pending = Reader.Idle then
+                  Reader.Prepare (Candidate.all, To_String (Candidate.Path), Candidate.Options.Width,
+                                  Candidate.Height, Candidate.Options);
+               else
+                  if not Loaded then
+                     Loaded := Initialize (Metrics);
+                  end if;
+                  if Loaded then
+                     Reader.Process (Candidate.all, Metrics);
+                  else
+                     Candidate.Status := Layout_Error;
+                  end if;
+               end if;
+            exception
+               when Storage_Error => Candidate.Status := Too_Large;
+               when others => Candidate.Status := Read_Error;
+            end;
+            accept Collect;
+         end loop;
+      end Loader;
+
+      procedure Pump (Wait : Boolean := False) is
+      begin
+         if Work /= null then
+            if Wait then
+               Loader.Collect;
+            else
+               select
+                  Loader.Collect;
+               else
+                  return;
+               end select;
+            end if;
+            declare
+               Finished : Tab := Work;
+            begin
+               Work := null;
+               for I in 1 .. V.Count loop
+                  if Tabs (I).Request = Running then
+                     if Finished.Pending /= Reader.Idle then
+                        Reader.Collect (Tabs (I).all, Finished.all);
+                        if I = V.Current then
+                           V.Scroll := 0;
+                           if Tabs (I).Notice = OK and then Finished.Pending in Reader.Look_Up | Reader.Turn
+                             | Reader.Restyle and then not Finished.Stop.Requested
+                           then
+                              Changed;
+                           elsif Finished.Pending = Reader.Count_Pages and then not Finished.Stop.Requested
+                             and then not Tabs (I).Page_Totals.Is_Empty and then V.Input = Reading
+                           then
+                              V.Input := Page_Number;
+                              V.Buffer := Null_Unbounded_String;
+                              V.Caret := 0;
+                              V.Origin := 0;
+                              V.Miss := False;
+                           elsif Finished.Pending = Reader.List_Matches and then not Finished.Stop.Requested
+                             and then not Tabs (I).Matches.Is_Empty and then V.Input = Reading
+                           then
+                              V.Selected := 1;
+                              V.Input := Results_List;
+                              V.Buffer := Tabs (I).Query;
+                           end if;
+                           if Win /= null then
+                              Win.Dirty := True;
+                           end if;
+                        end if;
+                        exit;
+                     end if;
+                     Free (Tabs (I));
+                     Tabs (I) := Finished;
+                     Reader.Finish (Finished.all, Font);
+                     if Persistent and then Finished.Status = OK then
+                        Flush;
+                        if Storage.Load (Store, Finished.all, Font) not in Storage.Saved | Storage.Absent then
+                           Finished.Notice := Save_Error;
+                        end if;
+                        Settings.Remember (V.Preferences, To_String (Finished.Path));
+                     end if;
+                     Finished := null;
+                     if Win /= null then
+                        Win.Dirty := True;
+                     end if;
+                     exit;
+                  end if;
+               end loop;
+               Free (Finished);
+            end;
+         end if;
+         for I in 1 .. V.Count loop
+            if Tabs (I).Loading then
+               Work := new Reader.Session;
+               Work.Path := Tabs (I).Path;
+               Work.Options.Width := Width (V);
+               Work.Options.Base_Size := V.Preferences.Base_Size;
+               Work.Options.Publisher := V.Preferences.Publisher;
+               Work.Height := Height (V);
+               Running := Tabs (I).Request;
+               Work.Request := Running;
+               Loader.Start (Work);
+               exit;
+            elsif Tabs (I).Pending /= Reader.Idle then
+               Work := new Reader.Session;
+               Running := Tabs (I).Request;
+               Reader.Start_Work (Tabs (I).all, Work.all);
+               Loader.Start (Work);
+               exit;
+            end if;
+         end loop;
+      end Pump;
+
+      procedure Queue_Operation (Kind : Reader.Operation) is
+      begin
+         if Work /= null and then Active.Request = Running then
+            Work.Stop.Cancel;
+         end if;
+         Active.Pending := Kind;
+         Active.Target_Width := Width (V);
+         Active.Target_Height := Height (V);
+         Pump;
+      end Queue_Operation;
+
+      procedure Reflow_If_Needed is
+      begin
+         if Active /= null and then not Active.Loading and then Active.Status = OK
+           and then Active.Pending in Reader.Idle | Reader.Paginate
+           and then V.Input not in Results_List | Page_Number
+           and then (Active.Options.Width /= Width (V) or else Active.Height /= Height (V))
+           and then (Active.Target_Width /= Width (V) or else Active.Target_Height /= Height (V))
+         then
+            Queue_Operation (Reader.Paginate);
+         end if;
+      end Reflow_If_Needed;
+
+      procedure Add (Path : String; Allow_Duplicate : Boolean := False) is
+      begin
+         for I in 1 .. V.Count loop
+            if not Allow_Duplicate and then Tabs (I).Path = Path then
+               V.Current := I;
+               V.Panel := False;
+               return;
+            end if;
+         end loop;
+         if V.Count < Tabs'Last then
+            V.Count := V.Count + 1;
+            V.Current := V.Count;
+            V.Panel := False;
+            V.Selected := 1;
+            Tabs (V.Current) := new Reader.Session;
+            Serial := Serial + 1;
+            Active.Request := Serial;
+            Active.Loading := True;
+            Active.Path := To_Unbounded_String (Path);
+            Pump;
+         elsif Active /= null then
+            Active.Notice := Too_Large;
+         end if;
+      end Add;
+
+      procedure Close is
+      begin
+         if Active /= null then
+            if Saving = Active or else Active.Dirty then
+               Flush;
+            end if;
+            if Work /= null and then Active.Request = Running then
+               Work.Stop.Cancel;
+            end if;
+            Free (Tabs (V.Current));
+            for I in V.Current .. V.Count - 1 loop
+               Tabs (I) := Tabs (I + 1);
+            end loop;
+            Tabs (V.Count) := null;
+            V.Count := V.Count - 1;
+            V.Current := Natural'Min (V.Current, V.Count);
+            V.Panel := False;
+         end if;
+      end Close;
+
+      procedure Request_Close (All_Tabs : Boolean) is
+      begin
+         Flush;
+         if (if All_Tabs then (for some I in 1 .. V.Count => Tabs (I).Dirty)
+             else Active /= null and then Active.Dirty)
+         then
+            V.Input := (if All_Tabs then Unsaved_Quit else Unsaved_Close);
+            V.Buffer := Null_Unbounded_String;
+            Win.Dirty := True;
+         elsif All_Tabs then
+            Quit := True;
+         else
+            V.Input := Reading;
+            Close;
+         end if;
+      end Request_Close;
+
+      procedure Cleanup is
+      begin
+         Flush;
+         if Persistent and then not Settings.Save (Store, V.Preferences) then
+            V.Save_Failed := True;
+         end if;
+         while V.Count > 0 loop
+            Close;
+         end loop;
+         if Work /= null then
+            Pump (Wait => True);
+         end if;
+         if Length (Scratch) > 0 then
+            declare
+               use type Hostkit.Fs.Delete_Tree_Outcome;
+               Released : constant Boolean := not Files.Acquire (Store, "");
+            begin
+               if not Released or else Hostkit.Fs.Delete_Tree_No_Follow (To_String (Scratch)) /=
+                 Hostkit.Fs.Tree_Deleted
+               then
+                  V.Save_Failed := True;
+               end if;
+               Scratch := Null_Unbounded_String;
+            end;
+         end if;
+         if Started then
+            AT_Session.Forget (1);
+            AT_Session.Stop;
+            GPU.Shutdown (Device);
+            if Win /= null then
+               if W.Initialized (Native) then
+                  Paths.Forget (Native);
+                  W.Destroy (Native);
+               end if;
+               Free_Window (Win);
+            end if;
+            Glfw.Shutdown;
+            Started := False;
+         end if;
+      end Cleanup;
+
+      procedure Drain_Drops is
+      begin
+         if not Win.Drops.Pending.Is_Empty then
+            V.Input := Reading;
+            for Path of Win.Drops.Pending loop
+               Add (Path);
+            end loop;
+            Win.Drops.Pending.Clear;
+            Win.Dirty := True;
+         end if;
+      end Drain_Drops;
+
+      procedure Render is
+      begin
+         for I in 1 .. V.Count loop
+            V.Tab_Names (I) := (if Tabs (I).Loading or else Tabs (I).Status /= OK then Tabs (I).Path
+                               else Tabs (I).Pub.Title);
+         end loop;
+         Draw (Active, V, Font, Batch);
+      end Render;
+
+      procedure Dispatch (E : Event) is
+         S : constant Tab := Active;
+         Key : constant K.Key := E.Key;
+         use type Settings.Action;
+         function Digit return Positive is (K.Key'Pos (Key) - K.Key'Pos (K.Key_0));
+         procedure Invoke (Item : Settings.Action) is
+            Keys : constant array (Settings.Menu_Item) of K.Key :=
+              [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
+               Settings.Next_Tab => K.Tab, Settings.Export_JSON | Settings.Export_MD => K.E,
+               Settings.Copy_Text => K.C, Settings.Find => K.F, Settings.Previous_Hit | Settings.Next_Hit => K.F3,
+               Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
+               Settings.Annotations => K.M, Settings.Contents => K.T, Settings.Information => K.I,
+               Settings.Previous_Chapter => K.Page_Up, Settings.Next_Chapter => K.Page_Down,
+               Settings.Go_Page => K.G, Settings.Back => K.Left, Settings.Forward => K.Right,
+               Settings.Enlarge => K.Equal,
+               Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
+               Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Focus => K.F10,
+               Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
+               Settings.Quit => K.Q];
+         begin
+            if Item /= Settings.Unassigned then
+               V.Input := Reading;
+               Dispatch ((Key => Keys (Item),
+                          Primary => Item in Settings.Open_Book .. Settings.Find | Settings.Add_Note
+                            | Settings.Previous_Chapter | Settings.Next_Chapter | Settings.Go_Page
+                            | Settings.Enlarge .. Settings.Reset_Size
+                            | Settings.Defaults | Settings.Locale .. Settings.Quit,
+                          Shift => Item in Settings.Export_MD | Settings.Previous_Hit | Settings.Reset_Book,
+                          Alt => Item in Settings.Back | Settings.Forward, others => <>));
+            end if;
+         end Invoke;
+         function Safe_Export return Boolean is
+            Path : constant String := To_String (V.Buffer);
+         begin
+            if Path = "" or else Hostkit.Fs.Is_Link (Path) or else Hostkit.Fs.Is_Same_Or_Inside
+              (Hostkit.Fs.Canonical_Path (Ada.Directories.Containing_Directory (Path)),
+               Hostkit.Fs.Canonical_Path (Files.Directory))
+            then
+               return False;
+            end if;
+            if not Hostkit.Fs.Entry_Is_Absent (Path) then
+               for I in 1 .. V.Count loop
+                  if Hostkit.Fs.Real_Path (Path) = Hostkit.Fs.Real_Path (To_String (Tabs (I).Path)) then
+                     return False;
+                  end if;
+               end loop;
+            end if;
+            return True;
+         exception
+            when others => return False;
+         end Safe_Export;
+         procedure Do_Action (C : Reader.Command) is
+         begin
+            if C in Reader.Larger | Reader.Smaller | Reader.Reset | Reader.Toggle_Styles then
+               S.Target_Options := S.Options;
+               case C is
+                  when Reader.Larger =>
+                     S.Target_Options.Base_Size := Integer'Min (72, S.Options.Base_Size + 2);
+                  when Reader.Smaller =>
+                     S.Target_Options.Base_Size := Integer'Max (8, S.Options.Base_Size - 2);
+                  when Reader.Toggle_Styles =>
+                     S.Target_Options.Publisher := not S.Options.Publisher;
+                  when others =>
+                     S.Target_Options.Base_Size := V.Preferences.Base_Size;
+                     S.Target_Options.Publisher := V.Preferences.Publisher;
+               end case;
+               Queue_Operation (Reader.Restyle);
+               return;
+            elsif C in Reader.Next_Chapter | Reader.Previous_Chapter
+              or else (C = Reader.Next and then S.Page + Boolean'Pos (Two (V)) >= S.Flow.Pages)
+              or else (C = Reader.Previous and then S.Page = 1 and then V.Scroll = 0)
+            then
+               declare
+                  Delta_Index : constant Integer := (if C in Reader.Next | Reader.Next_Chapter then 1 else -1);
+                  I : Integer := Positive (S.Doc.Occurrence) + Delta_Index;
+               begin
+                  while I in 1 .. S.Pub.Spine.Last_Index loop
+                     if S.Pub.Spine (I).Linear then
+                        S.Destination := (S.Pub.Spine (I).ID, (if C = Reader.Previous then Natural'Last else 0));
+                        Queue_Operation (Reader.Turn);
+                        return;
+                     end if;
+                     I := I + Delta_Index;
+                  end loop;
+                  return;
+               end;
+            end if;
+            if V.Display = Continuous and then E.Key in K.Up | K.Down then
+               declare
+                  Step : constant Positive := (if E.Wheel = 0.0 then Integer'Max (1, Height (V) / 5)
+                    else Integer'Max (1, Integer (Float'Min (Float (Height (V)), abs E.Wheel * 48.0))));
+                  Before : constant Reader.Location := Reader.Here (S.all);
+                  use type Reader.Location;
+               begin
+                  if C = Reader.Next and then S.Page < S.Flow.Pages then
+                     V.Scroll := V.Scroll + Step;
+                     if V.Scroll >= Height (V) then
+                        V.Scroll := V.Scroll - Height (V);
+                        Reader.Execute (S.all, Font, C);
+                     end if;
+                  elsif C = Reader.Previous and then V.Scroll > 0 then
+                     V.Scroll := Integer'Max (0, V.Scroll - Step);
+                  else
+                     Reader.Execute (S.all, Font, C);
+                     V.Scroll := (if C = Reader.Previous and then Reader.Here (S.all) /= Before
+                                  then Height (V) - Step else 0);
+                  end if;
+               end;
+            else
+               V.Scroll := 0;
+               if Two (V) and then ((C = Reader.Next and then S.Page < S.Flow.Pages)
+                 or else (C = Reader.Previous and then S.Page > 2))
+               then
+                  Reader.Execute (S.all, Font, C);
+               end if;
+               Reader.Execute (S.all, Font, C);
+            end if;
+            Changed (C = Reader.Bookmark);
+         end Do_Action;
+         procedure Prompt (Kind : Mode) is
+         begin
+            V.Buffer := Null_Unbounded_String;
+            V.Caret := 0;
+            V.Origin := 0;
+            V.Miss := False;
+            V.Input := Kind;
+         end Prompt;
+         function Edge (Right : Boolean) return Natural is
+            use I18N.Segmentation;
+            Points : constant Offset_Array := Boundaries (To_String (V.Buffer), Grapheme);
+            Previous : Natural := 0;
+         begin
+            for Point of Points loop
+               if Right and then Point - 1 > V.Caret then
+                  return Point - 1;
+               elsif not Right and then Point - 1 >= V.Caret then
+                  return Previous;
+               end if;
+               Previous := Point - 1;
+            end loop;
+            return Length (V.Buffer);
+         end Edge;
+         procedure Insert (Value : String) is
+            A : constant Natural := Natural'Min (V.Caret, V.Origin);
+            B : constant Natural := Natural'Max (V.Caret, V.Origin);
+         begin
+            if V.Input = Opening then
+               V.Picker.Selected := 0;
+            end if;
+            if V.Input = Page_Number and then (Value'Length > 10 or else (for some C of Value => C not in '0' .. '9'))
+            then
+               V.Miss := True;
+            elsif Value'Length <= 4096 - Length (V.Buffer) + B - A and then Guikit.Utf8.Is_Valid (Value) then
+               Delete (V.Buffer, A + 1, B);
+               Ada.Strings.Unbounded.Insert (V.Buffer, A + 1, Value);
+               V.Caret := A + Value'Length;
+               V.Origin := V.Caret;
+               V.Miss := False;
+            else
+               V.Miss := True;
+            end if;
+         end Insert;
+      begin
+         if V.Input /= Reading then
+            if Key = K.Escape then
+               V.Input := Reading;
+            elsif V.Input = Confirm_Web then
+               if Key = K.Enter and then E.Primary and then not E.Repeated and then V.Web_Shown then
+                  V.Input := Reading;
+                  V.Web_Shown := False;
+                  if S /= null and then not Headless and then not Smoke then
+                     S.Notice := (if URIs.Web_Link (To_String (V.Buffer)) and then
+                                     Hostkit.Process.Open_Native (To_String (V.Buffer)) then OK else Invalid_URI);
+                  end if;
+               end if;
+            elsif V.Input = Opening and then (Key in K.Up | K.Down or else E.Click) then
+               if E.Click and then E.Y >= 104.0 and then E.Y < Float (V.Height - 32) then
+                  declare
+                     Row : constant Positive := Chooser.First (V.Picker, V.Height)
+                       + Natural (Float'Floor ((E.Y - 104.0) / 28.0));
+                  begin
+                     if Row <= V.Picker.Names.Last_Index then
+                        V.Picker.Selected := Row;
+                        Dispatch ((Key => K.Enter, others => <>));
+                     end if;
+                  end;
+               elsif Key = K.Down and then V.Picker.Selected < V.Picker.Names.Last_Index then
+                  V.Picker.Selected := V.Picker.Selected + 1;
+               elsif Key = K.Up and then V.Picker.Selected > 0 then
+                  V.Picker.Selected := V.Picker.Selected - 1;
+               end if;
+            elsif V.Input = Commands then
+               if Key = K.Down and then V.Menu_Position < Settings.Menu_Item'Last then
+                  V.Menu_Position := Settings.Action'Succ (V.Menu_Position);
+               elsif Key = K.Up and then V.Menu_Position > Settings.Menu_Item'First then
+                  V.Menu_Position := Settings.Action'Pred (V.Menu_Position);
+               elsif Key in K.Home | K.Key_End then
+                  V.Menu_Position := (if Key = K.Home then Settings.Open_Book else Settings.Quit);
+               elsif Key in K.Key_1 .. K.Key_9 then
+                  V.Preferences.Bindings (Digit) := V.Menu_Position;
+               elsif Key = K.Backspace then
+                  for Binding of V.Preferences.Bindings loop
+                     if Binding = V.Menu_Position then
+                        Binding := Settings.Unassigned;
+                     end if;
+                  end loop;
+               elsif Key = K.Enter then
+                  Invoke (V.Menu_Position);
+               elsif E.Click and then E.Y in 72.0 .. Float (V.Height - 40) then
+                  declare
+                     Row : constant Integer := Menu_Start (V) + (Integer (E.Y) - 72) / 28;
+                  begin
+                     if Row <= Settings.Action'Pos (Settings.Quit) then
+                        Invoke (Settings.Action'Val (Row));
+                     end if;
+                  end;
+               end if;
+            elsif V.Input in Unsaved_Close | Unsaved_Quit then
+               if Key = K.Enter then
+                  Request_Close (V.Input = Unsaved_Quit);
+               elsif Key = K.D and then E.Primary then
+                  if V.Input = Unsaved_Quit then
+                     Quit := True;
+                  else
+                     Active.Dirty := False;
+                     Close;
+                     V.Input := Reading;
+                  end if;
+               end if;
+            elsif V.Input = Searching and then Key in K.F4 | K.F5 then
+               if Key = K.F4 then
+                  S.Search_Settings.Match_Case := not S.Search_Settings.Match_Case;
+               else
+                  S.Search_Settings.Match_Accents := not S.Search_Settings.Match_Accents;
+               end if;
+               S.Match := 0;
+               S.Match_End := 0;
+            elsif V.Input = Results_List then
+               if E.Click and then E.Y >= 72.0 then
+                  declare
+                     Row : constant Integer := Integer'Max (1, V.Selected - (V.Height - 140) / 28)
+                       + Integer (Float'Floor ((E.Y - 72.0) / 28.0));
+                  begin
+                     if Row <= S.Matches.Last_Index then
+                        V.Selected := Row;
+                        Dispatch ((Key => K.Enter, others => <>));
+                     end if;
+                  end;
+               elsif Key = K.Down and then V.Selected < S.Matches.Last_Index then
+                  V.Selected := V.Selected + 1;
+               elsif Key = K.Up and then V.Selected > 1 then
+                  V.Selected := V.Selected - 1;
+               elsif Key = K.Enter then
+                  Reader.Go_To_Result (S.all, Font, V.Selected);
+                  V.Input := Reading;
+                  V.Scroll := 0;
+                  Changed;
+               end if;
+            elsif V.Input = Recents then
+               if Key = K.Down and then V.Selected < V.Preferences.Recent.Last_Index then
+                  V.Selected := V.Selected + 1;
+               elsif Key = K.Up and then V.Selected > 1 then
+                  V.Selected := V.Selected - 1;
+               elsif Key = K.Delete and then E.Shift then
+                  V.Preferences.Recent.Clear;
+                  V.Selected := 1;
+               elsif Key = K.Delete and then V.Selected <= V.Preferences.Recent.Last_Index then
+                  V.Preferences.Recent.Delete (V.Selected);
+                  V.Selected := Integer'Max (1, Integer'Min (V.Selected, V.Preferences.Recent.Last_Index));
+               elsif Key = K.Enter and then V.Selected <= V.Preferences.Recent.Last_Index then
+                  Add (V.Preferences.Recent.Element (V.Selected));
+                  V.Input := Reading;
+               end if;
+            elsif Key = K.Enter then
+               if V.Input = Page_Number then
+                  declare
+                     Number : constant String := To_String (V.Buffer);
+                  begin
+                     if Number'Length not in 1 .. 10 or else S.Page_Totals.Is_Empty
+                       or else Long_Long_Integer'Value (Number) not in
+                         1 .. Long_Long_Integer (S.Page_Totals.Last_Element)
+                     then
+                        V.Miss := True;
+                     else
+                        Reader.Go_To_Page (S.all, Font, Positive'Value (Number));
+                        V.Scroll := 0;
+                        V.Input := Reading;
+                        Changed;
+                     end if;
+                  end;
+               elsif V.Input = Opening then
+                  declare
+                     use type Hostkit.Fs.Entry_Kind;
+                     Name : constant String := (if V.Picker.Selected > 0
+                       then V.Picker.Names.Element (V.Picker.Selected) else To_String (V.Buffer));
+                     Path : constant String := Chooser.Resolve (V.Picker, Name);
+                  begin
+                     if Path = "" then
+                        V.Input := Reading;
+                     elsif Hostkit.Fs.Kind_Of (Path) = Hostkit.Fs.Directory_Entry then
+                        Prompt (Opening);
+                        Chooser.Browse (V.Picker, Path);
+                     else
+                        Add (Path);
+                        V.Input := Reading;
+                     end if;
+                  end;
+               elsif V.Input in New_Note | Edit_Note then
+                  if V.Input = New_Note then
+                     Reader.Annotate (S.all, To_String (V.Buffer), V.Ink);
+                  else
+                     Reader.Edit (S.all, V.Selected, To_String (V.Buffer), V.Ink);
+                  end if;
+                  Changed (True);
+                  V.Input := Reading;
+               elsif V.Input in Save_JSON | Save_MD | Confirm_Replace then
+                  if V.Input /= Confirm_Replace and then Length (V.Buffer) > 0
+                    and then not Hostkit.Fs.Entry_Is_Absent (To_String (V.Buffer))
+                  then
+                     V.Input := Confirm_Replace;
+                  else
+                     S.Notice := (if Safe_Export and then Storage.Export
+                                  (S.all, To_String (V.Buffer), V.Export_MD, V.Input = Confirm_Replace)
+                                  then OK else Save_Error);
+                     V.Input := Reading;
+                  end if;
+               elsif V.Input = Confirm_Clear then
+                  S.Marks.Clear;
+                  S.Current_Mark := 0;
+                  S.Past.Clear;
+                  S.Future.Clear;
+                  for C of S.Pub.Spine loop
+                     if C.Linear then
+                        Reader.Follow (S.all, Font, (Occurrence => C.ID, Accessible => True, others => <>));
+                        exit;
+                     end if;
+                  end loop;
+                  S.Past.Clear;
+                  Changed (True, Reset => True);
+                  V.Input := Reading;
+               else
+                  if S.Query /= V.Buffer then
+                     S.Match := 0;
+                     S.Match_End := 0;
+                  end if;
+                  S.Query := V.Buffer;
+                  S.Matches.Clear;
+                  S.Backwards := E.Shift;
+                  V.Input := Reading;
+                  Queue_Operation (if E.Primary then Reader.List_Matches else Reader.Look_Up);
+               end if;
+            elsif V.Input in Confirm_Clear | Confirm_Replace then
+               null;
+            elsif Key in K.Left | K.Right | K.Home | K.Key_End then
+               V.Caret := (case Key is
+                              when K.Home => 0, when K.Key_End => Length (V.Buffer),
+                              when others => Edge (Key = K.Right));
+               if not E.Shift then
+                  V.Origin := V.Caret;
+               end if;
+            elsif E.Primary and then Key = K.A then
+               V.Origin := 0;
+               V.Caret := Length (V.Buffer);
+            elsif E.Primary and then Key in K.C | K.X and then V.Caret /= V.Origin and then not Headless then
+               W.Clipboard.Set (Win, Slice (V.Buffer, Natural'Min (V.Caret, V.Origin) + 1,
+                                             Natural'Max (V.Caret, V.Origin)));
+               if Key = K.X then
+                  Insert ("");
+               end if;
+            elsif Key in K.Backspace | K.Delete then
+               if V.Caret = V.Origin then
+                  V.Origin := Edge (Key = K.Delete);
+               end if;
+               Insert ("");
+            elsif E.Primary and then Key = K.V then
+               Insert (W.Clipboard.Get (Win));
+            elsif E.Scalar >= 32 then
+               Insert (Guikit.Utf8.Encode (E.Scalar));
+            end if;
+         elsif Key = K.F1 then
+            Prompt (Commands);
+            V.Menu_Position := Settings.Open_Book;
+         elsif E.Alt and then Key in K.Key_1 .. K.Key_9 then
+            Invoke (V.Preferences.Bindings (Digit));
+         elsif E.Primary and then Key = K.L then
+            V.Preferences.Locale := Language'Val ((Language'Pos (V.Preferences.Locale) + 1) mod 3);
+            Select_Language (V.Preferences.Locale);
+         elsif not Headless and then (Key = K.F11 or else
+                                      (Key = K.Escape and then W.Full_Screen.Is_Full_Screen (Native)))
+         then
+            if W.Full_Screen.Is_Full_Screen (Native) then
+               W.Full_Screen.Leave (Native, Win.Saved);
+            else
+               W.Full_Screen.Enter (Native, Win.Saved);
+            end if;
+         elsif E.Primary and then Key = K.Q then
+            Request_Close (True);
+         elsif E.Primary and then Key = K.O then
+            Prompt (Opening);
+            Chooser.Browse (V.Picker, (if Smoke or else Headless then To_String (Scratch) else "."));
+         elsif E.Primary and then Key = K.R then
+            Prompt (Recents);
+            V.Selected := 1;
+         elsif E.Primary and then Key = K.W then
+            Request_Close (False);
+         elsif E.Primary and then Key = K.Tab and then V.Count > 0 then
+            V.Current := (V.Current - 1 + (if E.Shift then -1 else 1)) mod V.Count + 1;
+            V.Panel := False;
+         elsif Key = K.D then
+            V.Theme := Guikit.Draw.Theme_Kind'Val ((Guikit.Draw.Theme_Kind'Pos (V.Theme) + 1) mod 3);
+            V.Preferences.Theme := V.Theme;
+         elsif Key = K.F10 then
+            V.Focus_Mode := not V.Focus_Mode;
+            V.Panel := False;
+         elsif Key = K.F6 then
+            V.Display := Display_Mode'Val ((Display_Mode'Pos (V.Display) + 1) mod 3);
+            V.Preferences.Mode := Display_Mode'Pos (V.Display);
+            V.Scroll := 0;
+         elsif Key = K.F7 then
+            V.Margin := Integer'Max (8, Integer'Min (140, V.Margin + (if E.Shift then -8 else 8)));
+            V.Preferences.Margin := V.Margin;
+         elsif Key = K.F8 then
+            V.Column := Integer'Max (320, Integer'Min (1400, V.Column + (if E.Shift then -40 else 40)));
+            V.Preferences.Column := V.Column;
+         elsif S /= null and then S.Status = OK and then not S.Loading and then E.Primary and then Key = K.F then
+            Prompt (Searching);
+         elsif S /= null and then (S.Pending /= Reader.Idle or else
+             (Work /= null and then S.Request = Running and then Work.Pending /= Reader.Idle))
+         then
+            if Key = K.Escape then
+               Queue_Operation (Reader.Idle);
+            end if;
+         elsif E.Click then
+            declare
+               X, Y : Glfw.Size;
+            begin
+               if Headless or else E.Framebuffer then
+                  X := Glfw.Size (V.Width);
+                  Y := Glfw.Size (V.Height);
+               else
+                  Win.Get_Size (X, Y);
+               end if;
+               if X > 0 and then Y > 0 then
+                  declare
+                     AX : Float := E.Start_X * Float (V.Width) / Float (X);
+                     AY : Float := E.Start_Y * Float (V.Height) / Float (Y);
+                     BX : Float := E.X * Float (V.Width) / Float (X);
+                     BY : Float := E.Y * Float (V.Height) / Float (Y);
+                     A, B : Positive;
+                     Address : Unbounded_String;
+                  begin
+                     if E.Dragging then
+                        if S = null or else S.Loading or else S.Status /= OK then
+                           return;
+                        end if;
+                        if E.First_Drag then
+                           Locate (V, S.all, AX, AY, A);
+                           Reader.Drag (S.all, AX, AY, AX, AY, A, A);
+                           Drag_Tab := (if S.Selection_End > S.Selection_Start then V.Current else 0);
+                           Drag_Start := (S.Doc.Occurrence, S.Selection_Start, S.Selection_End);
+                        end if;
+                        if Drag_Tab = V.Current and then Drag_Tab /= 0 then
+                           if not E.Last_Drag then
+                              Reader.Drag_Page (S.all, Font, Drag_Start, Key = K.Down);
+                              V.Scroll := 0;
+                           end if;
+                           Locate (V, S.all, BX, BY, B);
+                           Reader.Drag_To (S.all, Drag_Start, BX, BY, Positive'Min (B, S.Flow.Pages));
+                           Changed;
+                        end if;
+                        if E.Last_Drag then
+                           Drag_Tab := 0;
+                        end if;
+                        return;
+                     elsif not V.Focus_Mode and then BY in 0.0 .. 57.0 and then BX >= 0.0
+                       and then BX < Float (Button_Width (V) * (Tool'Pos (Tool'Last) + 1))
+                     then
+                        declare
+                           Button : constant Tool := Tool'Val (Integer (Float'Floor (BX)) / Button_Width (V));
+                           Keys : constant array (Tool) of K.Key :=
+                             [K.O, K.T, K.Page_Up, K.Page_Down, K.F, K.B, K.M, K.F6, K.D, K.F11, K.F1];
+                        begin
+                           Dispatch ((Key => Keys (Button), Primary => Button in Open_File | Find_Text, others => <>));
+                        end;
+                        return;
+                     elsif not V.Focus_Mode and then V.Count > 1 and then BY in 58.0 .. 83.0
+                       and then BX >= Float (Sidebar (V))
+                     then
+                        V.Current := Integer'Min (V.Count, 1 + (Integer (BX) - Sidebar (V)) / Tab_Width (V));
+                        V.Panel := False;
+                        V.Scroll := 0;
+                        return;
+                     elsif S = null or else S.Loading or else S.Status /= OK then
+                        return;
+                     elsif V.Panel and then abs (AX - Float (Sidebar (V))) <= 6.0 then
+                        V.Panel_Width := Integer'Max (160, Integer'Min (560, Integer (BX)));
+                        return;
+                     elsif V.Panel and then BX < Float (Sidebar (V)) then
+                        if not V.Info and then BY in 102.0 .. Float (V.Height - 40) then
+                           declare
+                              Index : constant Positive := First_Row (V) + (Integer (BY) - 102) / 28;
+                              Last : constant Natural := (if V.Notes then S.Marks.Last_Index
+                                                         else S.Guide.Lists (V.Section).Last_Index);
+                           begin
+                              if Index <= Last then
+                                 V.Selected := Index;
+                                 Dispatch ((Key => K.Enter, others => <>));
+                              end if;
+                           end;
+                        end if;
+                        return;
+                     end if;
+                     Locate (V, S.all, AX, AY, A);
+                     Locate (V, S.all, BX, BY, B);
+                     if abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
+                        Reader.Clear_Selection (S.all);
+                        Reader.Activate (S.all, Font, BX, BY, B, Address);
+                        if Length (Address) > 0 then
+                           Prompt (Confirm_Web);
+                           V.Buffer := Address;
+                           V.Web_Shown := False;
+                        else
+                           Changed;
+                        end if;
+                     else
+                        Reader.Drag (S.all, AX, AY, BX, BY, A, B);
+                     end if;
+                  end;
+               end if;
+            end;
+         elsif S = null or else S.Loading or else S.Status /= OK then
+            return;
+         elsif E.Primary and then Key = K.G then
+            if S.Page_Totals.Is_Empty then
+               Queue_Operation (Reader.Count_Pages);
+            else
+               Prompt (Page_Number);
+            end if;
+         elsif E.Primary and then Key = K.N then
+            Prompt (New_Note);
+         elsif E.Primary and then Key = K.E then
+            V.Export_MD := E.Shift;
+            Prompt (if E.Shift then Save_MD else Save_JSON);
+         elsif E.Primary and then E.Shift and then Key = K.Delete then
+            Prompt (Confirm_Clear);
+         elsif Key = K.H then
+            if E.Shift then
+               V.Ink := Reader.Tint'Val ((Reader.Tint'Pos (V.Ink) + 1) mod 4);
+            else
+               Reader.Annotate (S.all, "", V.Ink);
+               Changed (True);
+            end if;
+         elsif E.Primary and then Key = K.C and then
+           (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
+         then
+            W.Clipboard.Set (Win, Reader.Selected_Text (S.all));
+         elsif Key = K.F3 then
+            if S.Query = "" then
+               Prompt (Searching);
+            else
+               S.Backwards := E.Shift;
+               Queue_Operation (Reader.Look_Up);
+            end if;
+         elsif Key = K.F9 then
+            V.Panel_Width := Integer'Max (160, Integer'Min (560, V.Panel_Width + (if E.Shift then -20 else 20)));
+         elsif Key in K.T | K.M | K.I | K.Escape then
+            V.Panel := Key /= K.Escape and then
+              (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I));
+            V.Notes := Key = K.M;
+            V.Info := Key = K.I;
+            V.Selected := 1;
+         elsif V.Panel and then V.Notes then
+            if Key = K.Up and then V.Selected > 1 then
+               V.Selected := V.Selected - 1;
+            elsif Key = K.Down and then V.Selected < S.Marks.Last_Index then
+               V.Selected := V.Selected + 1;
+            elsif V.Selected <= S.Marks.Last_Index then
+               if Key = K.Enter then
+                  Reader.Jump_To (S.all, Font, S.Marks.Element (V.Selected).First);
+                  if S.Notice /= OK then
+                     S.Marks (V.Selected).Resolved := False;
+                  end if;
+                  Changed;
+               elsif Key = K.Delete then
+                  Reader.Remove (S.all, V.Selected);
+                  V.Selected := Integer'Max (1, Integer'Min (V.Selected, S.Marks.Last_Index));
+                  Changed (True);
+               elsif Key = K.F2 then
+                  Prompt (Edit_Note);
+                  V.Ink := S.Marks (V.Selected).Color;
+                  V.Buffer := S.Marks (V.Selected).Note;
+                  V.Caret := Length (V.Buffer);
+                  V.Origin := V.Caret;
+               end if;
+            end if;
+         elsif V.Panel and then not V.Info and then Key in K.Up | K.Down | K.Enter | K.Tab then
+            declare
+               List : Navigation.Links.Vector renames S.Guide.Lists (V.Section);
+            begin
+               if Key = K.Tab then
+                  V.Section := Navigation.Section'Val ((Navigation.Section'Pos (V.Section) + 1) mod 3);
+                  V.Selected := 1;
+               elsif Key = K.Enter and then V.Selected <= List.Last_Index then
+                  Reader.Follow (S.all, Font, List.Element (V.Selected));
+                  Changed;
+               elsif Key = K.Down and then V.Selected < List.Last_Index then
+                  V.Selected := V.Selected + 1;
+               elsif Key = K.Up and then V.Selected > 1 then
+                  V.Selected := V.Selected - 1;
+               end if;
+            end;
+         elsif E.Alt and then Key in K.Left | K.Right then
+            Do_Action (if Key = K.Left then Reader.Back else Reader.Forward);
+         elsif E.Shift and then Key in K.Left | K.Right | K.Page_Up | K.Page_Down then
+            Reader.Extend_Across (S.all, Font,
+              (if Key in K.Left | K.Right then (Key = K.Right) xor S.Pub.RTL else Key = K.Page_Down),
+              Whole => Key in K.Page_Up | K.Page_Down);
+            V.Scroll := 0;
+            Changed;
+         elsif E.Primary then
+            case Key is
+               when K.A =>
+                  Reader.Clear_Selection (S.all);
+                  S.Selection_End := Length (S.Doc.Visible);
+                  S.Extending_Left := False;
+               when K.Equal | K.Numpad_Add => Do_Action (Reader.Larger);
+               when K.Minus | K.Numpad_Substract => Do_Action (Reader.Smaller);
+               when K.Key_0 => Do_Action (Reader.Reset);
+               when K.S =>
+                  V.Preferences.Base_Size := S.Options.Base_Size;
+                  V.Preferences.Publisher := S.Options.Publisher;
+                  if Persistent then
+                     V.Save_Failed := not Settings.Save (Store, V.Preferences);
+                  end if;
+               when K.Right | K.Page_Down => Do_Action (Reader.Next_Chapter);
+               when K.Left | K.Page_Up => Do_Action (Reader.Previous_Chapter);
+               when others => null;
+            end case;
+         else
+            case Key is
+               when K.Right | K.Left => Do_Action (if (Key = K.Right) xor S.Pub.RTL then Reader.Next
+                                                   else Reader.Previous);
+               when K.Down | K.Page_Down | K.Space => Do_Action (Reader.Next);
+               when K.Up | K.Page_Up => Do_Action (Reader.Previous);
+               when K.Home => Do_Action (Reader.First);
+               when K.Key_End => Do_Action (Reader.Last);
+               when K.B => Do_Action (if E.Shift then Reader.Next_Mark else Reader.Bookmark);
+               when K.P => Do_Action (Reader.Toggle_Styles);
+               when others => null;
+            end case;
+         end if;
+      end Dispatch;
+
+      procedure Service_Accessibility is
+         Window_ID : Guikit.Accessibility.Window_Id;
+         Item : A11y.Hosts.Request;
+      begin
+         AT_Session.Service;
+         AT_Session.Set_Active (1);
+         while AT_Session.Next_Request (Window_ID, Item) loop
+            if Item.Kind = A11y.Hosts.Activate_Request then
+               declare
+                  X : constant Float := Float (Guikit.Accessibility.Centre_X (Item));
+                  Y : constant Float := Float (Guikit.Accessibility.Centre_Y (Item));
+               begin
+                  Enqueue (Win, (Click => True, Framebuffer => True, X => X, Start_X => X, Y => Y,
+                                 Start_Y => Y, others => <>));
+               end;
+            end if;
+         end loop;
+      end Service_Accessibility;
+
+      --  Exercise the real event translation and command paths without a native handle.
+      function Exercise return Boolean is
+         Original : constant Tab := Active;
+         Initial_Size : constant Positive := Original.Options.Base_Size;
+         procedure Press (Key : K.Key; Primary, Shift, Alt : Boolean := False) is
+         begin
+            Key_Changed (Win, Key, 0, K.Press, (Shift, Primary, Alt, Primary));
+         end Press;
+         procedure Click (X, Y : Float; Start : Float := -1.0) is
+         begin
+            Enqueue (Win, (Click => True, X => X, Start_X => (if Start < 0.0 then X else Start),
+                           Y => Y, Start_Y => Y, Framebuffer => True, others => <>));
+         end Click;
+         procedure Drain is
+         begin
+            for I in 1 .. Win.Count loop
+               Dispatch (Win.Input (I));
+            end loop;
+            Win.Count := 0;
+            while Work /= null loop
+               Pump (Wait => True);
+            end loop;
+            Reflow_If_Needed;
+            while Work /= null loop
+               Pump (Wait => True);
+            end loop;
+            Render;
+         end Drain;
+      begin
+         Win := new Window;
+         Scratch := To_Unbounded_String (Hostkit.Fs.Create_Temporary_Directory ("books-check"));
+         Persistent := Files.Acquire (Store, To_String (Scratch));
+         if not Persistent then
+            return False;
+         end if;
+         Settings.Remember (V.Preferences, To_String (Original.Path));
+         V.Input := Confirm_Web;
+         V.Buffer := To_Unbounded_String ("https://example.org");
+         V.Web_Shown := False;
+         Press (K.Enter, True);
+         Drain;
+         Press (K.Enter);
+         Character_Entered (Win, 'x');
+         Drain;
+         if V.Input /= Confirm_Web or else V.Buffer /= "https://example.org" then
+            return False;
+         end if;
+         Press (K.Escape);
+         Drain;
+         if V.Input /= Reading then
+            return False;
+         end if;
+         if Original.Pub.Spine.Last_Index = 1 then
+            Press (K.G, True);
+            Drain;
+            if V.Input /= Page_Number then
+               return False;
+            end if;
+            Character_Entered (Win, 'x');
+            Character_Entered (Win, '0');
+            Press (K.Enter);
+            Drain;
+            if not V.Miss then
+               return False;
+            end if;
+            Press (K.Backspace);
+            Character_Entered (Win, '1');
+            Press (K.Enter);
+            Drain;
+            Press (K.G, True);
+            Press (K.Escape);
+            Drain;
+         end if;
+         Press (K.F1);
+         Press (K.Down);
+         Press (K.Key_3);
+         Drain;
+         Press (K.Escape);
+         Press (K.Key_3, Alt => True);
+         Drain;
+         if V.Input /= Recents then
+            return False;
+         end if;
+         Press (K.Escape);
+         Press (K.F1);
+         Press (K.Down);
+         Press (K.Backspace);
+         Press (K.Key_End);
+         Press (K.Up);
+         Press (K.Up);
+         Drain;
+         Press (K.Enter);
+         Press (K.L, True);
+         Drain;
+         if V.Preferences.Locale /= German then
+            return False;
+         end if;
+         Press (K.L, True);
+         Press (K.F1);
+         Press (K.Home);
+         Click (42.0, 80.0);
+         Press (K.Escape);
+         Press (K.I);
+         Press (K.F9);
+         Drain;
+         if not V.Info or else Sidebar (V) /= 300 then
+            return False;
+         end if;
+         Click (280.0, 130.0, 300.0);
+         Press (K.Escape);
+         Click (10.0, 10.0);
+         Drain;
+         if V.Input /= Opening or else V.Panel_Width /= 280 then
+            return False;
+         end if;
+         Ada.Directories.Create_Directory (To_String (Scratch) & "/sample");
+         Chooser.Browse (V.Picker, To_String (Scratch) & "/sample");
+         Press (K.Down);
+         Drain;
+         if V.Picker.Selected /= 1 or else V.Picker.Names (1) /= "../" then
+            return False;
+         end if;
+         Press (K.Up);
+         Click (40.0, 116.0);
+         Drain;
+         if V.Picker.Folder /= Scratch or else V.Picker.Names.Find_Index ("sample/") = 0 then
+            return False;
+         end if;
+         Character_Entered (Win, 's');
+         Drain;
+         if V.Buffer /= "s" or else V.Picker.Selected /= 0 then
+            return False;
+         end if;
+         Press (K.Escape);
+         Press (K.R, True);
+         Drain;
+         Press (K.Delete);
+         Press (K.Escape);
+         Press (K.F6);
+         Press (K.F7);
+         Press (K.F8);
+         Drain;
+         Press (K.F6);
+         Press (K.Down);
+         Press (K.F6);
+         Press (K.F10);
+         Drain;
+         Press (K.F10);
+         Press (K.Equal, True);
+         Drain;
+         Press (K.B);
+         Press (K.T);
+         Press (K.Down);
+         Press (K.Up);
+         Click (32.0, 114.0);
+         Drain;
+         if not V.Panel or else Active.Options.Base_Size /= Initial_Size + 2
+           or else Active.Marks.Last_Index /= 1 or else Batch.Glyph_Vertex_Count = 0
+         then
+            return False;
+         end if;
+         Press (K.Tab);
+         Press (K.Escape);
+         Press (K.Left, Alt => True);
+         Press (K.Right, Alt => True);
+         Press (K.Minus, True);
+         Drain;
+         Press (K.Key_0, True);
+         Drain;
+         Press (K.P);
+         Drain;
+         Press (K.D);
+         Press (K.B, Shift => True);
+         Press (K.Home);
+         Press (K.Right);
+         Press (K.Left);
+         Press (K.Space);
+         Press (K.Key_End);
+         Press (K.Page_Down, True);
+         Drain;
+         Press (K.Page_Up, True);
+         Drain;
+         Mouse_Scrolled (Win, 0.0, 1.0);
+         Mouse_Position_Changed (Win, 2.0, 62.0);
+         Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Pressed, (others => False));
+         Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Released, (others => False));
+         Press (K.F, True);
+         Press (K.F4);
+         Press (K.F5);
+         Drain;
+         if not Active.Search_Settings.Match_Case or else Active.Search_Settings.Match_Accents then
+            return False;
+         end if;
+         Press (K.F4);
+         Press (K.F5);
+         Character_Entered (Win, Wide_Wide_Character'Val (16#1F600#));
+         Press (K.Left);
+         Press (K.Right, Shift => True);
+         Drain;
+         if V.Origin /= 0 or else V.Caret /= 4 then
+            return False;
+         end if;
+         Press (K.Backspace);
+         Character_Entered (Win, 'x');
+         Press (K.Home);
+         Press (K.Delete);
+         Press (K.Key_End);
+         Press (K.A, True);
+         Character_Entered (Win, 'e');
+         Press (K.Enter);
+         Drain;
+         Press (K.F3, Shift => True);
+         Drain;
+         Press (K.F, True);
+         Character_Entered (Win, 'e');
+         Press (K.Enter, True);
+         Drain;
+         if V.Input = Results_List then
+            Press (K.Down);
+            Press (K.Up);
+            Press (K.Enter);
+            Drain;
+         end if;
+         Refresh (Win);
+         Drain;
+         if V.Panel or else V.Input /= Reading or else Active.Query /= "e" or else Active.Options.Publisher then
+            return False;
+         end if;
+         Press (K.M);
+         Press (K.F2);
+         Character_Entered (Win, 'x');
+         Press (K.Enter);
+         Drain;
+         if Active.Marks.First_Element.Note /= "x" then
+            return False;
+         end if;
+         Press (K.Enter);
+         Press (K.Escape);
+         if not Active.Flow.Items.Is_Empty then
+            Active.Selection_Start := Active.Flow.Items.First_Element.First;
+            Active.Selection_End := Active.Flow.Items.First_Element.Limit;
+            Press (K.H, Shift => True);
+            Press (K.H);
+            Press (K.N, True);
+            Character_Entered (Win, 'a');
+            Press (K.Enter);
+            Press (K.M);
+            Press (K.Down);
+            Press (K.Up);
+            Drain;
+            Press (K.Delete);
+            Press (K.Escape);
+            Drain;
+         end if;
+         Press (K.E, True, True);
+         Drain;
+         V.Buffer := Scratch & "/export.md";
+         Press (K.Enter);
+         Drain;
+         if Hostkit.Fs.Entry_Is_Absent (To_String (V.Buffer)) then
+            return False;
+         end if;
+         Press (K.O, True);
+         Press (K.Escape);
+         Drain;
+         declare
+            Dropped : Paths.Path_Vectors.Vector;
+         begin
+            Dropped.Append (To_String (Original.Path));
+            Receive (Win.Drops, Dropped);
+            Drain_Drops;
+         end;
+         if Active /= Original then
+            return False;
+         end if;
+         Add (To_String (Original.Path), Allow_Duplicate => True);
+         Render;
+         Close;
+         Add (To_String (Original.Path), Allow_Duplicate => True);
+         while Active.Loading loop
+            Pump (Wait => True);
+         end loop;
+         if Active = Original or else Active.Status /= OK or else Active.Marks.Last_Index /= Original.Marks.Last_Index
+         then
+            return False;
+         end if;
+         Render;
+         Click (Float ((V.Count - 2) * Tab_Width (V) + 2), 70.0);
+         Drain;
+         if Active /= Original then
+            return False;
+         end if;
+         Click (Float ((V.Count - 1) * Tab_Width (V) + 2), 70.0);
+         Drain;
+         Press (K.Delete, True, True);
+         Press (K.Enter);
+         Drain;
+         if not Original.Marks.Is_Empty or else V.Save_Failed then
+            return False;
+         end if;
+         Press (K.Tab, True, True);
+         Drain;
+         if Active /= Original then
+            return False;
+         end if;
+         Active.Writable := False;
+         Changed;
+         Press (K.W, True);
+         Drain;
+         if V.Input /= Unsaved_Close or else not V.Save_Failed then
+            return False;
+         end if;
+         Press (K.Escape);
+         Press (K.Q, True);
+         Drain;
+         if V.Input /= Unsaved_Quit or else Quit then
+            return False;
+         end if;
+         Press (K.Escape);
+         Drain;
+         Active.Writable := True;
+         Press (K.W, True);
+         Press (K.Q, True);
+         Drain;
+         return Quit and then Active /= null and then Active.Status = OK and then Batch.Glyph_Vertex_Count > 0;
+      end Exercise;
+
+      FW, FH : Glfw.Size;
+      Deadline : constant Ada.Calendar.Time := Ada.Calendar.Clock + 20.0;
+   begin
+      V.Height := 768;
+      if not Initialize (Font) or else (not Headless and then not Hostkit.Host.Has_Window_Server) then
+         return (if Headless then Layout_Error else Window_Error);
+      end if;
+      if not Headless and then not Smoke then
+         Persistent := Files.Acquire (Store, Files.Directory);
+         V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
+         Select_Language (V.Preferences.Locale);
+         V.Width := V.Preferences.Width;
+         V.Height := V.Preferences.Height;
+         V.Theme := V.Preferences.Theme;
+         V.Display := Display_Mode'Val (V.Preferences.Mode);
+         V.Margin := V.Preferences.Margin;
+         V.Column := V.Preferences.Column;
+      end if;
+      for I in First_Path .. Ada.Command_Line.Argument_Count loop
+         Add (Ada.Command_Line.Argument (I));
+         if Headless then
+            while Active.Loading loop
+               Pump (Wait => True);
+            end loop;
+            Render;
+            if Active.Status /= OK or else Batch.Glyph_Vertex_Count = 0 then
+               declare
+                  Error : constant Code := (if Active.Status /= OK then Active.Status else Layout_Error);
+               begin
+                  Cleanup;
+                  return Error;
+               end;
+            end if;
+         end if;
+      end loop;
+      if Headless then
+         if Active = null then
+            Render;
+            Success := Batch.Glyph_Vertex_Count > 0;
+         else
+            Success := not Smoke or else Exercise;
+         end if;
+         if Win /= null then
+            Free_Window (Win);
+         end if;
+         Cleanup;
+         return (if Success and then not V.Save_Failed then OK else Layout_Error);
+      end if;
+      Glfw.Init;
+      Started := True;
+      GPU.Configure_Window_Hints (Resizable => True, Visible => True);
+      Win := new Window;
+      W.Init (Native, Glfw.Size (V.Width), Glfw.Size (V.Height), Text ("title"));
+      W.Show (Native);
+      Paths.Watch (Native, Win.Drops'Access, Tabs'Last + 1);
+      AT_Session.Start;
+      AT_Session.Attach_Window (1, W.Native.Handle (Native));
+      W.Enable_Callback (Native, W.Callbacks.Key);
+      W.Enable_Callback (Native, W.Callbacks.Char);
+      W.Enable_Callback (Native, W.Callbacks.Mouse_Position);
+      W.Enable_Callback (Native, W.Callbacks.Mouse_Button);
+      W.Enable_Callback (Native, W.Callbacks.Mouse_Scroll);
+      W.Enable_Callback (Native, W.Callbacks.Refresh);
+      while not Quit loop
+         if W.Should_Close (Native) then
+            W.Set_Should_Close (Native, False);
+            Request_Close (True);
+            exit when Quit;
+         end if;
+         if Smoke and then Ada.Calendar.Clock >= Deadline then
+            Success := False;
+            exit;
+         end if;
+         Service_Accessibility;
+         Service_Saves;
+         Drain_Drops;
+         Pump;
+         if Win.Overflow then
+            V.Input := Reading;
+            V.Overflow := True;
+            Win.Overflow := False;
+         elsif Win.Count > 0 then
+            V.Overflow := False;
+         end if;
+         for I in 1 .. Win.Count loop
+            Dispatch (Win.Input (I));
+         end loop;
+         Win.Count := 0;
+         W.Get_Framebuffer_Size (Native, FW, FH);
+         if FW > 0 and then FH > 0
+           and then (Win.Dirty or else V.Width /= Natural (FW) or else V.Height /= Natural (FH))
+         then
+            V.Width := Positive (FW);
+            V.Height := Positive (FH);
+            if not W.Full_Screen.Is_Full_Screen (Native) then
+               declare
+                  X, Y : Glfw.Size;
+               begin
+                  Win.Get_Size (X, Y);
+                  if X in 320 .. 16384 and then Y in 240 .. 16384 then
+                     V.Preferences.Width := Positive (X);
+                     V.Preferences.Height := Positive (Y);
+                  end if;
+               end;
+            end if;
+            Reflow_If_Needed;
+            Render;
+            AT_Session.Publish (1, V.Access_Tree);
+            GPU.Ensure_Ready (Device, Native, V.Width, V.Height);
+            Result := GPU.Present_Frame (Device, Batch, V.Width, V.Height);
+            Win.Dirty := Result = GPU.Vulkan_Present_Skipped;
+            Success := Result = GPU.Vulkan_Presented;
+            if Smoke and then Success and then Active /= null and then not Active.Loading
+              and then Active.Status /= OK
+            then
+               Success := False;
+            end if;
+            exit when not Win.Dirty and then
+              (not Success or else (Smoke and then (Active = null or else not Active.Loading)));
+         end if;
+         GPU.Wait_For_Events (0.05);
+      end loop;
+      Cleanup;
+      return (if Success then OK elsif Headless then Layout_Error else Window_Error);
+   exception
+      when others =>
+         Cleanup;
+         return (if Headless then Layout_Error else Window_Error);
+   end Run;
+end Books.Desktop;

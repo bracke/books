@@ -1,0 +1,224 @@
+with Test_Media;
+with Test_Storage;
+with Test_Search;
+with Test_Reader;
+with Test_Documents;
+with Test_Navigation;
+with Test_Publications;
+with Test_XML;
+with Books.URIs; use Books.URIs;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Test_Containers;
+with Books.Limits; use Books.Limits;
+with Books.Errors; use Books.Errors;
+with Books.Types; use Books.Types;
+with Ada.Command_Line;
+with Ada.Directories;
+with Hostkit.Fs;
+with Books.Files;
+with Books.Budgets;
+with AUnit.Assertions; use AUnit.Assertions;
+with AUnit.Reporter.Text;
+with AUnit.Run;
+with AUnit.Test_Caller;
+with AUnit.Test_Fixtures;
+with AUnit.Test_Suites;
+
+procedure Books_Tests is
+   use type AUnit.Status;
+   type Context is new AUnit.Test_Fixtures.Test_Fixture with null record;
+   package Caller is new AUnit.Test_Caller (Context);
+
+   procedure Boundaries (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Assert (Fits (Size'Last - 1, 1, Size'Last), "exact");
+      Assert (not Fits (Size'Last, 1, Size'Last), "overflow");
+      Assert (not Fits (1, 0, 0), "overdrawn");
+      for Kind in Books.Budgets.Pool loop
+         declare
+            use Books.Budgets;
+            Max : constant Size := (case Kind is
+              when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache);
+            A, B : Lease;
+         begin
+            Assert (Reserve (A, Kind, Max), "exact retained budget");
+            B := A;
+            Assert (not Reserve (A, Kind, 1) and then Used (Kind) = Max, "shared lease lifetime");
+            Assert (Reserve (B, Kind, 1) and then Used (Kind) = 1, "replace retained charge");
+         end;
+         Assert (Books.Budgets.Used (Kind) = 0, "last owner releases allocation");
+      end loop;
+      Assert (Product_Fits (0, Size'Last, 0) and then Product_Fits (2, 4, 8), "product");
+      Assert (not Product_Fits (2, Size'Last, Size'Last), "product overflow");
+      Assert (Key (Too_Large) = "error.limit" and then Kind (Too_Large) = Limit, "diagnostic");
+      Assert (not Current ((1, 1, 1), (1, 1, 2)), "stale result");
+      for Value in Code loop
+         declare
+            Expected : constant Category :=
+              (case Value is
+                  when OK => Success,
+                  when Read_Error => IO,
+                  when Fixed_Layout | Unsupported_Method | Unsupported_Content | Encrypted => Unsupported,
+                  when Too_Large => Limit,
+                  when Stopped => Cancelled,
+                  when Source_Changed => Stale,
+                  when Save_Error => Persistence,
+                  when Layout_Error | Window_Error => Renderer,
+                  when others => Malformed);
+         begin
+            Assert (Kind (Value) = Expected, "category " & Key (Value));
+         end;
+      end loop;
+   end Boundaries;
+
+   procedure Archives (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Containers;
+   end Archives;
+
+   procedure References (T : in out Context) is
+      pragma Unreferenced (T);
+      Base : constant String := "OEBPS/text/chapter.xhtml";
+      Link : constant Target := Resolve (Base, "../images/a%20b.png?v=3#p%31");
+      procedure Reject (Ref : String) is
+      begin
+         Assert (not Resolve (Base, Ref).Valid, Ref);
+      end Reject;
+   begin
+      Assert (Link.Valid and then Link.Path = "OEBPS/images/a b.png"
+              and then Link.Query = "v=3" and then Link.Fragment = "p1", "components");
+      Assert (Resolve (Base, "#p").Path = Base, "same chapter");
+      Assert (Resolve ("", "content.opf").Path = "content.opf", "root");
+      Assert (Resolve (Base, "../.././x").Path = "x", "parent");
+      Assert (Resolve (Base, "?q").Query = "q", "query");
+      Reject ("../../../x");
+      Reject ("%2e%2E/x");
+      Reject ("a%2fb");
+      Reject ("a%5Cb");
+      Reject ("a%00");
+      Reject ("a%FF");
+      Reject ("x%");
+      Reject ("x%ZZ");
+      Assert (not Safe ("") and then not Safe ("\x") and then not Safe ([1 => Character'Val (255)]), "unsafe");
+      Assert (not Resolve ("../book", "a").Valid and then not Resolve ("", "#").Valid, "invalid base");
+      Reject ("%C0%AF");
+      Reject ("file:///etc/passwd");
+      Reject ("C:/x");
+      Reject ("//host");
+      Reject ("/x");
+      Reject ("x//y");
+      Reject ("x/");
+      Reject ("..");
+      Reject ("https://example.org");
+      Assert (Web_Link ("https://example.org/a%20b?q=3&x=4#test") and then Web_Link ("HTTP://a-b.org"), "web");
+      Assert (not Web_Link ("file:///tmp/a") and then not Web_Link ("javascript:alert(1)")
+              and then not Web_Link ("https://") and then not Web_Link ("http:///x")
+              and then not Web_Link ("https://example.org@bad.org") and then not Web_Link ("https://a%40b")
+              and then not Web_Link ("http://a./x") and then not Web_Link ("https://a..b")
+              and then not Web_Link ("https://-a") and then not Web_Link ("https://a-/x")
+              and then not Web_Link ("https://a/b%xy") and then not Web_Link ("https://a/b%")
+              and then not Web_Link ("https://a/b" & ASCII.LF) and then not Web_Link ("https://a/b c"),
+              "only plain HTTP(S) links");
+      Reject (String'(1 .. Max_Path + 1 => 'a'));
+   end References;
+
+   procedure Metadata (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_XML;
+   end Metadata;
+
+   procedure Packages (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Publications;
+   end Packages;
+
+   procedure Navigation (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Navigation;
+   end Navigation;
+
+   procedure Documents (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Documents;
+   end Documents;
+
+   procedure Reader (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Reader;
+   end Reader;
+
+   procedure Search (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Search;
+   end Search;
+
+   procedure Storage (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Storage;
+   end Storage;
+
+   procedure Media (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Media;
+   end Media;
+
+   function Suite return AUnit.Test_Suites.Access_Test_Suite is
+      S : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
+   begin
+      S.Add_Test (Caller.Create ("limits", Boundaries'Access));
+      S.Add_Test (Caller.Create ("EPUB containers", Archives'Access));
+      S.Add_Test (Caller.Create ("internal references", References'Access));
+      S.Add_Test (Caller.Create ("metadata XML", Metadata'Access));
+      S.Add_Test (Caller.Create ("OPF packages", Packages'Access));
+      S.Add_Test (Caller.Create ("navigation", Navigation'Access));
+      S.Add_Test (Caller.Create ("XHTML and CSS", Documents'Access));
+      S.Add_Test (Caller.Create ("reader and Guikit submissions", Reader'Access));
+      S.Add_Test (Caller.Create ("normalized primary spine search", Search'Access));
+      S.Add_Test (Caller.Create ("reading state and annotations", Storage'Access));
+      S.Add_Test (Caller.Create ("image aspect and fallbacks", Media'Access));
+      return S;
+   end Suite;
+
+   function Run is new AUnit.Run.Test_Runner_With_Status (Suite);
+   Reporter : AUnit.Reporter.Text.Text_Reporter;
+begin
+   if Ada.Command_Line.Argument_Count = 1 and then Ada.Command_Line.Argument (1) = "--probe-short-write" then
+      declare
+         Dir : constant String := Hostkit.Fs.Create_Temporary_Directory ("books-short-write");
+         Path : constant String := Dir & "/state";
+      begin
+         if Dir = "" then
+            raise Program_Error with "no scratch directory";
+         end if;
+         if not Books.Files.Write (Path, "old") or else
+           Books.Files.Write (Path, String'(1 .. 4_096 => 'x'), Replace => True)
+           or else Books.Files.Read (Path) /= "old"
+         then
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
+         Ada.Directories.Delete_File (Path);
+         --  A leaked temporary file must fail this non-recursive removal.
+         Ada.Directories.Delete_Directory (Dir);
+      end;
+   elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-writer" then
+      declare
+         Owner : Books.Files.Owner;
+      begin
+         if not Books.Files.Acquire (Owner, Ada.Command_Line.Argument (2)) then
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Exit_Status (73));
+         end if;
+      end;
+   elsif Run (Reporter) /= AUnit.Success then
+      Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+   end if;
+end Books_Tests;

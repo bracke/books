@@ -1,0 +1,20 @@
+with Project_Tools.Files;
+with Fixtures;
+with Project_Tools.Processes; use Project_Tools.Processes;
+procedure Check_All is
+begin
+   Run ("build Books", ".", Locate_Command ("alr"), Arguments ([Argument ("-n"), Argument ("build")]));
+   Run ("build tests", "tests", Locate_Command ("alr"), Arguments ([Argument ("-n"), Argument ("build")]));
+   Run ("AUnit", "tests", "./bin/books_tests", No_Arguments);
+   Run ("headless", ".", "./bin/books", Arguments ([Argument ("--headless-smoke")]));
+   Run ("version", ".", "./bin/books", Arguments ([Argument ("--version")]));
+   Run ("empty", ".", "./bin/books", Arguments ([Argument ("--headless-gui")]));
+   Run ("render", ".", "./bin/books",
+        Arguments ([Argument ("--headless-gui"), Argument ("tests/fixtures/basic.epub")]));
+   Run ("commands", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/fixtures/basic.epub")]));
+   if Project_Tools.Files.Read_Raw_File ("tests/fixtures/basic.epub") /= Fixtures.Build then
+      raise Program_Error with "stale fixture";
+   end if;
+   Run ("package", ".", "./bin/books", Arguments ([Argument ("--check"), Argument ("tests/fixtures/basic.epub")]));
+end Check_All;

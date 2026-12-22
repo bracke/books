@@ -1,0 +1,254 @@
+with Test_Endurance;
+with Ada.Directories;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Reader; use Books.Reader;
+with Books.Chooser;
+with Books.Colors;
+with Books.Rendering; use Books.Rendering;
+with Books.Errors; use Books.Errors;
+with Books.Navigation;
+with Books.Layout;
+with Books.Jobs;
+with Guikit.Vulkan;
+with Guikit.Utf8;
+with Guikit.Draw;
+with Guikit.Accessibility;
+with A11y.Hosts;
+with Textrender;
+with Fixtures;
+
+procedure Test_Reader is
+   use type Guikit.Draw.Accessibility_Role;
+   Font : Textrender.Renderer;
+   S : aliased Session;
+   V : View;
+   Batch : Guikit.Vulkan.Submission_Batch;
+   File : constant String := "obj/layout.epub";
+   Sample : constant String :=
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p><a href='#end'>go</a> here</p>"
+     & "<p>logical e" & Guikit.Utf8.Encode (16#301#) & " sample " & Guikit.Utf8.Encode (16#5D0#)
+     & Guikit.Utf8.Encode (16#5D1#) & "</p><p id='end'>here again</p></body></html>";
+   procedure Act (C : Command) is
+   begin
+      Execute (S, Font, C);
+      Assert (S.Notice = OK, C'Image & S.Notice'Image);
+   end Act;
+begin
+   Assert (Initialize (Font), "font");
+   Draw (null, V, Font, Batch);
+   Assert (Batch.Glyph_Vertex_Count > 0 and then Batch.Width = V.Width, "startup");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML => Sample));
+   declare
+      use Books.Chooser;
+      Picker : Listing;
+   begin
+      Browse (Picker, "obj");
+      Assert (not Picker.Failed and then Picker.Names.Find_Index ("layout.epub") > 0, "picker finds EPUB");
+      Assert (Resolve (Picker, "layout.epub") = Ada.Directories.Full_Name (File)
+              and then Resolve (Picker, "/absolute") = "/absolute", "picker paths");
+      Browse (Picker, "obj/not-a-folder-for-picker");
+      Assert (Picker.Failed and then Picker.Names.Is_Empty, "no stale files");
+   end;
+   Open (S, File, Font, 84, 36);
+   Assert (S.Status = OK and then S.Flow.Pages >= 3, S.Status'Image & S.Flow.Pages'Image);
+   Extend_Selection (S, True);
+   Assert (Selected_Text (S) = "g", "keyboard start");
+   for I in 1 .. 100 loop
+      exit when S.Page > 1;
+      Extend_Selection (S, True);
+   end loop;
+   Assert (S.Page > 1 and then Selected_Text (S)'Length > 1, "extend across page break");
+   for I in 1 .. 101 loop
+      exit when S.Selection_End = 0;
+      Extend_Selection (S, False);
+   end loop;
+   Assert (S.Page = 1 and then Selected_Text (S) = "", "shrink back to origin");
+   V.Display := Spread;
+   Draw (S'Access, V, Font, Batch);
+   Assert (Two (V) and then V.Access_Tree.Last_Index > 12, "second column");
+   Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button and then N.Name = "go"),
+           "accessible link");
+   declare
+      Tree : constant A11y.Hosts.Tree := Guikit.Accessibility.Tree_Of (V.Access_Tree);
+      pragma Unreferenced (Tree);
+      X : Float := Float (Left (V) + Width (V) + 35);
+      Y : Float := Float (Top + 1);
+      P : Positive;
+   begin
+      Locate (V, S, X, Y, P);
+      Assert (P = 2 and then X = 3.0 and then Y = 1.0, "spread hit");
+      V.Display := Continuous;
+      V.Scroll := 20;
+      X := Float (Left (V));
+      Y := Float (Top + Height (V) - 17);
+      Locate (V, S, X, Y, P);
+      Assert (P = 2 and then Y = 3.0, "scroll hit");
+      Draw (S'Access, V, Font, Batch);
+      V.Display := Single;
+      V.Scroll := 0;
+   end;
+   for R of S.Flow.Rows loop
+      Assert (Books.Layout.Page_At (S.Flow, R.First) = R.Page, "offset");
+      Assert (Guikit.Utf8.Is_Valid (Slice (S.Doc.Visible, R.First + 1, R.Limit)), "line utf8");
+   end loop;
+   Activate (S, Font, S.Flow.Rows (1).X + 1.0, S.Flow.Rows (1).Y + 1.0);
+   Assert (S.Page > 1, "fragment");
+   Act (Back);
+   Assert (S.Page = 1, "back");
+   Act (Forward);
+   Assert (S.Page > 1, "forward");
+   Act (First);
+   Act (Bookmark);
+   Act (Next);
+   Assert (S.Page = 2, "next");
+   Act (Previous);
+   Act (Last);
+   Act (Next_Mark);
+   Assert (S.Page = 1, "mark");
+   Act (Bookmark);
+   Assert (S.Marks.Is_Empty, "remove mark");
+   Assert (Find (S, Font, "here") and then Find (S, Font, "here") and then S.Page > 1, "find next");
+   Assert (Find (S, Font, "here", True) and then S.Match = 3, "find previous");
+   Assert (not Find (S, Font, "never") and then not Find (S, Font, ""), "missing");
+   Act (Larger);
+   Act (Smaller);
+   Act (Reset);
+   Act (Toggle_Styles);
+   Resize (S, Font, 600, 500);
+   Assert (S.Notice = OK and then S.Flow.Pages = 1, "resize");
+   declare
+      R : constant Books.Layout.Line := S.Flow.Rows (1);
+      Y : constant Float := R.Y + 1.0;
+   begin
+      Drag (S, R.X + R.Width - 1.0, Y, R.X + 1.0, Y);
+      Assert (Selected_Text (S) = "go here", "reverse drag in logical order");
+      Drag (S, -1.0, Y, 1.0, Y);
+      Assert (Selected_Text (S) = "", "clear selection");
+      Activate (S, Font, -2.0, Y);
+      Activate (S, Font, R.X + R.Width - 1.0, Y);
+   end;
+   V.Panel := True;
+   V.Input := Searching;
+   Assert (Find (S, Font, "again"), "highlight");
+   Draw (S'Access, V, Font, Batch);
+   Assert (Batch.Rectangle_Vertex_Count > 18 and then Batch.Atlas_Width = 2048, "submission");
+   Follow (S, Font, S.Guide.Lists (Books.Navigation.Contents).First_Element);
+   Assert (S.Notice = Invalid_URI, "broken anchor");
+   Draw (S'Access, V, Font, Batch);
+   declare
+      Stop : Books.Jobs.Cancellation;
+      Flow : Books.Layout.Flow;
+      Status : Code;
+   begin
+      S.Doc.Visible := To_Unbounded_String (String'(1 .. 32_769 => 'A'));
+      Books.Layout.Reflow (S.Doc, Font, 200, 200, Stop, Flow, Status);
+      Assert (Status = Too_Large and then Flow.Items.Is_Empty, "long paragraph");
+      Stop.Cancel;
+      Books.Layout.Reflow (S.Doc, Font, 200, 200, Stop, Flow, Status);
+      Assert (Status = Stopped and then Flow.Rows.Is_Empty, "cancelled reflow");
+   end;
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>office fi fl f<i>i</i></p></body></html>"));
+   Open (S, File, Font, 300, 180);
+   Assert (S.Status = OK and then S.Flow.Items.Last_Index = 11 and then S.Flow.Items (2).Glyph_Index > 0
+           and then S.Flow.Items (2).First = 1 and then S.Flow.Items (2).Limit = 4, "ffi source span");
+   declare
+      G : constant Books.Layout.Glyph := S.Flow.Items (2);
+      X : constant Float := S.Flow.Rows (1).X + G.X;
+      Y : constant Float := S.Flow.Rows (1).Y + 1.0;
+   begin
+      Drag (S, X + 0.1, Y, X + G.Advance - 0.1, Y);
+      Assert (Selected_Text (S) = "ffi", "ligature hit and copy");
+      Draw (S'Access, V, Font, Batch);
+      Assert (Batch.Glyph_Vertex_Count > 0, "ligature rendering");
+   end;
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>top</p>"
+     & "<p style='break-inside:avoid'>aaa aaa aaa</p></body></html>"));
+   Open (S, File, Font, 46, 90);
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Rows (1).Page = 1
+           and then S.Flow.Rows (2).Page = 2 and then S.Flow.Rows (2).Y = 0.0
+           and then S.Flow.Rows (4).Page = 2, "keep a fitting paragraph together");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>aaa aaa aaa aaa</p></body></html>"));
+   Open (S, File, Font, 46, 90);
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Rows (2).Page = 1
+           and then S.Flow.Rows (3).Page = 2 and then S.Flow.Rows (4).Page = 2, "avoid lone final line");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body style='widows:3;orphans:2'>"
+     & "<p style='widows:inherit;orphans:unset'>aaa aaa aaa aaa aaa</p></body></html>"));
+   Open (S, File, Font, 46, 110);
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 5 and then S.Flow.Rows (2).Page = 1
+           and then S.Flow.Rows (3).Page = 2 and then S.Flow.Rows (3).Y = 0.0
+           and then Books.Layout.Page_At (S.Flow, S.Flow.Rows (4).First) = 2, "three inherited widows");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>top</p>"
+     & "<p style='orphans:3;widows:1'>aaa aaa aaa aaa aaa</p></body></html>"));
+   Open (S, File, Font, 46, 90);
+   Assert (S.Status = OK and then S.Flow.Rows (2).Page = 2 and then S.Flow.Rows (4).Page = 2
+           and then S.Flow.Rows (5).Page = 3 and then S.Flow.Pages = 3, "orphans on a partial page");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+     & "<p style='widows:2147483647;orphans:initial'>aaa aaa aaa aaa</p></body></html>"));
+   Open (S, File, Font, 46, 90);
+   Assert (S.Status = OK and then S.Flow.Rows (3).Page = 1 and then S.Flow.Rows (4).Page = 2,
+           "impossible line count still makes progress");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='text-align:center'>abc<br/><br/>"
+     & "def</p><p style='text-align:right'>xyz</p></body></html>"));
+   Open (S, File, Font, 250, 32);
+   Assert (S.Status = OK and then S.Flow.Rows (1).X > 0.0 and then S.Flow.Rows.Last_Element.X > 150.0,
+           "aligned lines");
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><body><ol><li style='border:1px solid red;"
+     & "color:#800;background:#ff0000'>red</li><li style='list-style-type:disc'>disc</li></ol>"
+     & "<table><tr><th>A</th><th>B</th></tr><tr><td>wide</td><td>D</td></tr></table></body></html>"));
+   Open (S, File, Font, 250, 320);
+   Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Rows (1).X > 32.0, "list inset");
+   Assert (S.Flow.Items (S.Flow.Rows (3).End_Glyph).X = 125.0
+           and then S.Flow.Items (S.Flow.Rows (4).End_Glyph).X = 125.0, "aligned table cells");
+   Draw (S'Access, V, Font, Batch);
+   Assert (Batch.Glyph_Vertex_Count > 0, "decorated table and list");
+   declare
+      use Guikit.Draw;
+      function Color (Value : String; Paper : Boolean := False) return Render_Color is
+        (Books.Colors.Resolve (To_Unbounded_String (Value), Theme_Light, Text_Color, Paper));
+   begin
+      Assert (Color ("red", True) = Diff_Removed_Color and then Color ("green", True) = Diff_Added_Color
+              and then Color ("blue", True) = Alternate_Row_Color and then Color ("invalid") = Text_Color,
+              "publisher tints");
+      Assert (Color ("purple") = Color ("fuchsia") and then Color ("orange", True) = Diff_Removed_Color
+              and then Color ("yellow") = Color ("gold") and then Color ("grey") = Color ("gray"), "palette roles");
+   end;
+   Books.Reader.Resize (S, Font, 42, 320);
+   Assert (S.Flow.Rows.Last_Element.Width <= 42.0, "table reflow");
+   Open (S, File, Font, 250, 32);
+   Fixtures.Write (File, Fixtures.Build);
+   Resize (S, Font, 210, 45);
+   Assert (S.Notice = Source_Changed and then S.Options.Width = 250, "stale reflow");
+   Ada.Directories.Delete_File (File);
+   Open (S, File, Font, 600, 500);
+   Assert (S.Status /= OK, "failed tab");
+   Draw (S'Access, V, Font, Batch);
+   declare
+      Target : Unbounded_String;
+      URI : constant String := "https://example.org/page";
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+         "<html xmlns='http://www.w3.org/1999/xhtml'><body><p><a href='" & URI & "'>web</a></p></body></html>"));
+      Open (S, File, Font, 600, 500);
+      Activate (S, Font, S.Flow.Rows (1).X + 1.0, S.Flow.Rows (1).Y + 1.0, 1, Target);
+      Assert (Target = URI and then S.Past.Is_Empty, "web hit only returns a candidate");
+      V.Input := Confirm_Web;
+      V.Buffer := Target;
+      Draw (S'Access, V, Font, Batch);
+      Assert (V.Web_Shown, "visible confirmation");
+      V.Buffer := To_Unbounded_String ([1 .. 256 => 'x']);
+      V.Width := 360;
+      V.Height := 240;
+      Draw (S'Access, V, Font, Batch);
+      Assert (not V.Web_Shown, "clipped address cannot be confirmed");
+   end;
+   Test_Endurance (Font);
+end Test_Reader;

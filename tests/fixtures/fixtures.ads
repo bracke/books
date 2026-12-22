@@ -1,0 +1,27 @@
+package Fixtures is
+   type Variant is (Basic, Descriptor, Zip64, Bad_CRC, Truncated, Duplicate, Unsafe, Encrypted,
+                    Bad_Offset, Oversized, Bad_Mime, Bad_Size, DRM, No_Container,
+                    Wrong_Method, Many, Long_Mime, Deflated_Mime);
+   Chapter : constant String :=
+     "<html xmlns=""http://www.w3.org/1999/xhtml""><head><title>One</title></head>"
+     & "<body><h1 id=""one"">One</h1><p>Hello, reader.</p></body></html>";
+
+   OPF : constant String :=
+     "<package xmlns=""http://www.idpf.org/2007/opf"" version=""3.0"" unique-identifier=""id"">"
+           & "<metadata xmlns:dc=""http://purl.org/dc/elements/1.1/""><dc:title>Fixture</dc:title>"
+           & "<dc:identifier id=""id"">urn:example:books</dc:identifier><dc:language>en</dc:language>"
+           & "<meta property=""dcterms:modified"">2026-01-01T00:00:00Z</meta></metadata><manifest>"
+           & "<item id=""n"" href=""nav.xhtml"" media-type=""application/xhtml+xml"" properties=""nav""/>"
+           & "<item id=""c"" href=""one.xhtml"" media-type=""application/xhtml+xml""/>"
+           & "</manifest><spine><itemref idref=""c""/></spine></package>";
+
+   --  Build an entire small synthetic EPUB in memory with fixed DOS timestamps.
+   Nav : constant String :=
+     "<html xmlns=""http://www.w3.org/1999/xhtml"" xmlns:epub=""http://www.idpf.org/2007/ops"">"
+           & "<head><title>Contents</title></head><body><nav epub:type=""toc""><ol>"
+           & "<li><a href=""one.xhtml#one"">One</a></li></ol></nav></body></html>";
+   function Build
+     (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
+      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "") return String;
+   procedure Write (Path : String; Data : String);
+end Fixtures;

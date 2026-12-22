@@ -1,0 +1,47 @@
+name = "books"
+description = "Native reflowable EPUB reader"
+version = "0.1.0-dev"
+project-files = ["books.gpr"]
+licenses = "MIT OR Apache-2.0 WITH LLVM-exception"
+executables = ["books"]
+
+[[depends-on]]
+gnat_native = "=15.2.1"
+jsonlib = "*"
+tomllib = "*"
+imagelib = "*"
+shaping = "*"
+textrender = "*"
+guikit = "*"
+hostkit = "*"
+df_vulkan = "~0.1.0"
+openglada_glfw = "~0.9.0"
+zlib = "*"
+cryptolib = "*"
+messages = "*"
+i18n = "*"
+
+[[pins]]
+jpeglib = { path = "../jpeglib" }
+giflib = { path = "../giflib" }
+imagelib = { path = "../imagelib" }
+tomllib = { path = "../tomllib" }
+jsonlib = { path = "../jsonlib" }
+shaping = { path = "../shaping" }
+textrender = { path = "../textrender" }
+guikit = { path = "../guikit" }
+hostkit = { path = "../hostkit" }
+humanize = { path = "../humanize" }
+a11y = { path = "../a11ykit" }
+zlib = { path = "../zlib" }
+cryptolib = { path = "../cryptolib" }
+messages = { path = "../messages" }
+i18n = { path = "../i18n" }
+
+[build-profiles]
+"*" = "development"
+
+[[actions]]
+type = "test"
+directory = "tests"
+command = ["alr", "-n", "run", "books_tests"]

@@ -1,0 +1,38 @@
+with Books.Budgets;
+with Ada.Containers.Vectors;
+with Books.Documents;
+with Books.Errors;
+with Books.Jobs;
+with Textrender;
+
+--  Chapter-local geometry. All text ranges are zero-based, half-open UTF-8 byte ranges.
+package Books.Layout is
+   type Glyph is record
+      Codepoint, Node : Natural;
+      First, Limit : Natural;
+      X, Advance : Float;
+      Glyph_Index : Natural;  --  Zero selects nominal codepoint lookup.
+   end record;
+   package Glyphs is new Ada.Containers.Vectors (Positive, Glyph);
+   type Line is record
+      First, Limit : Natural;
+      Start_Glyph, End_Glyph : Natural;
+      Page : Positive;
+      X, Y, Baseline, Height, Width : Float;
+   end record;
+   package Lines is new Ada.Containers.Vectors (Positive, Line);
+   type Flow is record
+      Reservation : Budgets.Lease;
+      Items : Glyphs.Vector;
+      Rows : Lines.Vector;
+      Pages : Positive := 1;
+   end record;
+   Raster_Size : constant := 32;
+   --  Font must have been loaded at Raster_Size. Caller owns the font atlas.
+   procedure Reflow
+     (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
+      Stop : Jobs.Cancellation; Result : out Flow; Status : out Errors.Code);
+   function Page_At (Model : Flow; Offset : Natural) return Positive;
+   function First_Byte (Model : Flow; Page : Positive) return Natural;
+   function Hit (Model : Flow; Page : Positive; X, Y : Float) return Natural;
+end Books.Layout;

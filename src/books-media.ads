@@ -1,0 +1,19 @@
+with Books.Budgets;
+with Ada.Containers.Ordered_Maps;
+with Books.Containers;
+with Books.Errors;
+with Books.Jobs;
+with Guikit.Shared_Bytes;
+
+package Books.Media is
+   type Picture is record
+      Reservation : Budgets.Lease;
+      Width, Height : Natural := 0;
+      Pixels : Guikit.Shared_Bytes.Bytes;
+   end record;
+   package Pictures is new Ada.Containers.Ordered_Maps (Positive, Picture);
+   --  Decode only publication-local bytes. The immutable RGBA output is shared with the drawing adapter.
+   procedure Decode
+     (Book : in out Containers.Source; Path : String; Stop : Jobs.Cancellation; Result : out Picture;
+      Status : out Errors.Code);
+end Books.Media;

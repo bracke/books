@@ -1,0 +1,115 @@
+with Ada.Streams.Stream_IO;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with CryptoLib.Checksums;
+with Zlib;
+
+package body Fixtures is
+   subtype Number is Long_Long_Integer;
+
+   function LE (Value : Number; Width : Positive := 2) return String is
+      V : Number := Value;
+      Result : String (1 .. Width);
+   begin
+      for C of Result loop
+         C := Character'Val (V mod 256);
+         V := V / 256;
+      end loop;
+      pragma Assert (V = 0);
+      return Result;
+   end LE;
+
+   function Compressed (Data : String) return String is
+      use type Zlib.Status_Code;
+      Status : Zlib.Status_Code;
+      Raw : constant Zlib.Byte_Array := [for C of Data => Character'Pos (C)];
+      Bytes : constant Zlib.Byte_Array := Zlib.Deflate_Raw (Raw, Zlib.Fixed, Status);
+   begin
+      if Status /= Zlib.Ok then
+         raise Program_Error;
+      end if;
+      return [for B of Bytes => Character'Val (B)];
+   end Compressed;
+
+   function Build
+     (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
+      Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "") return String is
+      Content, Index : Unbounded_String;
+      Count : Number := 0;
+      procedure Add (Name, Text : String; Deflate : Boolean := False) is
+         Payload : constant String := (if Deflate then Compressed (Text) else Text);
+         Offset : constant Number := Number (Length (Content));
+         Flag : constant Number :=
+           (if not Deflate then 0 elsif Kind = Descriptor then 8 elsif Kind = Encrypted then 1 else 0);
+         Common : constant String := LE (20) & LE (Flag)
+           & LE (if Deflate and then Kind = Wrong_Method then 12 elsif Deflate then 8 else 0)
+           & LE (0) & LE (33);
+         Raw : constant CryptoLib.Checksums.Byte_Array := [for C of Text => Character'Pos (C)];
+         Size : constant Number :=
+           (if Deflate and then Kind = Oversized then 2 ** 27
+            elsif Deflate and then Kind = Bad_Size then Text'Length + 1 else Text'Length);
+         Sizes : constant String :=
+           LE ((if Deflate and then Kind = Bad_CRC then 1 else Number (CryptoLib.Checksums.CRC32 (Raw))), 4)
+           & LE (Payload'Length, 4) & LE (Size, 4);
+         Lengths : constant String := LE (Name'Length) & LE (0);
+      begin
+         Append (Content, "PK" & LE (16#0403#) & Common & (if Flag = 8 then LE (0, 12) else Sizes)
+                 & Lengths & Name & Payload);
+         if Flag = 8 then
+            Append (Content, "PK" & LE (16#0807#) & Sizes);
+         end if;
+         Append (Index, "PK" & LE (16#0201#) & LE (20) & Common & Sizes & Lengths & LE (0, 10)
+                 & LE ((if Deflate and then Kind = Bad_Offset then 2 ** 30 else Offset), 4) & Name);
+         Count := Count + 1;
+      end Add;
+   begin
+      Add ("mimetype", (if Kind = Bad_Mime then "text/plain"
+                        elsif Kind = Long_Mime then "application/epub+zip!" else "application/epub+zip"),
+           Kind = Deflated_Mime);
+      Add ((if Kind = No_Container then "other.xml" else "META-INF/container.xml"),
+           "<container version=""1.0"" xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"">"
+           & "<rootfiles><rootfile full-path=""book.opf"" media-type=""application/oebps-package+xml""/>"
+           & "</rootfiles></container>");
+      Add ("book.opf", Package_XML);
+      if Kind = DRM then
+         Add ("META-INF/encryption.xml", "<encryption/>");
+      end if;
+      Add ("nav.xhtml", Navigation_XML);
+      if Picture /= "" then
+         Add ("image", Picture);
+      end if;
+      if CSS /= "" then
+         Add ("theme.css", CSS);
+      end if;
+      Add ((if Kind = Unsafe then "../one.xhtml" else "one.xhtml"), Chapter_XML, True);
+      if Kind = Duplicate then
+         Add ("one.xhtml", "duplicate");
+      end if;
+      declare
+         Start : constant Number := Number (Length (Content));
+         Bytes : constant Number := Number (Length (Index));
+      begin
+         Append (Content, Index);
+         if Kind = Zip64 then
+            Append (Content, "PK" & LE (16#0606#) & LE (44, 8) & LE (45) & LE (45) & LE (0, 8)
+                    & LE (Count, 8) & LE (Count, 8) & LE (Bytes, 8) & LE (Start, 8)
+                    & "PK" & LE (16#0706#) & LE (0, 4) & LE (Start + Bytes, 8) & LE (1, 4));
+            Count := 65_535;
+         end if;
+         if Kind = Many then
+            Count := 50_001;
+         end if;
+         Append (Content, "PK" & LE (16#0605#) & LE (0, 4) & LE (Count) & LE (Count)
+                 & LE (Bytes, 4) & LE (Start, 4) & LE (0));
+      end;
+      return Slice (Content, 1, Length (Content) - Boolean'Pos (Kind = Truncated));
+   end Build;
+
+   procedure Write (Path : String; Data : String) is
+      package IO renames Ada.Streams.Stream_IO;
+      File : IO.File_Type;
+   begin
+      IO.Create (File, IO.Out_File, Path);
+      String'Write (IO.Stream (File), Data);
+      IO.Close (File);
+   end Write;
+end Fixtures;
