@@ -128,6 +128,31 @@ begin
       Draw (S'Access, V, Font, Frame);
       Assert (Frame.Icon_Quad_Count = 1, "generated image drawn");
    end;
+   --  A floated image sits at its side, the text wrapping beside it, the
+   --  float as wide as the image (160 pixels, a 1.0 display scale).
+   declare
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='image/png'/>");
+      Words : constant String := "aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa";
+      procedure Floated (Side : String) is
+      begin
+         Fixtures.Write (File, Fixtures.Build
+           (Package_XML => OPF, Picture => PNG, Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+            & "<img src='image' alt='p' style='float:" & Side & "'/><p style='margin:0'>" & Words
+            & "</p></body></html>"));
+         Books.Reader.Open (S, File, Font, 450, 320);
+      end Floated;
+   begin
+      Floated ("left");
+      Assert (S.Status = OK and then S.Flow.Rows (1).X = 0.0 and then abs (S.Flow.Rows (1).Width - 160.0) < 0.5
+              and then S.Flow.Rows (2).Y = S.Flow.Rows (1).Y and then S.Flow.Rows (2).X >= 160.0,
+              "text beside a left image" & S.Flow.Rows (1).X'Image & S.Flow.Rows (2).X'Image);
+      Floated ("right");
+      Assert (abs (S.Flow.Rows (1).X - (450.0 - 160.0)) < 0.5 and then S.Flow.Rows (2).X = 0.0
+              and then S.Flow.Rows (2).Width <= 290.0, "text beside a right image" & S.Flow.Rows (1).X'Image);
+      Draw (S'Access, V, Font, Frame);
+      Assert (Frame.Icon_Quad_Count = 1, "floated image drawn");
+   end;
    Check (GIF, "image/gif", True, Small => True);
    Check (JPEG, "image/jpeg", True, Small => True);
    Check (JPEG (1 .. 35), "image/jpeg", False);

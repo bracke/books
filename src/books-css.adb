@@ -56,7 +56,7 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
-                     Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Float_P, Clear_P, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
@@ -422,6 +422,10 @@ package body Books.CSS is
          return Inside;
       elsif Name in "box-decoration-break" | "-webkit-box-decoration-break" then
          return Fragments;
+      elsif Name = "float" then
+         return Float_P;
+      elsif Name = "clear" then
+         return Clear_P;
       elsif Name = "widows" then
          return Widows;
       elsif Name = "orphans" then
@@ -553,6 +557,8 @@ package body Books.CSS is
                   C.Avoid_After := Source.Avoid_After;
                when Inside => C.Avoid_Split := Source.Avoid_Split;
                when Fragments => C.Clone := Source.Clone;
+               when Float_P => C.Floating := Source.Floating;
+               when Clear_P => C.Clearing := Source.Clearing;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style =>
@@ -680,6 +686,29 @@ package body Books.CSS is
          when Fragments =>
             if S in "clone" | "slice" then
                C.Clone := S = "clone";
+            end if;
+         --  inline-start and inline-end as in left-to-right text.
+         when Float_P =>
+            if S in "left" | "inline-start" then
+               C.Floating := Float_Left;
+            elsif S in "right" | "inline-end" then
+               C.Floating := Float_Right;
+            elsif S = "none" then
+               C.Floating := No_Float;
+            else
+               raise Invalid;
+            end if;
+         when Clear_P =>
+            if S in "left" | "inline-start" then
+               C.Clearing := Clear_Left;
+            elsif S in "right" | "inline-end" then
+               C.Clearing := Clear_Right;
+            elsif S = "both" then
+               C.Clearing := Clear_Both;
+            elsif S = "none" then
+               C.Clearing := No_Clear;
+            else
+               raise Invalid;
             end if;
          when List_Style =>
             if S'Length >= 2 and then S (S'First) in '"' | ''' then

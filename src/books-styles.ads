@@ -19,6 +19,9 @@ package Books.Styles is
    type Sides is array (Side) of Boolean;
    type Case_Transform is (No_Transform, Uppercase, Lowercase, Capitalize);
    type Caps_Kind is (Normal_Caps, Small_Caps, All_Small_Caps);
+   --  float, and the floats clear moves a box below.
+   type Float_Kind is (No_Float, Float_Left, Float_Right);
+   type Clear_Kind is (No_Clear, Clear_Left, Clear_Right, Clear_Both);
    --  How a border side is drawn.
    type Line_Kind is (Solid, Dotted, Dashed, Double, Groove, Ridge, Inset, Outset);
    type Side_Kinds is array (Side) of Line_Kind;
@@ -59,6 +62,8 @@ package Books.Styles is
       --  box-decoration-break: clone, each page's part of the box drawn
       --  whole, with its padding and borders; slice by default.
       Clone : Boolean := False;
+      Floating : Float_Kind := No_Float;
+      Clearing : Clear_Kind := No_Clear;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

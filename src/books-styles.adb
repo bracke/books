@@ -238,6 +238,8 @@ package body Books.Styles is
       Result.Avoid_After := False;
       Result.Avoid_Split := False;
       Result.Clone := False;
+      Result.Floating := No_Float;
+      Result.Clearing := No_Clear;
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
       Result.Height := 0.0;

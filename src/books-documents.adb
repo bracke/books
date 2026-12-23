@@ -522,6 +522,12 @@ package body Books.Documents is
                     Natural'Max (N.Column + N.Span - 1, Result.Info (N.Table_Node).Children);
                end if;
             end if;
+            --  A float is a block box; Books floats none inside a table.
+            if N.Table_Node /= 0 then
+               N.Style.Floating := Styles.No_Float;
+            elsif N.Style.Floating /= Styles.No_Float and then N.Style.Display = Inline_Box then
+               N.Style.Display := Block_Box;
+            end if;
             if N.Style.Display = Block_Box then
                Pending := ASCII.LF;
             elsif N.Kind = Cell and then Position > 0 and then Pending = ASCII.NUL then

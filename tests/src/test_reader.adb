@@ -934,6 +934,76 @@ begin
       end;
       S.Page := 1;
    end;
+   --  Floats: a floated box is laid out at the page's left or right and the
+   --  text after it wraps beside it; one without a width shrinks to its
+   --  content; clear moves a block below it; a float that runs past the page
+   --  continues on the next, and the text after it follows there.
+   declare
+      Words : constant String := "aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa aaa";
+      function Chapter (Float_Style, Float_Text, After : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='margin:0'>x</p><div style='margin:0;"
+         & Float_Style & "'><p style='margin:0'>" & Float_Text & "</p></div><p style='margin:0'>" & Words
+         & "</p>" & After & "</body></html>");
+      function Bottom (R : Positive) return Float is (S.Flow.Rows (R).Y + S.Flow.Rows (R).Height);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("float:left;width:60px", "f", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows (2).X = 0.0 and then S.Flow.Rows (2).Y = Bottom (1),
+              "left float placed");
+      Assert (S.Flow.Rows (3).Y = S.Flow.Rows (2).Y and then S.Flow.Rows (3).X >= 60.0
+              and then S.Flow.Rows (3).X + S.Flow.Rows (3).Width <= 300.0, "text beside a left float");
+      Assert (S.Flow.Rows.Last_Element.X = 0.0 and then S.Flow.Rows.Last_Element.Y >= Bottom (2),
+              "text below a float takes the whole width");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("float:right;width:60px", "f", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows (2).X >= 240.0 and then S.Flow.Rows (3).Y = S.Flow.Rows (2).Y
+              and then S.Flow.Rows (3).X = 0.0 and then S.Flow.Rows (3).Width <= 240.0, "text beside a right float");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("float:left", "f", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows (3).Y = S.Flow.Rows (2).Y and then S.Flow.Rows (3).X > 0.0
+              and then S.Flow.Rows (3).X <= S.Flow.Rows (2).Width + 0.01, "a float shrinks to its content");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("float:left;width:60px", "f f f f f f f f f f f f f f f f f f f f f f f f",
+         "<p style='margin:0;clear:left'>c</p>")));
+      Open (S, File, Font, 300, 600);
+      declare
+         Float_Bottom : Float := 0.0;
+      begin
+         --  The float's rows come first after the opening paragraph.
+         for R in 2 .. S.Flow.Rows.Last_Index loop
+            exit when S.Flow.Rows (R).X /= 0.0 or else S.Flow.Rows (R).Width > 60.0;
+            Float_Bottom := Bottom (R);
+         end loop;
+         Assert (S.Flow.Rows.Last_Element.Y >= Float_Bottom and then Float_Bottom > Bottom (2)
+                 and then S.Flow.Rows (S.Flow.Rows.Last_Index - 1).Y < Float_Bottom,
+                 "clear moves a block below the float" & Float_Bottom'Image & S.Flow.Rows.Last_Element.Y'Image);
+      end;
+      --  A drop cap: a large floated first letter, the text beside it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='margin:0'><span style='float:left;"
+        & "font-size:60px'>T</span>" & Words & "</p></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index >= 3 and then S.Flow.Rows (2).Y = S.Flow.Rows (1).Y
+              and then S.Flow.Rows (2).X >= S.Flow.Rows (1).Width and then S.Flow.Rows (3).X > 0.0,
+              "drop cap");
+      --  A float longer than the page continues on the next; the text after
+      --  it wraps beside its last part there.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("float:left;width:60px", "f<br/>f<br/>f<br/>f<br/>f<br/>f", "")));
+      Open (S, File, Font, 300, 120);
+      declare
+         Float_Last : Positive := 2;
+      begin
+         while Float_Last < S.Flow.Rows.Last_Index and then S.Flow.Rows (Float_Last + 1).Width <= 60.0 loop
+            Float_Last := Float_Last + 1;
+         end loop;
+         Assert (S.Flow.Rows (2).Page = 1 and then S.Flow.Rows (Float_Last).Page = 2,
+                 "float split across pages");
+         Assert (S.Flow.Rows (Float_Last + 1).Page = 2 and then S.Flow.Rows (Float_Last + 1).X >= 60.0
+                 and then S.Flow.Rows (Float_Last + 1).Y = 0.0,
+                 "text after a split float follows it beside its last part");
+      end;
+   end;
    --  text-transform, small caps and spacing change what is drawn, never
    --  the chapter's text.
    declare

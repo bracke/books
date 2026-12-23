@@ -247,7 +247,13 @@ package body Books.Layout is
       Node : Positive := 1;
       Top : Float := 0.0;
       New_Page : Boolean := False;
-      W : constant Float := Float (Width);
+      Page_W : constant Float := Float (Width);
+      --  The width text is laid out in, and where it starts: the page's,
+      --  or a float's while one is laid out.
+      W : Float := Page_W;
+      Column_X : Float := 0.0;
+      --  How far floats push the line being laid out in from either side.
+      Line_Left, Line_Right : Float := 0.0;
       H : constant Float := Float (Height);
       Metric : Textrender.Glyph_Metric;
       Up, Down : Float;
@@ -273,6 +279,26 @@ package body Books.Layout is
       Max_Depth : constant := 64;
       Open : array (1 .. Max_Depth) of Open_Box;
       Open_Count : Natural := 0;
+
+      --  Floats. A floated box is laid out as a column of its own beside the
+      --  text, at the left or right of the page (Column_X and W while it is
+      --  laid out); text after it wraps beside it on its page. One placed on
+      --  its page leaves an exclusion there; one that runs onto a later page
+      --  leaves one on its last page, from that page's top, and the text after
+      --  it continues there. Floats inside a float are laid out as blocks.
+      type Exclusion is record
+         Page : Positive := 1;
+         Top, Bottom, Left, Right : Float := 0.0;
+         On_Left : Boolean := True;
+      end record;
+      package Exclusions is new Ada.Containers.Vectors (Positive, Exclusion);
+      Floats : Exclusions.Vector;
+      Float_Root : Natural := 0;  --  The float being laid out; 0 when none.
+      Float_Stop : Natural := 0;  --  Its parent: margins inside it stop there.
+      Float_On_Left, Float_Shrinks : Boolean := False;
+      Float_X, Float_Width, Float_Top, Saved_Top : Float := 0.0;
+      Float_Page : Positive := 1;
+      Float_First_Row, Float_First_Box : Positive := 1;
 
       --  The padding and borders the cloned boxes among the outermost Count
       --  open ones repeat at a page's top, or reserve at its bottom.
@@ -319,13 +345,147 @@ package body Books.Layout is
          end loop;
       end Flush;
 
+      --  How far the floats on this page reach into the text from the left
+      --  or the right at height Y; none inside a float.
+      function Intrusion (Y : Float; On_Left : Boolean) return Float is
+         Amount : Float := 0.0;
+      begin
+         if Float_Root = 0 then
+            for E of Floats loop
+               if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom and then Y + 1.0 > E.Top
+               then
+                  Amount := Float'Max (Amount, (if On_Left then E.Right else Page_W - E.Left));
+               end if;
+            end loop;
+         end if;
+         return Float'Min (Amount, Page_W);
+      end Intrusion;
+
+      --  The nearest bottom below Y of a float on this page reaching height Y.
+      function Next_Bottom (Y : Float) return Float is
+         Lowest : Float := Float'Last;
+      begin
+         for E of Floats loop
+            if E.Page = Result.Pages and then Y < E.Bottom and then Y + 1.0 > E.Top then
+               Lowest := Float'Min (Lowest, E.Bottom);
+            end if;
+         end loop;
+         return (if Lowest = Float'Last then Y else Lowest);
+      end Next_Bottom;
+
+      --  clear: below the floats of Side on this page.
+      procedure Clear_Past (Side : Clear_Kind) is
+      begin
+         Flush;
+         for E of Floats loop
+            if E.Page = Result.Pages and then
+              (Side = Clear_Both or else (Side = Clear_Left) = E.On_Left)
+            then
+               Top := Float'Max (Top, E.Bottom);
+            end if;
+         end loop;
+      end Clear_Past;
+
+      --  Open the float A: its width (its own, or the room beside the floats
+      --  there, shrunk to its content when it is left), and its place, below
+      --  floats that leave it no room.
+      procedure Start_Float (A : Positive) is
+         S : Computed renames Doc.Info (A).Style;
+         Explicit : constant Boolean := S.Width > 0.0;
+         Wanted : constant Float := Float'Min
+           (Page_W, S.Width + S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right
+                    + S.Margin.Left + S.Margin.Right);
+         Y : Float;
+         Left_In, Right_In, Room, Width_Of : Float := 0.0;
+      begin
+         Flush;
+         Saved_Top := Top;
+         Y := Top;
+         for Attempt in 1 .. 64 loop
+            Left_In := Intrusion (Y, True);
+            Right_In := Intrusion (Y, False);
+            Room := Float'Max (1.0, Page_W - Left_In - Right_In);
+            Width_Of := (if Explicit then Wanted else Room);
+            exit when Width_Of <= Room + 0.01 or else Next_Bottom (Y) = Y;
+            Y := Next_Bottom (Y);
+         end loop;
+         Width_Of := Float'Min (Width_Of, Page_W);
+         Float_Root := A;
+         Float_Stop := Doc.Tree (A).Parent;
+         Float_On_Left := S.Floating = Float_Left;
+         Float_Shrinks := not Explicit;
+         Float_X := (if Float_On_Left then Left_In else Float'Max (0.0, Page_W - Right_In - Width_Of));
+         Float_Width := Width_Of;
+         Float_Top := Y;
+         Float_Page := Result.Pages;
+         Float_First_Row := Result.Rows.Last_Index + 1;
+         Float_First_Box := Result.Decorations.Last_Index + 1;
+         Column_X := Float_X;
+         W := Width_Of;
+         Top := Y;
+         Run := 0.0;
+         Previous_First := 0;
+      end Start_Float;
+
+      --  Close the float being laid out, once its box is left: shrink it to
+      --  its content if it has no width of its own, and leave its exclusion.
+      procedure End_Float is
+         S : Computed renames Doc.Info (Float_Root).Style;
+         Bottom : constant Float := Top + Float'Max (0.0, Run);
+         Used : Float := 0.0;
+         Spare : Float := 0.0;
+      begin
+         Run := 0.0;
+         if Float_Shrinks and then Float_First_Row <= Result.Rows.Last_Index then
+            for I in Float_First_Row .. Result.Rows.Last_Index loop
+               Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
+            end loop;
+            Used := Used + S.Margin.Right + S.Padding.Right + S.Border.Right;
+            Spare := Float'Max (0.0, Float_Width - Used);
+            if Spare > 0.0 then
+               for I in Float_First_Row .. Result.Rows.Last_Index loop
+                  if not Float_On_Left then
+                     Result.Rows.Reference (I).X := Result.Rows (I).X + Spare;
+                  end if;
+               end loop;
+               for I in Float_First_Box .. Result.Decorations.Last_Index loop
+                  declare
+                     D : Box renames Result.Decorations.Reference (I);
+                  begin
+                     D.Width := Float'Max (0.0, D.Width - Spare);
+                     if not Float_On_Left then
+                        D.X := D.X + Spare;
+                     end if;
+                  end;
+               end loop;
+            end if;
+         end if;
+         declare
+            Left_Edge : constant Float := Float_X + (if Float_On_Left then 0.0 else Spare);
+            Right_Edge : constant Float := Left_Edge + Float_Width - Spare;
+         begin
+            Float_Root := 0;
+            Float_Stop := 0;
+            Column_X := 0.0;
+            W := Page_W;
+            if Result.Pages = Float_Page then
+               Floats.Append (Exclusion'(Float_Page, Float_Top, Bottom, Left_Edge, Right_Edge, Float_On_Left));
+               Top := Saved_Top;
+            else
+               Top := Restart;
+               Floats.Append (Exclusion'(Result.Pages, Top, Bottom, Left_Edge, Right_Edge, Float_On_Left));
+            end if;
+         end;
+         Previous_First := 0;
+      end End_Float;
+
       --  How far a block box's border edge is from one side of the page: the
       --  margins, padding and borders of the boxes around it, and its margin.
       function Inset (A : Positive; Left : Boolean) return Float is
          Total : Float := (if Left then Doc.Info (A).Style.Margin.Left else Doc.Info (A).Style.Margin.Right);
          P : Natural := Doc.Tree (A).Parent;
       begin
-         while P /= 0 loop
+         while P /= 0 and then P /= Float_Stop loop
             declare
                S : Computed renames Doc.Info (P).Style;
             begin
@@ -406,6 +566,9 @@ package body Books.Layout is
          end if;
          Open_Count := Open_Count - 1;
          Collapse (S.Margin.Bottom);
+         if E.Node = Float_Root then
+            End_Float;
+         end if;
       end Leave;
 
       --  Enter the block boxes around Block that start with the paragraph at
@@ -433,12 +596,18 @@ package body Books.Layout is
                S : Computed renames Doc.Info (A).Style;
             begin
                if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
+                  if S.Clearing /= No_Clear and then Float_Root = 0 then
+                     Clear_Past (S.Clearing);
+                  end if;
+                  if S.Floating /= No_Float and then Float_Root = 0 then
+                     Start_Float (A);
+                  end if;
                   Collapse (S.Margin.Top);
                   Open_Count := Open_Count + 1;
                   Open (Open_Count) := (Node => A, First_Row => Result.Rows.Last_Index + 1, others => <>);
                   if Length (S.Background) > 0 or else S.Border /= (others => 0.0) then
                      Result.Decorations.Append
-                       (Box'(A, Result.Rows.Last_Index + 1, 0, Inset (A, True),
+                       (Box'(A, Result.Rows.Last_Index + 1, 0, Column_X + Inset (A, True),
                              Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0,
                              Clone_Edge (Open_Count - 1, False), Clone_Edge (Open_Count - 1, True)));
                      Open (Open_Count).Index := Result.Decorations.Last_Index;
@@ -1307,8 +1476,9 @@ package body Books.Layout is
             Row : Line := (First => Offset, Limit => Limit + Boolean'Pos (Final and then LF),
                            Start_Glyph => Result.Items.Last_Index + 1, End_Glyph => 0,
                            Page => Result.Pages, others => 0.0);
-            X : constant Float := Item.Margin.Left + Item.Padding.Left + (if A = 1 then Item.Indent else 0.0);
-            Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right;
+            X : constant Float :=
+              Item.Margin.Left + Item.Padding.Left + Line_Left + (if A = 1 then Item.Indent else 0.0);
+            Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right - Line_Right;
             Content : constant String := Text (Offset + 1 .. Limit);
             Column : Natural := 0;
             --  A line drawn in stored order is kerned glyph by glyph as placed.
@@ -1511,6 +1681,7 @@ package body Books.Layout is
             elsif Item.Align = Right or else (Item.Align = Styles.Start and then Item.Flow = RTL) then
                Row.X := X + Float'Max (0.0, Available - Cursor);
             end if;
+            Row.X := Row.X + Column_X;
             if Top > Restart and then (New_Page or else Top + Row.Height > Page_End) then
                Result.Pages := Result.Pages + 1;
                Top := Restart;
@@ -1558,12 +1729,16 @@ package body Books.Layout is
             Block := Doc.Tree (Block).Parent;
          end loop;
          Item := Doc.Info (Block).Style;
+         --  Entered first: a float this paragraph opens sets the column its
+         --  margins are measured in.
+         New_Page := New_Page or else Item.Break_Before;
+         Enter (Block, Start);
          declare
             Parent : Natural := Doc.Tree (Block).Parent;
             Left : Float := Item.Margin.Left + Item.Padding.Left + Item.Border.Left;
             Right : Float := Item.Margin.Right + Item.Padding.Right + Item.Border.Right;
          begin
-            while Parent /= 0 loop
+            while Parent /= 0 and then Parent /= Float_Stop loop
                declare
                   P : Computed renames Doc.Info (Parent).Style;
                begin
@@ -1587,8 +1762,6 @@ package body Books.Layout is
             Item.Indent := Float'Max (-Item.Margin.Left, Float'Min (Item.Indent, W * 0.2));
          end;
          Align_Cells;
-         New_Page := New_Page or else Item.Break_Before;
-         Enter (Block, Start);
          --  A block's ::first-line: its nodes restyled, the clusters measured
          --  again with those styles for its first line; the rest keep their
          --  measures. Shaped complex-script clusters keep their style.
@@ -1616,9 +1789,24 @@ package body Books.Layout is
             Kern_Clusters;
          end if;
          while First <= Points.Last_Index loop
+            --  Beside floats a line is shorter; one with no room for its first
+            --  cluster moves below the float that is in the way.
+            Line_Left := 0.0;
+            Line_Right := 0.0;
+            if Float_Root = 0 and then not Floats.Is_Empty then
+               for Attempt in 1 .. 64 loop
+                  Line_Left := Float'Max (0.0, Intrusion (Top, True) - Item.Margin.Left);
+                  Line_Right := Float'Max (0.0, Intrusion (Top, False) - Item.Margin.Right);
+                  exit when Line_Left + Line_Right = 0.0 or else Next_Bottom (Top) = Top
+                    or else W - Item.Margin.Left - Item.Margin.Right - Line_Left - Line_Right
+                              - (if First = 1 then Item.Indent else 0.0) >= Points (First).Advance;
+                  Top := Next_Bottom (Top);
+               end loop;
+            end if;
             declare
                Available : constant Float := W - Item.Margin.Left - Item.Margin.Right
-                 - Item.Padding.Left - Item.Padding.Right - (if First = 1 then Item.Indent else 0.0);
+                 - Item.Padding.Left - Item.Padding.Right - (if First = 1 then Item.Indent else 0.0)
+                 - Line_Left - Line_Right;
                Used : Float := 0.0;
                Break_At : Natural := 0;
                Next : Positive := First;
@@ -1677,24 +1865,43 @@ package body Books.Layout is
       procedure Illustration (Start, Last : Positive) is
          P : Media.Picture renames Doc.Pictures (Node);
          Style : Computed renames Doc.Info (Node).Style;
-         Scale : constant Float := Float'Min
-           (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width) * Doc.Scale)) / Float (P.Width),
-            Float'Min (H, (if Style.Height > 0.0 then Style.Height else H)) / Float (P.Height));
-         DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
-         DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
-         N : constant Positive := Result.Items.Last_Index + 1;
+         Block : Natural := Node;
       begin
+         --  The boxes around the image open as for a paragraph: a floated
+         --  image, or a float holding one, lays it out in the float's column.
+         while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
+            Block := Doc.Tree (Block).Parent;
+         end loop;
          Previous_First := 0;
-         Flush;
-         if Top > Restart and then (New_Page or else Top + DY > Page_End) then
-            Top := Restart;
-            Result.Pages := Result.Pages + 1;
-         end if;
-         New_Page := False;
-         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
-         Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
-                                   (W - DX) / 2.0, Top, Top, DY, DX));
-         Top := Top + DY;
+         Enter (Block, Start);
+         declare
+            Scale : constant Float := Float'Min
+              (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width) * Doc.Scale))
+                 / Float (P.Width),
+               Float'Min (H, (if Style.Height > 0.0 then Style.Height else H)) / Float (P.Height));
+            DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
+            DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
+            N : constant Positive := Result.Items.Last_Index + 1;
+            --  In a float the image keeps to its content's left edge, which
+            --  the float shrinks to; elsewhere it is centered.
+            X : constant Float := Column_X +
+              (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
+         begin
+            Flush;
+            if Top > Restart and then (New_Page or else Top + DY > Page_End) then
+               Top := Restart;
+               Result.Pages := Result.Pages + 1;
+            end if;
+            New_Page := False;
+            Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
+            Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages, X, Top, Top, DY,
+                                      DX));
+            Top := Top + DY;
+         end;
+         while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
+            Leave;
+         end loop;
+         Previous_First := 0;
       end Illustration;
 
       Start : Positive := 1;
@@ -1727,7 +1934,7 @@ package body Books.Layout is
                   Top := 0.0;
                   Result.Pages := Result.Pages + 1;
                end if;
-               Result.Rows.Append (Line'(I - 1, I, 1, 0, Result.Pages, 0.0, Top, Top, 20.0, 0.0));
+               Result.Rows.Append (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0));
                Top := Top + 20.0;
             end if;
             Start := I + 1;
