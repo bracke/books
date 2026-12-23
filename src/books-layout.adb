@@ -1,3 +1,4 @@
+with Ada.Characters.Handling;
 with Ada.Containers;
 with Ada.Containers.Ordered_Maps;
 with Books.Files;
@@ -552,6 +553,34 @@ package body Books.Layout is
          end;
       end Attach;
 
+      --  What is drawn for codepoint C at byte Pos of node N: text-transform
+      --  and small caps change the codepoint and its size, letter- and
+      --  word-spacing its advance.
+      type Display_Of is record
+         Drawn : Natural;
+         Step, Scale : Float;
+      end record;
+      function Displayed (C : Natural; N : Positive; Pos : Positive; Index : Natural := 0) return Display_Of is
+         Style : Computed renames Doc.Info (N).Style;
+         Result : Display_Of := (C, 0.0, 1.0);
+         Word_Start : constant Boolean :=
+           Pos = 1 or else Pos > Text'Last + 1
+           or else (Text (Pos - 1) < Character'Val (128)
+                    and then not (Ada.Characters.Handling.Is_Alphanumeric (Text (Pos - 1))
+                                  or else Text (Pos - 1) in ''' | '_'));
+      begin
+         if not Styles.Transforms (Style) then
+            Result.Step := Advance (C, N, Index);
+            return Result;
+         end if;
+         Styles.Shown (Style, C, Word_Start, Result.Drawn, Result.Scale);
+         Result.Step := Advance (Result.Drawn, N, Index) * Result.Scale;
+         if Result.Step > 0.0 or else C = 32 then
+            Result.Step := Result.Step + Style.Letter_Spacing + (if C = 32 then Style.Word_Spacing else 0.0);
+         end if;
+         return Result;
+      end Displayed;
+
       --  A grapheme cluster's advance: its codepoints' less the marks the
       --  font attaches, and its last spacing codepoint.
       procedure Measure (A, B : Positive; N : Positive; Step : out Float; Tail : out Natural) is
@@ -559,10 +588,12 @@ package body Books.Layout is
          C, Base, Previous : Natural := 0;
          Is_Mark, Found : Boolean := False;
          Previous_At, At_Point : Embedded.Offset := (0.0, 0.0);
+         At_Byte : Positive := A;
       begin
          Step := 0.0;
          Tail := 0;
          while Pos < B loop
+            At_Byte := Pos;
             Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
             Found := False;
             if Base /= 0 then
@@ -571,7 +602,7 @@ package body Books.Layout is
             if Found then
                Previous_At := At_Point;
             else
-               Step := Step + Advance (C, N);
+               Step := Step + Displayed (C, N, At_Byte).Step;
                Base := C;
                Tail := C;
             end if;
@@ -748,7 +779,7 @@ package body Books.Layout is
                Pos : Integer := P.First + 1;
                C : Natural;
             begin
-               if Doc.Info (P.Node).Face /= 0 then
+               if Doc.Info (P.Node).Face /= 0 or else Styles.Transforms (Doc.Info (P.Node).Style) then
                   return Shaping.Scripts.Unknown_Script;
                end if;
                Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
@@ -1226,7 +1257,7 @@ package body Books.Layout is
                         Spacing := Result.Items.Last_Index + 1;
                      end if;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor + G.DX, G.Advance, G.ID,
-                                                 G.DY, Part.Font_Index));
+                                                 G.DY, Part.Font_Index, 1.0));
                      Cursor := Cursor + G.Advance;
                   end;
                end loop;
@@ -1242,7 +1273,8 @@ package body Books.Layout is
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
                Style : Computed renames Doc.Info (Part.Node).Style;
-               Step : constant Float := Advance (C, Part.Node, Part.Glyph_Index);
+               Shown_As : constant Display_Of := Displayed (C, Part.Node, Part.First + 1, Part.Glyph_Index);
+               Step : constant Float := Shown_As.Step;
                Found : Boolean := False;
                At_Point : Embedded.Offset;
             begin
@@ -1253,7 +1285,7 @@ package body Books.Layout is
                   if Found then
                      Last_At := At_Point;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Base_X + At_Point.DX, 0.0,
-                                                 0, At_Point.DY, 0));
+                                                 0, At_Point.DY, 0, 1.0));
                      return;
                   end if;
                end if;
@@ -1262,7 +1294,7 @@ package body Books.Layout is
                   Cursor := Starts (Column);
                   Previous := 0;
                   if C = 32 then
-                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0));
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0));
                      return;
                   end if;
                end if;
@@ -1282,8 +1314,8 @@ package body Books.Layout is
                Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
                Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
                Leading := Float'Max (Leading, Style.Leading * Style.Size);
-               Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, Part.Glyph_Index, 0.0,
-                                           0));
+               Result.Items.Append (Glyph'(Shown_As.Drawn, Part.Node, Part.First, Part.Limit, Cursor, Step,
+                                           Part.Glyph_Index, 0.0, 0, Shown_As.Scale));
                Cursor := Cursor + Step;
             end Add;
          begin
@@ -1505,7 +1537,7 @@ package body Books.Layout is
             Result.Pages := Result.Pages + 1;
          end if;
          New_Page := False;
-         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0));
+         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0));
          Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
                                    (W - DX) / 2.0, Top, Top, DY, DX));
          Top := Top + DY;

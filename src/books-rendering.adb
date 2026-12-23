@@ -513,12 +513,12 @@ package body Books.Rendering is
                           Load_Document (G.Codepoint, (if Own then Doc.Info (G.Node).Face else 0),
                                          G.Glyph_Index, Style.Italic, G.Font_Index)
                         then
-                           Paint (G.Codepoint, X, Y, Style.Size / Float (Layout.Raster_Size), Color, L);
+                           Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
                            if Style.Weight >= 600
                              and then (Doc.Info (G.Node).Face = 0 or else Doc.Info (G.Node).Embolden)
                            then
                               Paint (G.Codepoint, X + Style.Size / 28.0, Y,
-                                     Style.Size / Float (Layout.Raster_Size), Color, L);
+                                     Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
                            end if;
                         end if;
                      end if;

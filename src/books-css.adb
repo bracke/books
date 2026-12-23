@@ -33,6 +33,7 @@ package body Books.CSS is
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
                      List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Text_Transform, Caps, Letters, Words_Apart,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
@@ -348,6 +349,14 @@ package body Books.CSS is
          return Paper;
       elsif Name = "display" then
          return Display;
+      elsif Name = "text-transform" then
+         return Text_Transform;
+      elsif Name in "font-variant" | "font-variant-caps" then
+         return Caps;
+      elsif Name = "letter-spacing" then
+         return Letters;
+      elsif Name = "word-spacing" then
+         return Words_Apart;
       elsif Name = "text-indent" then
          return Indent;
       elsif Name = "direction" then
@@ -480,7 +489,8 @@ package body Books.CSS is
       if S in "initial" | "inherit" | "unset" then
          declare
             Inherited : constant Boolean :=
-              K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style;
+              K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style | Text_Transform
+                 | Caps | Letters | Words_Apart;
             Source : constant Computed :=
               (if S = "inherit" or else (S = "unset" and then Inherited) then Parent
                else (Size => Base, others => <>));
@@ -513,6 +523,10 @@ package body Books.CSS is
                   C.Marker := Source.Marker;
                   C.Marker_Text := Source.Marker_Text;
                when Count_Reset => C.Count_Reset := Source.Count_Reset;
+               when Text_Transform => C.Transform := Source.Transform;
+               when Caps => C.Caps := Source.Caps;
+               when Letters => C.Letter_Spacing := Source.Letter_Spacing;
+               when Words_Apart => C.Word_Spacing := Source.Word_Spacing;
                when Count_Increment => C.Count_Increment := Source.Count_Increment;
                when Count_Set => C.Count_Set := Source.Count_Set;
                when Line_Ink => C.Inks (Side_Of (K)) := Source.Inks (Side_Of (K));
@@ -630,6 +644,41 @@ package body Books.CSS is
             else
                C.Marker := Marker_Kind'Value (Fixed.Translate (S, Ada.Strings.Maps.To_Mapping ("-", "_")));
             end if;
+         when Text_Transform =>
+            C.Transform :=
+              (if S = "none" then No_Transform elsif S = "uppercase" then Uppercase
+               elsif S = "lowercase" then Lowercase elsif S = "capitalize" then Capitalize
+               elsif S in "full-width" | "full-size-kana" then No_Transform else raise Invalid);
+         when Caps =>
+            --  Of font-variant's values Books draws the caps; the others are
+            --  read and ignored.
+            if S = "normal" or else S = "none" then
+               C.Caps := Normal_Caps;
+            elsif Fixed.Index (S, "all-small-caps") /= 0 or else Fixed.Index (S, "all-petite-caps") /= 0 then
+               C.Caps := All_Small_Caps;
+            elsif Fixed.Index (S, "small-caps") /= 0 or else Fixed.Index (S, "petite-caps") /= 0
+              or else Fixed.Index (S, "unicase") /= 0 or else Fixed.Index (S, "titling-caps") /= 0
+            then
+               C.Caps := (if Fixed.Index (S, "titling-caps") /= 0 or else Fixed.Index (S, "unicase") /= 0
+                          then Normal_Caps else Small_Caps);
+            else
+               C.Caps := Normal_Caps;
+            end if;
+         when Letters | Words_Apart =>
+            declare
+               V : constant Float :=
+                 (if S = "normal" then 0.0 elsif Fixed.Index (S, "%") /= 0 then raise Invalid
+                  else Length (S, C.Size, Base, 0.0));
+            begin
+               if abs V > 4.0 * C.Size then
+                  raise Invalid;
+               end if;
+               if K = Letters then
+                  C.Letter_Spacing := V;
+               else
+                  C.Word_Spacing := V;
+               end if;
+            end;
          when Count_Reset | Count_Increment | Count_Set =>
             --  Of the counters named, Books keeps list-item's: its value, or
             --  the default, 0 for a reset or set and 1 for an increment.
@@ -758,7 +807,7 @@ package body Books.CSS is
       --  font: [style] [variant] [weight] [stretch] size[/line-height] family.
       --  What it leaves out returns to its initial value.
       procedure Font_Shorthand (List : in out Declarations.Vector; Value : String; Strong : Boolean) is
-         Slant_Value, Weight_Value, Leading_Value : Unbounded_String := U ("normal");
+         Slant_Value, Weight_Value, Leading_Value, Caps_Value : Unbounded_String := U ("normal");
          I : Positive := Value'First;
          J : Positive;
       begin
@@ -779,7 +828,9 @@ package body Books.CSS is
                  or else (Word'Length = 3 and then (for all C of Word => C in '0' .. '9'))
                then
                   Weight_Value := U (Word);
-               elsif Word in "normal" | "small-caps" | "condensed" | "semi-condensed" | "expanded"
+               elsif Word = "small-caps" then
+                  Caps_Value := U (Word);
+               elsif Word in "normal" | "condensed" | "semi-condensed" | "expanded"
                                  | "semi-expanded" | "ultra-condensed" | "extra-condensed" | "extra-expanded"
                                  | "ultra-expanded"
                then
@@ -809,6 +860,7 @@ package body Books.CSS is
                      List.Append (Declaration'(Weight, Weight_Value, Strong));
                      List.Append (Declaration'(Font_Size, U (Size), Strong));
                      List.Append (Declaration'(Leading, Leading_Value, Strong));
+                     List.Append (Declaration'(Caps, Caps_Value, Strong));
                      List.Append (Declaration'(Font_Family, U (Trim (Value (K .. Value'Last))), Strong));
                      return;
                   end;

@@ -17,6 +17,8 @@ package Books.Styles is
    end record;
    type Side is (Top, Right, Bottom, Left);
    type Sides is array (Side) of Boolean;
+   type Case_Transform is (No_Transform, Uppercase, Lowercase, Capitalize);
+   type Caps_Kind is (Normal_Caps, Small_Caps, All_Small_Caps);
    --  How a border side is drawn: groove, ridge, inset and outset as solid.
    type Line_Kind is (Solid, Dotted, Dashed, Double);
    type Side_Kinds is array (Side) of Line_Kind;
@@ -26,6 +28,11 @@ package Books.Styles is
       Align : Alignment := Start;
       Flow : Direction := Auto;
       Spaces : White_Space := Collapse;
+      --  text-transform, font-variant-caps, letter-spacing and word-spacing:
+      --  they change what is drawn, never the text.
+      Transform : Case_Transform := No_Transform;
+      Caps : Caps_Kind := Normal_Caps;
+      Letter_Spacing, Word_Spacing : Pixels := 0.0;
       Size : Float range 4.0 .. 256.0 := 18.0;
       Leading : Float range 0.5 .. 8.0 := 1.4;
       Weight : Integer range 100 .. 900 := 400;
@@ -63,6 +70,16 @@ package Books.Styles is
    --  A list item's marker for its counter's Value: a bullet, a number in
    --  the marker's style with a full stop, Marker_Text, or nothing.
    function Caption (C : Computed; Value : Integer) return String;
+
+   --  The codepoint drawn for C, its text's codepoint, after text-transform
+   --  and small caps; Word_Start when C begins a word. Scale is the drawn
+   --  size relative to the text's, below 1 for a small capital.
+   procedure Shown (C : Computed; Point : Natural; Word_Start : Boolean; Drawn : out Natural; Scale : out Float);
+   --  Whether any of them changes C's drawing.
+   function Transforms (C : Computed) return Boolean is
+     (C.Transform /= No_Transform or else C.Caps /= Normal_Caps or else C.Letter_Spacing /= 0.0
+      or else C.Word_Spacing /= 0.0);
+   Small_Capital : constant := 0.78;
 
    --  Border's widths from Lines and Line_Width, at most 64 pixels each.
    procedure Settle_Border (C : in out Computed);

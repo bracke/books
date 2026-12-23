@@ -1,6 +1,7 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 with Ada.Strings.Fixed;
+with Ada.Wide_Wide_Characters.Handling;
 with Guikit.Utf8;
 
 package body Books.Styles is
@@ -68,6 +69,37 @@ package body Books.Styles is
          when Lower_Greek => return (if Value > 0 then Letters (16#3B1#, 24, 16#3C2#) else Number);
       end case;
    end Caption;
+
+   procedure Shown (C : Computed; Point : Natural; Word_Start : Boolean; Drawn : out Natural; Scale : out Float) is
+      package W renames Ada.Wide_Wide_Characters.Handling;
+      Item : constant Wide_Wide_Character :=
+        (if Point <= 16#10FFFF# then Wide_Wide_Character'Val (Point) else ' ');
+      Upper : constant Natural := Wide_Wide_Character'Pos (W.To_Upper (Item));
+      Lower : constant Natural := Wide_Wide_Character'Pos (W.To_Lower (Item));
+   begin
+      Scale := 1.0;
+      Drawn := Point;
+      if Point > 16#10FFFF# or else Point < 65 then
+         return;
+      end if;
+      case C.Transform is
+         when Uppercase => Drawn := Upper;
+         when Lowercase => Drawn := Lower;
+         when Capitalize =>
+            if Word_Start then
+               Drawn := Upper;
+            end if;
+         when No_Transform => null;
+      end case;
+      --  A small capital is a lowercase letter, or with all-small-caps any
+      --  letter with a case, drawn as its capital at a smaller size.
+      if C.Caps /= Normal_Caps and then Upper /= Lower then
+         if Drawn = Lower or else C.Caps = All_Small_Caps then
+            Drawn := Upper;
+            Scale := Small_Capital;
+         end if;
+      end if;
+   end Shown;
 
    procedure Settle_Border (C : in out Computed) is
       function Width (S : Side; W : Pixels) return Pixels is

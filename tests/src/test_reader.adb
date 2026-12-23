@@ -793,6 +793,45 @@ begin
                  "double, dashed and a side's own color" & Double'Image & Dashed'Image & Tinted'Image);
       end;
    end;
+   --  text-transform, small caps and spacing change what is drawn, never
+   --  the chapter's text.
+   declare
+      procedure Lay (Style, Words : String) is
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='" & Style & "'>" & Words
+           & "</p></body></html>"));
+         Open (S, File, Font, 400, 320);
+      end Lay;
+      function Drawn return String is
+         Result : String (1 .. S.Flow.Items.Last_Index);
+      begin
+         for I in Result'Range loop
+            Result (I) := (if S.Flow.Items (I).Codepoint < 128 then Character'Val (S.Flow.Items (I).Codepoint)
+                           else '?');
+         end loop;
+         return Result;
+      end Drawn;
+      Plain_Width, Spaced_Width : Float;
+   begin
+      Lay ("text-transform:uppercase", "abc d'ef");
+      Assert (Drawn = "ABC D'EF" and then S.Doc.Visible = "abc d'ef", "uppercase drawn, text kept " & Drawn);
+      Lay ("text-transform:capitalize", "abc d'ef-gh");
+      Assert (Drawn = "Abc D'ef-Gh", "capitalize " & Drawn);
+      Lay ("font-variant:small-caps", "Ab");
+      Assert (Drawn = "AB" and then S.Flow.Items (1).Scale = 1.0 and then S.Flow.Items (2).Scale < 1.0
+              and then S.Flow.Items (2).Advance < S.Flow.Items (1).Advance, "small caps");
+      Lay ("font:small-caps 16px serif;font-variant-caps:all-small-caps", "Ab");
+      Assert (Drawn = "AB" and then S.Flow.Items (1).Scale < 1.0, "all small caps");
+      Lay ("", "ab cd");
+      Plain_Width := S.Flow.Rows (1).Width;
+      Lay ("letter-spacing:5px", "ab cd");
+      Spaced_Width := S.Flow.Rows (1).Width;
+      Assert (abs (Spaced_Width - Plain_Width - 25.0) < 0.5,
+              "letter-spacing" & Plain_Width'Image & Spaced_Width'Image);
+      Lay ("word-spacing:10px", "ab cd");
+      Assert (abs (S.Flow.Rows (1).Width - Plain_Width - 10.0) < 0.5, "word-spacing");
+   end;
    --  A heading avoids a page break after it: at a page height where it
    --  would end a page with break-after:auto, it moves to the next page
    --  with its paragraph; break-before:avoid keeps a paragraph with the one
