@@ -67,6 +67,9 @@ package body Books.Rendering is
       if Font.Load_Font (Primary, Layout.Raster_Size, 32, 40, Atlas_Width, Atlas_Height) /= Textrender.Success then
          return False;
       end if;
+      --  A full atlas is emptied and packed again rather than drawing U+FFFD:
+      --  layout keeps only advances, and Draw takes a frame's glyphs again.
+      Font.Set_Atlas_Eviction (True);
       for Path of Guikit.Fonts.Fallback_Font_Paths (Primary) loop
          declare
             Bytes : Limits.Size := Limits.Max_Fallback_Fonts + 1;
@@ -85,7 +88,7 @@ package body Books.Rendering is
       return True;
    end Initialize;
 
-   procedure Draw
+   procedure Draw_Once
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
       Batch : out Guikit.Vulkan.Submission_Batch)
    is
@@ -758,5 +761,21 @@ package body Books.Rendering is
          Rectangle_Command_Vectors.Empty_Vector,
          (Width => V.Width, Height => V.Height, Main_Width => Width (V), Main_Height => Height (V), others => <>),
          V.Theme, Run);
+   end Draw_Once;
+
+   procedure Draw
+     (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
+      Batch : out Guikit.Vulkan.Submission_Batch)
+   is
+      Generation : constant Natural := Font.Atlas_Generation;
+   begin
+      Draw_Once (S, V, Font, Batch);
+      --  The atlas was emptied while the frame took its glyphs, so those
+      --  taken before point at pixels since packed over. Drawing again takes
+      --  them from the refilled atlas, where a frame's glyphs fit unless they
+      --  alone fill it; then the last of them are drawn right.
+      if Font.Atlas_Generation /= Generation then
+         Draw_Once (S, V, Font, Batch);
+      end if;
    end Draw;
 end Books.Rendering;

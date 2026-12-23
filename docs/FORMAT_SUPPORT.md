@@ -31,6 +31,10 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   Philippines, and Windows' Nirmala UI, Leelawadee UI, Myanmar Text, Microsoft Himalaya,
   Mongolian Baiti, Javanese Text and Estrangelo Edessa), at most 48 MiB of font files. Layout and drawing resolve each
   codepoint through the same font. A codepoint no font maps draws U+FFFD.
+- Glyphs are packed into one 2048 by 1536 atlas. When it is full it is emptied and packed
+  again, so a page with many distinct glyphs, such as CJK text, never draws U+FFFD for
+  want of room; a frame that empties it is drawn again from the refilled atlas. Only a
+  single frame whose own glyphs fill the atlas draws its earliest glyphs wrongly.
 - Pair kerning comes from the drawing font's GPOS 'kern' feature or its legacy kern table, as
   Textrender reads it. It applies between neighbouring grapheme clusters drawn from one face
   at one size, weight, slant and baseline, across text nodes, in measurement as in placement,

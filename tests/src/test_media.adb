@@ -280,5 +280,47 @@ begin
          end if;
       end;
    end;
+   --  A full atlas is emptied and packed again. A renderer filled ten glyphs
+   --  short of that point empties it partway through the next frame; that
+   --  frame is drawn again on the refilled atlas, so it matches the next
+   --  one, whose glyphs are all packed.
+   declare
+      use type Textrender.Status_Code;
+      use type Guikit.Vulkan.Vertex_Vectors.Vector;
+      First_Run, Second_Run : Textrender.Renderer;
+      Metric : Textrender.Glyph_Metric;
+      Packed : Natural := 0;
+      Kept : Natural := 0;
+      Later : Guikit.Vulkan.Submission_Batch;
+      Generation : Natural;
+   begin
+      Fixtures.Write (File, Fixtures.Build);
+      Books.Reader.Open (S, File, Font, 450, 320);
+      Assert (S.Status = OK and then Initialize (First_Run) and then Initialize (Second_Run), "fresh renderers");
+      Generation := First_Run.Atlas_Generation;
+      for C in 16#370# .. 16#FFFF# loop
+         if C not in 16#D800# .. 16#DFFF# then
+            Assert (First_Run.Get_Glyph (C, Metric) /= Textrender.Atlas_Full, "no full atlas");
+            exit when First_Run.Atlas_Generation /= Generation;
+            Packed := Packed + 1;
+         end if;
+      end loop;
+      Assert (First_Run.Atlas_Generation /= Generation and then Packed > 10, "atlas emptied when full");
+      for C in 16#370# .. 16#FFFF# loop
+         exit when Kept = Packed - 10;
+         if C not in 16#D800# .. 16#DFFF# then
+            Assert (Second_Run.Get_Glyph (C, Metric) /= Textrender.Atlas_Full, "refill");
+            Kept := Kept + 1;
+         end if;
+      end loop;
+      Generation := Second_Run.Atlas_Generation;
+      Draw (S'Access, V, Second_Run, Frame);
+      Assert (Second_Run.Atlas_Generation /= Generation and then Frame.Glyph_Vertex_Count > 0,
+              "the frame emptied the atlas");
+      Generation := Second_Run.Atlas_Generation;
+      Draw (S'Access, V, Second_Run, Later);
+      Assert (Second_Run.Atlas_Generation = Generation and then Frame.Vertices = Later.Vertices,
+              "frame drawn from the refilled atlas");
+   end;
    Ada.Directories.Delete_File (File);
 end Test_Media;
