@@ -4,6 +4,7 @@ with Ada.Containers.Indefinite_Hashed_Maps;
 with Ada.Containers.Vectors;
 with Ada.Strings.Hash;
 with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Books.URIs;
 with Guikit.Utf8;
@@ -31,7 +32,7 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
-                     List_Style, Vertical, Border_Ink,
+                     List_Style, Vertical, Border_Ink, Count_Reset, Count_Increment, Count_Set,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
@@ -379,8 +380,14 @@ package body Books.CSS is
          return Widows;
       elsif Name = "orphans" then
          return Orphans;
-      elsif Name in "list-style" | "list-style-type" then
+      elsif Name = "list-style-type" then
          return List_Style;
+      elsif Name = "counter-reset" then
+         return Count_Reset;
+      elsif Name = "counter-increment" then
+         return Count_Increment;
+      elsif Name = "counter-set" then
+         return Count_Set;
       elsif Name in "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
                   | "border-left-color"
       then
@@ -492,7 +499,12 @@ package body Books.CSS is
                when Inside => C.Avoid_Split := Source.Avoid_Split;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
-               when List_Style => C.Marker := Source.Marker;
+               when List_Style =>
+                  C.Marker := Source.Marker;
+                  C.Marker_Text := Source.Marker_Text;
+               when Count_Reset => C.Count_Reset := Source.Count_Reset;
+               when Count_Increment => C.Count_Increment := Source.Count_Increment;
+               when Count_Set => C.Count_Set := Source.Count_Set;
                when Border_Ink => C.Border_Ink := Source.Border_Ink;
                when Line_Style => C.Lines (Side_Of (K)) := Source.Lines (Side_Of (K));
                when Width_T => C.Line_Width.Top := Source.Line_Width.Top;
@@ -580,7 +592,55 @@ package body Books.CSS is
          when Page_After => C.Break_After := S in "always" | "page";
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
          when List_Style =>
-            C.Marker := (if S in "circle" | "square" then Disc else Marker_Kind'Value (S));
+            if S'Length >= 2 and then S (S'First) in '"' | ''' then
+               C.Marker := Custom;
+               C.Marker_Text := U (Unescape (Unquote (S)));
+            elsif S in "lower-latin" | "upper-latin" then
+               C.Marker := (if S = "lower-latin" then Lower_Alpha else Upper_Alpha);
+            elsif S in "unspecified" | "custom" then
+               raise Invalid;
+            else
+               C.Marker := Marker_Kind'Value (Fixed.Translate (S, Ada.Strings.Maps.To_Mapping ("-", "_")));
+            end if;
+         when Count_Reset | Count_Increment | Count_Set =>
+            --  Of the counters named, Books keeps list-item's: its value, or
+            --  the default, 0 for a reset or set and 1 for an increment.
+            declare
+               W : Natural := S'First;
+               Found : Integer := No_Count;
+            begin
+               if S /= "none" then
+                  while W <= S'Last loop
+                     declare
+                        Stop_At : constant Positive := Find (S, W, " ");
+                        Name : constant String := S (W .. Stop_At - 1);
+                        Next : Positive := Stop_At + 1;
+                        Amount : Integer := (if K = Count_Increment then 1 else 0);
+                     begin
+                        if Name = "" or else Name (Name'First) in '0' .. '9' | '-' | '+' then
+                           raise Invalid;
+                        end if;
+                        if Next <= S'Last and then S (Next) in '0' .. '9' | '-' | '+' then
+                           declare
+                              Last : constant Positive := Find (S, Next, " ");
+                           begin
+                              Amount := Integer'Value (S (Next .. Last - 1));
+                              Next := Last + 1;
+                           end;
+                        end if;
+                        if Name = "list-item" then
+                           Found := Amount;
+                        end if;
+                        W := Next;
+                     end;
+                  end loop;
+               end if;
+               case K is
+                  when Count_Reset => C.Count_Reset := Found;
+                  when Count_Increment => C.Count_Increment := Found;
+                  when others => C.Count_Set := Found;
+               end case;
+            end;
          when Border_Ink => C.Border_Ink := U (S);
          when Line_Style =>
             if S in "none" | "hidden" then
@@ -833,6 +893,29 @@ package body Books.CSS is
             Font_Shorthand (List, Value, Strong);
          elsif Name in "border" | "border-top" | "border-right" | "border-bottom" | "border-left" then
             Border_Shorthand (List, Name, Value, Strong);
+         elsif Name = "list-style" then
+            declare
+               W : constant Parts_Of := Words (Value);
+               Kind : Unbounded_String;
+            begin
+               for I in 1 .. W.Count loop
+                  declare
+                     Item : constant String := To_String (W.Items (I));
+                  begin
+                     if Item in "inside" | "outside" or else (Item'Length > 4 and then Item (1 .. 4) = "url(") then
+                        null;
+                     elsif Kind = "" or else (Kind = "none" and then Item /= "none") then
+                        Kind := W.Items (I);
+                     else
+                        raise Invalid;
+                     end if;
+                  end;
+               end loop;
+               List.Append (Declaration'(List_Style, (if Kind = "" then U ("disc") else Kind), Strong));
+            end;
+         elsif Name in "list-style-position" | "list-style-image" then
+            --  Read and ignored: markers sit outside, and are never images.
+            null;
          elsif Name in "border-width" | "border-style" then
             Four_Sides (List, (if Name = "border-width" then Width_T else Line_T), Value, Strong);
          elsif Name in "margin" | "padding" then

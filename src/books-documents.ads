@@ -28,6 +28,8 @@ package Books.Documents is
       --  The face selected for bold text is lighter than semibold: draw it bolder.
       Embolden : Boolean := False;
       Ordinal, Children, Column, Table_Node : Natural := 0;
+      --  A list's list-item counter as its items count, and an item's value.
+      Counter : Integer := 0;
       Span : Positive := 1;  --  How many table columns a cell spans.
       Link_Node : Natural := 0;
       Suppressed : Boolean := False;

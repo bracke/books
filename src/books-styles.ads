@@ -7,7 +7,10 @@ package Books.Styles is
    type Alignment is (Start, Left, Right, Center, Justify);
    type Direction is (Auto, LTR, RTL);
    type White_Space is (Collapse, Preserve, Pre_Line, No_Wrap);
-   type Marker_Kind is (Unspecified, Disc, Decimal, None);
+   type Marker_Kind is (Unspecified, Disc, Circle, Square, Decimal, Decimal_Leading_Zero, Lower_Roman, Upper_Roman,
+                        Lower_Alpha, Upper_Alpha, Lower_Greek, None, Custom);
+   --  No counter-reset, counter-increment or counter-set of list-item.
+   No_Count : constant Integer := Integer'First;
    subtype Pixels is Float range -4_096.0 .. 4_096.0;
    type Edges is record
       Top, Right, Bottom, Left : Pixels := 0.0;
@@ -24,6 +27,10 @@ package Books.Styles is
       Weight : Integer range 100 .. 900 := 400;
       Widows, Orphans : Positive := 2;
       Marker : Marker_Kind := Unspecified;
+      --  The string a Custom marker shows.
+      Marker_Text : Ada.Strings.Unbounded.Unbounded_String;
+      --  The list-item counter's reset, increment and set, or No_Count.
+      Count_Reset, Count_Increment, Count_Set : Integer := No_Count;
       --  Each side's border as drawn: its width, or 0 when its style is none
       --  or hidden. Lines records the sides whose style draws one, Line_Width
       --  their declared widths (medium is 3 pixels), Border_Ink their color.
@@ -44,6 +51,10 @@ package Books.Styles is
       --  images' natural sizes are multiplied by it.
       Scale : Float range 1.0 .. 8.0 := 1.0;
    end record;
+
+   --  A list item's marker for its counter's Value: a bullet, a number in
+   --  the marker's style with a full stop, Marker_Text, or nothing.
+   function Caption (C : Computed; Value : Integer) return String;
 
    --  Border's widths from Lines and Line_Width, at most 64 pixels each.
    procedure Settle_Border (C : in out Computed);

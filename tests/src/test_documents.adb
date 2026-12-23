@@ -8,6 +8,7 @@ with Books.Errors; use Books.Errors;
 with Books.Documents; use Books.Documents;
 with Books.Jobs;
 with Books.Publications;
+with Guikit.Utf8;
 with Books.Styles; use Books.Styles;
 with Fixtures;
 
@@ -243,6 +244,39 @@ begin
            and then Item ("b5").Style.Border = (1.0, 3.0, 3.0, 3.0), "widths and styles per side");
    Assert (Item ("b6").Style.Border = (2.0, 2.0, 2.0, 2.0) and then Item ("b7").Style.Border = (0.0, 0.0, 0.0, 0.0)
            and then Item ("b8").Style.Border = (2.0, 2.0, 2.0, 2.0), "invalid shorthands, no style, no percentages");
+   --  List counters: start, value and reversed, counter-reset, -increment
+   --  and -set of list-item, and the markers each style shows.
+   Read (Prefix & "<body><ol start='3'><li id='c1'>a</li><li id='c2' value='10'>b</li><li id='c3'>c</li></ol>"
+         & "<ol reversed=''><li id='r1'>a</li><li id='r2'>b</li><li id='r3'>c</li></ol>"
+         & "<ul style='counter-reset:list-item 5 other 2'><li id='u1'>a</li>"
+         & "<li id='u2' style='counter-increment:list-item 2'>b</li>"
+         & "<li id='u3' style='counter-set:list-item 40'>c</li>"
+         & "<li id='u4'>d</li></ul>"
+         & "<ol><li id='m1' style='list-style-type:lower-roman' value='14'>a</li>"
+         & "<li id='m2' style='list-style:upper-alpha inside' value='28'>b</li>"
+         & "<li id='m3' style='list-style-type:lower-greek' value='24'>c</li>"
+         & "<li id='m4' style='list-style-type:decimal-leading-zero' value='7'>d</li>"
+         & "<li id='m5' style='list-style-type:&quot;* &quot;'>e</li><li id='m6' style='list-style:square'>f</li>"
+         & "<li id='m7' style='list-style:none'>g</li>"
+         & "<li id='m8' style='list-style-type:upper-roman' value='4000'>h</li>"
+         & "<li id='m9' style='list-style-type:circle;list-style-type:bogus'>i</li></ol></body></html>");
+   Assert (Item ("c1").Counter = 3 and then Item ("c2").Counter = 10 and then Item ("c3").Counter = 11,
+           "start and value");
+   Assert (Item ("r1").Counter = 3 and then Item ("r2").Counter = 2 and then Item ("r3").Counter = 1, "reversed");
+   Assert (Item ("u1").Counter = 6 and then Item ("u2").Counter = 8 and then Item ("u3").Counter = 40
+           and then Item ("u4").Counter = 41, "counter properties");
+   declare
+      function Marker (ID : String) return String is (Books.Styles.Caption (Item (ID).Style, Item (ID).Counter));
+   begin
+      Assert (Marker ("m1") = "xiv." and then Marker ("m2") = "AB."
+              and then Marker ("m3") = Guikit.Utf8.Encode (16#3C9#) & "."
+              and then Marker ("m4") = "07.",
+              "numbered markers " & Marker ("m1") & Marker ("m2") & Marker ("m3") & Marker ("m4"));
+      Assert (Marker ("m5") = "* " and then Marker ("m6") = Guikit.Utf8.Encode (16#25AA#) and then Marker ("m7") = ""
+              and then Marker ("m8") = "4000." and then Marker ("m9") = Guikit.Utf8.Encode (16#25E6#)
+              and then Marker ("c1") = "3.",
+              "other markers");
+   end;
    Read ("<html/>", Invalid_XML);
    Read (Prefix & "<body/><body/></html>", Invalid_XML);
    Read (Prefix & "<body><figure xml:lang='da' id='fig'><img src='local'/></figure><hr id='rule'/>"

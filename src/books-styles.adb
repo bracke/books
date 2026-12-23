@@ -1,6 +1,74 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
+with Ada.Strings.Fixed;
+with Guikit.Utf8;
+
 package body Books.Styles is
+   function Caption (C : Computed; Value : Integer) return String is
+      function Number return String is (Ada.Strings.Fixed.Trim (Value'Image, Ada.Strings.Left) & ".");
+      --  Bijective base Letters'Length: a .. z, aa .. az, and so on.
+      function Letters (First : Natural; Count : Positive; Skip : Natural := 0) return String is
+         Result : Ada.Strings.Unbounded.Unbounded_String;
+         N : Natural := Value;
+      begin
+         while N > 0 loop
+            declare
+               Digit : constant Natural := (N - 1) mod Count;
+            begin
+               Result := Guikit.Utf8.Encode
+                 (First + Digit + (if Skip /= 0 and then First + Digit >= Skip then 1 else 0)) & Result;
+               N := (N - 1) / Count;
+            end;
+         end loop;
+         return Ada.Strings.Unbounded.To_String (Result) & ".";
+      end Letters;
+      function Roman (Upper : Boolean) return String is
+         type Pair is record
+            Worth : Positive;
+            Text : String (1 .. 2);
+         end record;
+         Table : constant array (1 .. 13) of Pair :=
+           [(1000, "m "), (900, "cm"), (500, "d "), (400, "cd"), (100, "c "), (90, "xc"), (50, "l "), (40, "xl"),
+            (10, "x "), (9, "ix"), (5, "v "), (4, "iv"), (1, "i ")];
+         Result : Ada.Strings.Unbounded.Unbounded_String;
+         N : Natural := Value;
+      begin
+         for P of Table loop
+            while N >= P.Worth loop
+               Ada.Strings.Unbounded.Append (Result, Ada.Strings.Fixed.Trim (P.Text, Ada.Strings.Right));
+               N := N - P.Worth;
+            end loop;
+         end loop;
+         declare
+            Text : String := Ada.Strings.Unbounded.To_String (Result);
+         begin
+            if Upper then
+               for Ch of Text loop
+                  Ch := Character'Val (Character'Pos (Ch) - 32);
+               end loop;
+            end if;
+            return Text & ".";
+         end;
+      end Roman;
+   begin
+      case C.Marker is
+         when None => return "";
+         when Custom => return Ada.Strings.Unbounded.To_String (C.Marker_Text);
+         when Unspecified | Disc => return Guikit.Utf8.Encode (16#2022#);
+         when Circle => return Guikit.Utf8.Encode (16#25E6#);
+         when Square => return Guikit.Utf8.Encode (16#25AA#);
+         when Decimal => return Number;
+         when Decimal_Leading_Zero =>
+            return (if Value in 0 .. 9 then "0" & Number else Number);
+         when Lower_Roman | Upper_Roman =>
+            return (if Value in 1 .. 3_999 then Roman (C.Marker = Upper_Roman) else Number);
+         when Lower_Alpha => return (if Value > 0 then Letters (Character'Pos ('a'), 26) else Number);
+         when Upper_Alpha => return (if Value > 0 then Letters (Character'Pos ('A'), 26) else Number);
+         --  Alpha to omega, without the final sigma.
+         when Lower_Greek => return (if Value > 0 then Letters (16#3B1#, 24, 16#3C2#) else Number);
+      end case;
+   end Caption;
+
    procedure Settle_Border (C : in out Computed) is
       function Width (S : Side; W : Pixels) return Pixels is
         (if C.Lines (S) then Float'Max (0.0, Float'Min (64.0, W)) else 0.0);
@@ -27,6 +95,9 @@ package body Books.Styles is
       Result.Lines := [others => False];
       Result.Border_Ink := Null_Unbounded_String;
       Result.Display := Inline_Box;
+      Result.Count_Reset := No_Count;
+      Result.Count_Increment := No_Count;
+      Result.Count_Set := No_Count;
       if Dir = "rtl" then
          Result.Flow := RTL;
       elsif Dir = "ltr" then

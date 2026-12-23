@@ -10,7 +10,6 @@ with Guikit.Shared_Bytes;
 with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
 with Books.Colors;
-with Ada.Strings.Fixed;
 with Ada.Directories;
 with Books.Limits;
 with Guikit.Fonts;
@@ -215,7 +214,7 @@ package body Books.Rendering is
       --  publisher fonts in the atlas.
       procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
                       Own : Boolean := True) is
-         use type Styles.Marker_Kind, Styles.Display_Mode;
+         use type Styles.Display_Mode;
          L : constant Natural := Origin (V, S.Pub.RTL, Second);
          Base : constant Integer := Top (V) + (if V.Display = Continuous then
                                            Boolean'Pos (Second) * Height (V) - V.Scroll else 0);
@@ -298,14 +297,12 @@ package body Books.Rendering is
                   Fill (X, B - Edge_Bottom, W, Edge_Bottom, Ink);
                end if;
             end if;
-            if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0 and then Style.Marker /= Styles.None
+            if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0
+              and then Styles.Caption (Style, N.Counter) /= ""
               and then X - L >= 18 and then A = Y and then B = Y + Integer (Row.Height)
             then
                declare
-                  Caption : constant String :=
-                    (if Style.Marker = Styles.Decimal then
-                       Ada.Strings.Fixed.Trim (N.Ordinal'Image, Ada.Strings.Left) & "."
-                     else Guikit.Utf8.Encode (16#2022#));
+                  Caption : constant String := Styles.Caption (Style, N.Counter);
                begin
                   Label (Caption, Integer'Max (L, X - Px (V, 32)), Base + Integer (Row.Baseline), X - Px (V, 2),
                          Text_Color, Float'Min (Style.Size, 15.0 * V.Scale), Scaled => False);

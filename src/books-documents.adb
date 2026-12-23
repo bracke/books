@@ -158,6 +158,67 @@ package body Books.Documents is
          Tag : constant String := To_String (E.Name);
          N : Node;
          Lang : constant String := XML.Get (E, "lang", "http://www.w3.org/XML/1998/namespace");
+
+         --  A list's counter before its first item: ol's start, or for a
+         --  reversed list its number of items, less the step, then
+         --  counter-reset and counter-set of list-item.
+         procedure Start_List is
+            Step : constant Integer :=
+              (if N.Style.Count_Increment /= Styles.No_Count then N.Style.Count_Increment
+               elsif Tag = "ol" and then (for some F of E.Fields => F.URI = "" and then F.Name = "reversed") then -1
+               else 1);
+            Raw : constant String := (if Tag = "ol" then XML.Get (E, "start") else "");
+            Items : Natural := 0;
+            First_Value : Integer := 1;
+         begin
+            if Step < 0 then
+               for J in I + 1 .. E.Last loop
+                  if Result.Tree (J).Parent = I and then Result.Tree (J).Name = "li" then
+                     Items := Items + 1;
+                  end if;
+               end loop;
+               First_Value := Items;
+            end if;
+            if Raw'Length in 1 .. 9 and then (for all C of Raw (Raw'First + (if Raw (Raw'First) = '-' then 1 else 0)
+                                                     .. Raw'Last) => C in '0' .. '9')
+              and then Raw /= "-"
+            then
+               First_Value := Integer'Value (Raw);
+            end if;
+            N.Counter := First_Value - Step;
+            if N.Style.Count_Reset /= Styles.No_Count then
+               N.Counter := N.Style.Count_Reset;
+            end if;
+            if N.Style.Count_Set /= Styles.No_Count then
+               N.Counter := N.Style.Count_Set;
+            end if;
+         end Start_List;
+
+         --  An item's value: its value attribute, or its list's counter
+         --  stepped by its counter-increment (the list's step by default),
+         --  then its counter-set; the list's counter follows it.
+         procedure Count_Item (List_Node : Positive) is
+            Raw : constant String := XML.Get (E, "value");
+            Owner : Node renames Result.Info (List_Node);
+            Step : constant Integer :=
+              (if N.Style.Count_Increment /= Styles.No_Count then N.Style.Count_Increment
+               elsif Owner.Style.Count_Increment /= Styles.No_Count then Owner.Style.Count_Increment
+               elsif (for some F of Result.Tree (List_Node).Fields => F.URI = "" and then F.Name = "reversed") then -1
+               else 1);
+         begin
+            if Raw'Length in 1 .. 9 and then (for all C of Raw (Raw'First + (if Raw (Raw'First) = '-' then 1 else 0)
+                                                     .. Raw'Last) => C in '0' .. '9')
+              and then Raw /= "-"
+            then
+               N.Counter := Integer'Value (Raw);
+            else
+               N.Counter := Owner.Counter + Step;
+            end if;
+            if N.Style.Count_Set /= Styles.No_Count then
+               N.Counter := N.Style.Count_Set;
+            end if;
+            Owner.Counter := N.Counter;
+         end Count_Item;
       begin
          while Current /= E.Parent loop
             Close;
@@ -189,6 +250,9 @@ package body Books.Documents is
            or else (for some F of E.Fields => F.URI = "" and then F.Name = "hidden")
            or else N.Style.Display = Hidden;
          if not N.Suppressed then
+            if N.Kind = List then
+               Start_List;
+            end if;
             if N.Kind = Table then
                N.Table_Node := I;
                N.Column := 0;
@@ -198,6 +262,9 @@ package body Books.Documents is
             elsif Current /= 0 and then (Tag = "li" or else N.Kind = Cell) then
                Result.Info (Current).Children := Result.Info (Current).Children + 1;
                N.Ordinal := Result.Info (Current).Children;
+               if Tag = "li" then
+                  Count_Item (Current);
+               end if;
                if N.Kind = Cell and then N.Table_Node /= 0 and then Result.Info (Current).Kind = Row then
                   N.Span := Span_Of (E, "colspan", Max_Columns);
                   N.Column := Place_Cell (N.Table_Node, N.Span, Span_Of (E, "rowspan", 1_000));
