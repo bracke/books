@@ -53,6 +53,28 @@ Uninstall preflights every payload file against the original package, refuses ch
 or linked files, and retains unrelated files. User reading state remains private to
 the user configuration directory. An interrupted install can leave a partial tree.
 
+## macOS and Windows packages
+
+CI makes them on main, v* tags and manual runs, from the release build, with one
+command run from the repository root under `alr exec`:
+
+    alr exec -- ./tools/bin/package_installers macos-arm64|macos-x86_64|windows-x86_64 OUT [VERSION]
+
+It stages OUT/books-VERSION-PLATFORM: the program, stripped, with every library
+it loads that the system does not provide beside it (on Windows all but the
+Vulkan loader, which the graphics driver installs), and share/ with the licences.
+On macOS, Project_Tools.Packaging then writes books-VERSION-PLATFORM.dmg, holding
+Books.app with Homebrew's GLFW, Vulkan loader and MoltenVK, signed ad hoc. On
+Windows, Inno Setup compiles packaging/windows/books.iss into
+books-VERSION-windows-x86_64-setup.exe, which installs for one user or all, adds
+Books to the start menu and offers it for .epub files under "Open with" without
+taking the default from another reader. VERSION defaults to alire.toml's. Neither
+package is signed by a developer identity: Gatekeeper and SmartScreen warn.
+
+The .dmg declares no document types: Finder hands a file to an app as an Apple
+Event, which GLFW does not pass on, so Books would be listed for .epub files and
+then open none. That needs guikit to take the event first.
+
 ## Open qualifications
 
 - Archive indexing and shaping limits are documented in DEPENDENCIES.md.
@@ -60,6 +82,7 @@ the user configuration directory. An interrupted install can leave a partial tre
   are excluded from this documentation target. SPARK analysis uses books_proof.gpr
   to avoid foreign GLFW compiler switches. The proof scope is Books.Limits only.
 - Live presentation, input, screen-reader actions and launcher association require
-  a desktop session. Windows and macOS have no verified reader or installer here.
+  a desktop session. The macOS and Windows packages are built and their programs
+  checked to start (--version) in CI; neither has been installed and read with by hand.
 - Distribution still needs full dependency notice review and the remaining acceptance
   checks in TASK_STATUS.md.

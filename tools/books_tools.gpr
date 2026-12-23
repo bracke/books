@@ -6,7 +6,8 @@ with "config/books_tools_config.gpr";
 project Books_Tools is
    for Source_Dirs use ("src", "../tests/fixtures");
    for Main use ("check_all.adb", "release_check.adb", "release_report.adb", "make_fixture.adb",
-                 "probe_text.adb", "check_coverage.adb", "package_release.adb", "books_setup.adb");
+                 "probe_text.adb", "check_coverage.adb", "package_release.adb", "books_setup.adb",
+                 "package_installers.adb");
    for Object_Dir use "obj/" & Books_Tools_Config.Build_Profile;
    for Exec_Dir use "bin";
    package Linker renames Books.Linker;

@@ -12,7 +12,8 @@ on:
 # staged Linux package and a live smoke on Xvfb with Mesa's software Vulkan.
 # The screen-reader and desktop-association gates need a person and are not run.
 # The macOS and Windows jobs build Books and its tests natively and run the
-# suite and the windowless smokes; they package nothing and open no window.
+# suite and the windowless smokes, then, on main, tags and manual runs, make
+# the .dmg and the Windows installer. They open no window.
 
 jobs:
   linux:
@@ -165,6 +166,42 @@ jobs:
           ./bin/books --headless-smoke
           ./bin/books --check tests/fixtures/basic.epub
 
+      # The .dmg: Books.app with the libraries it loads, made from the release
+      # build by tools/bin/package_installers. Only on main, v* tags and
+      # manual runs.
+      - name: Build the tools
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books/tools
+        run: alr --non-interactive build
+      - name: Release build
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books
+        run: alr --non-interactive build --profiles=*=release
+      - name: Build the .dmg
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books
+        run: alr --non-interactive exec -- ./tools/bin/package_installers ${{ matrix.platform }} dist
+      - name: Upload the .dmg
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: books-${{ matrix.platform }}
+          path: books/dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+
   windows:
     name: Windows build
     runs-on: windows-latest
@@ -240,3 +277,45 @@ jobs:
           ./bin/books.exe --version
           ./bin/books.exe --headless-smoke
           ./bin/books.exe --check tests/fixtures/basic.epub
+
+      # The installer: Inno Setup, from packaging/windows/books.iss, which
+      # offers Books for .epub files. Only on main, v* tags and manual runs.
+      - name: Install Inno Setup
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        run: choco install innosetup --no-progress -y
+      - name: Build the tools
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books/tools
+        run: alr --non-interactive build
+      - name: Release build
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books
+        run: alr --non-interactive build --profiles=*=release
+      - name: Build the installer
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        working-directory: books
+        shell: bash
+        run: alr --non-interactive exec -- ./tools/bin/package_installers.exe windows-x86_64 dist
+      - name: Upload the installer
+        if: >-
+          github.event_name == 'workflow_dispatch'
+          || github.ref == 'refs/heads/main'
+          || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@v7
+        with:
+          name: books-windows-x86_64
+          path: books/dist/*.exe
+          if-no-files-found: error
+          compression-level: 0

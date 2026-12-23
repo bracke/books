@@ -4,3 +4,4 @@ obj/
 config/
 *.gcov
 alire.lock
+packaging/windows/books.ico

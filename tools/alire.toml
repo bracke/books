@@ -2,7 +2,7 @@ name = "books_tools"
 description = "Native reflowable EPUB reader"
 version = "0.1.0-dev"
 project-files = ["books_tools.gpr"]
-executables = ["check_all", "release_check", "release_report", "make_fixture", "probe_text", "check_coverage", "package_release", "books_setup"]
+executables = ["check_all", "release_check", "release_report", "make_fixture", "probe_text", "check_coverage", "package_release", "books_setup", "package_installers"]
 licenses = "MIT OR Apache-2.0 WITH LLVM-exception"
 
 [[depends-on]]

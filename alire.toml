@@ -3,6 +3,7 @@ description = "Native reflowable EPUB reader"
 version = "0.1.0-dev"
 project-files = ["books.gpr"]
 licenses = "MIT OR Apache-2.0 WITH LLVM-exception"
+website = "https://github.com/bracke/books"
 executables = ["books"]
 
 [[depends-on]]
