@@ -74,6 +74,7 @@ package Books.Reader is
       Queued : Boolean := False;
       Target_Options : Styles.Preferences;
       Target_Width, Target_Height : Positive := 1;
+      Target_Area : Natural := 0;
       Query : Ada.Strings.Unbounded.Unbounded_String;
       Backwards : Boolean := False;
       Search_Settings : Search.Options;
@@ -154,7 +155,9 @@ package Books.Reader is
                              Size : Positive; Publisher : Boolean);
    procedure Finish (S : in out Session; Font : in out Textrender.Renderer);
    procedure Open (S : in out Session; Path : String; Font : in out Textrender.Renderer; Width, Height : Positive);
-   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive);
+   --  Area is the page slot's whole width (Styles.Preferences.Area).
+   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive;
+                     Area : Natural := 0);
    procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command;
                       Defer : Boolean := False);
    procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;

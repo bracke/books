@@ -54,6 +54,7 @@ package Books.Documents is
       --  scaled to fit the page area.
       Fixed : Boolean := False;
       Page_Width, Page_Height : Positive := 1;
+      Area_Width : Positive := 1;  --  The slot width it is centred in.
       --  The chapter's share of Budgets.Documents, across every open tab:
       --  its vectors at capacity, its text and the strings of its tree.
       Reservation : Budgets.Lease;

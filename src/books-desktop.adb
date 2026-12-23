@@ -427,6 +427,7 @@ package body Books.Desktop is
                Work.Options.Scale := V.Scale;
                Work.Height := Height (V);
                Work.Options.Height := Height (V);
+               Work.Options.Area := Area_Width (V);
                Running := Tabs (I).Request;
                Work.Request := Running;
                Loader.Start (Work);
@@ -449,6 +450,7 @@ package body Books.Desktop is
          Active.Pending := Kind;
          Active.Target_Width := Width (V);
          Active.Target_Height := Height (V);
+         Active.Target_Area := Area_Width (V);
          Pump;
       end Queue_Operation;
 
@@ -476,8 +478,10 @@ package body Books.Desktop is
          if Active /= null and then not Active.Loading and then Active.Status = OK
            and then Active.Pending in Reader.Idle | Reader.Paginate
            and then V.Input not in Results_List | Page_Number
-           and then (Active.Options.Width /= Width (V) or else Active.Height /= Height (V))
-           and then (Active.Target_Width /= Width (V) or else Active.Target_Height /= Height (V))
+           and then (Active.Options.Width /= Width (V) or else Active.Height /= Height (V)
+                     or else Active.Options.Area /= Area_Width (V))
+           and then (Active.Target_Width /= Width (V) or else Active.Target_Height /= Height (V)
+                     or else Active.Target_Area /= Area_Width (V))
          then
             Queue_Operation (Reader.Paginate);
          elsif Active /= null and then not Active.Loading and then Active.Status = OK

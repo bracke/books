@@ -59,6 +59,9 @@ package Books.Rendering is
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
    function Width (V : View) return Positive;
    function Height (V : View) return Positive;
+   --  A page slot's whole width, which a fixed page fits into: Width
+   --  without the reading column's bound.
+   function Area_Width (V : View) return Positive;
    --  A length of the window's chrome (toolbar, tabs, panels, lists and
    --  status lines) at the display scale; N is in pixels at scale 1.
    function Px (V : View; N : Integer) return Integer is (Integer (Float (N) * V.Scale));

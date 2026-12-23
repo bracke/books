@@ -893,9 +893,10 @@ package body Books.Documents is
 
       --  A fixed page is styled at the scale that fits its viewport, from
       --  its viewport meta, else the package's rendition:viewport, else
-      --  the page area, into Options' width and height; at CSS's medium
+      --  the page area, into Options' area (or width) and height; at CSS's medium
       --  size and with the publisher's styles, as it was designed.
       procedure Fit_Page is
+         Area : constant Positive := (if Options.Area > 0 then Options.Area else Options.Width);
          Page_W, Page_H : Natural := 0;
       begin
          for E of Result.Tree loop
@@ -911,15 +912,16 @@ package body Books.Documents is
             Page_H := P.Viewport_Height;
          end if;
          if Page_W = 0 or else Page_H = 0 then
-            Page_W := Positive (Float'Max (1.0, Float (Options.Width) / Options.Scale));
+            Page_W := Positive (Float'Max (1.0, Float (Area) / Options.Scale));
             Page_H := Positive (Float'Max (1.0, Float (Options.Height) / Options.Scale));
          end if;
          declare
             Fit : constant Float := Float'Max
-              (0.01, Float'Min (8.0, Float'Min (Float (Options.Width) / Float (Page_W),
+              (0.01, Float'Min (8.0, Float'Min (Float (Area) / Float (Page_W),
                                               Float (Options.Height) / Float (Page_H))));
          begin
             Result.Fixed := True;
+            Result.Area_Width := Area;
             Result.Page_Width := Positive (Float'Max (1.0, Float'Rounding (Float (Page_W) * Fit)));
             Result.Page_Height := Positive (Float'Max (1.0, Float'Rounding (Float (Page_H) * Fit)));
             Styled := (Options with delta Width => Result.Page_Width, Height => Result.Page_Height,

@@ -104,6 +104,10 @@ package Books.Styles is
       --  The page's height, in device pixels: a fixed page is scaled to fit
       --  Width and Height.
       Height : Positive := 600;
+      --  The page slot's whole width, in device pixels, which a fixed page
+      --  fits into: Width without the reading column's bound; zero for
+      --  Width.
+      Area : Natural := 0;
       Base_Size : Positive range 8 .. 72 := 18;
       Publisher : Boolean := True;
       --  Device pixels per CSS pixel: absolute lengths, the base size and

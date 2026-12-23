@@ -314,12 +314,14 @@ package body Books.Reader is
       Finish (S, Font);
    end Open;
 
-   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive) is
+   procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive;
+                     Area : Natural := 0) is
       Old : constant Styles.Preferences := S.Options;
       H : constant Positive := S.Height;
    begin
-      if S.Status = OK and then (Width /= Old.Width or else Height /= H) then
+      if S.Status = OK and then (Width /= Old.Width or else Height /= H or else Area /= Old.Area) then
          S.Options.Width := Width;
+         S.Options.Area := Area;
          S.Options.Height := Height;
          S.Height := Height;
          Visit (S, Font, Here (S), Reload => True);
@@ -984,6 +986,7 @@ package body Books.Reader is
       Candidate.Height := S.Height;
       Candidate.Target_Width := S.Target_Width;
       Candidate.Target_Height := S.Target_Height;
+      Candidate.Target_Area := S.Target_Area;
       Candidate.Search_Settings := S.Search_Settings;
       Candidate.Query := S.Query;
       Candidate.Backwards := S.Backwards;
@@ -1005,6 +1008,7 @@ package body Books.Reader is
             Candidate.Options := Candidate.Target_Options;
             Candidate.Options.Width := Candidate.Target_Width;
             Candidate.Options.Height := Candidate.Target_Height;
+            Candidate.Options.Area := Candidate.Target_Area;
             Candidate.Height := Candidate.Target_Height;
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Count_Pages => Measure_Book (Candidate, Font);
@@ -1017,6 +1021,7 @@ package body Books.Reader is
          when Paginate =>
             Candidate.Options.Width := Candidate.Target_Width;
             Candidate.Options.Height := Candidate.Target_Height;
+            Candidate.Options.Area := Candidate.Target_Area;
             Candidate.Height := Candidate.Target_Height;
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Idle => null;

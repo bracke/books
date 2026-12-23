@@ -38,6 +38,14 @@ package body Books.Rendering is
    function Button_Width (V : View) return Positive is (Integer'Max (1, V.Width / (Tool'Pos (Tool'Last) + 1)));
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
+   function Area_Width (V : View) return Positive is
+     (Integer'Max (1, (V.Width - Sidebar (V) - 2 * V.Margin - (if Two (V) then 32 else 0))
+                      / (if Two (V) then 2 else 1)));
+   --  Where a fixed page's slot starts: the slot without the reading
+   --  column's bound, as wide as Area_Width.
+   function Area_Origin (V : View; RTL, Second : Boolean) return Natural is
+     (Sidebar (V) + (V.Width - Sidebar (V) - (if Two (V) then 2 * Area_Width (V) + 32 else Area_Width (V))) / 2
+      + (if Two (V) and then (RTL xor Second) then Area_Width (V) + 32 else 0));
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive) is
       Second : Boolean := False;
    begin
@@ -51,7 +59,7 @@ package body Books.Rendering is
             Y := Y - Float (Height (V));
          end if;
       end if;
-      X := X - Float (Origin (V, S.Pub.RTL, Second));
+      X := X - Float (if S.Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second));
       Page := S.Page + Boolean'Pos (Second);
    end Locate;
    --  The bundled face first, then the host's fallback chain for codepoints it
@@ -158,7 +166,8 @@ package body Books.Rendering is
          end if;
       end Box;
 
-      procedure Paint (C : Natural; X, Y, Scale : Float; Color : Render_Color; Column : Integer := -1) is
+      procedure Paint (C : Natural; X, Y, Scale : Float; Color : Render_Color; Column : Integer := -1;
+                       Column_Width : Natural := 0) is
          X0 : constant Float := X + M.Bearing_X * Scale;
          Y0 : constant Float := Y - M.Bearing_Y * Scale;
          X1 : constant Float := X0 + Float (M.W) * Scale;
@@ -170,7 +179,7 @@ package body Books.Rendering is
          if Column >= 0 then
             A := Trim (Float (Column) - X0);
             B := Trim (Float (Top (V)) - Y0);
-            D := Trim (X1 - Float (Column + Width (V)));
+            D := Trim (X1 - Float (Column + (if Column_Width > 0 then Column_Width else Width (V))));
             E := Trim (Y1 - Float (Top (V) + Height (V)));
          end if;
          if M.W > A + D and then M.H > B + E then
@@ -215,7 +224,10 @@ package body Books.Rendering is
       procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
                       Own : Boolean := True) is
          use type Styles.Display_Mode;
-         L : constant Natural := Origin (V, S.Pub.RTL, Second);
+         L : constant Natural :=
+           (if Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second));
+         --  The slot's width: the reading column's, or the whole slot's for a fixed page.
+         Slot : constant Positive := (if Doc.Fixed then Area_Width (V) else Width (V));
          Base : constant Integer := Top (V) + (if V.Display = Continuous then
                                            Boolean'Pos (Second) * Height (V) - V.Scroll else 0);
          --  A rectangle clipped to this page's column and text area: backgrounds,
@@ -224,7 +236,7 @@ package body Books.Rendering is
          procedure Fill (X, Y, W, H : Integer; Color : Render_Color) is
             X0 : constant Integer := Integer'Max (X, L);
             Y0 : constant Integer := Integer'Max (Y, Top (V));
-            X1 : constant Integer := Integer'Min (X + W, L + Width (V));
+            X1 : constant Integer := Integer'Min (X + W, L + Slot);
             Y1 : constant Integer := Integer'Min (Y + H, Top (V) + Height (V));
          begin
             if X1 > X0 and then Y1 > Y0 then
@@ -238,7 +250,7 @@ package body Books.Rendering is
             Skip : constant Natural := Integer'Min (P.Height - 1, (First - Y) * P.Height / H);
             Pixels : Shared.Bytes := P.Pixels;
          begin
-            if First >= Last or else X < L or else X >= L + Width (V) then
+            if First >= Last or else X < L or else X >= L + Slot then
                return;
             end if;
             if Skip > 0 then
@@ -251,7 +263,7 @@ package body Books.Rendering is
             end if;
             Icons.Append (Icon_Command'
               (X => X, Y => First, Size => W, Thumbnail_Width => P.Width, Thumbnail_Height => P.Height - Skip,
-               Thumbnail_Pixels => Pixels, Draw_Width => Integer'Min (W, L + Width (V) - X),
+               Thumbnail_Pixels => Pixels, Draw_Width => Integer'Min (W, L + Slot - X),
                Draw_Height => Y + H - First, Clip_Bottom => Last, others => <>));
          end Picture;
 
@@ -332,7 +344,7 @@ package body Books.Rendering is
             Y : constant Integer := Base + Integer (Row.Y);
             A : constant Integer := Integer'Max (Y, Top (V));
             B : constant Integer := Integer'Min (Y + Integer (Row.Height), Top (V) + Height (V));
-            W : constant Integer := Integer'Min (L + Width (V) - X, Integer (Row.Width));
+            W : constant Integer := Integer'Min (L + Slot - X, Integer (Row.Width));
             First : constant Boolean := Row.First <= N.First + 1;
             Edge_Top : constant Natural := Natural (Style.Border.Top);
             Edge_Right : constant Natural := Natural (Style.Border.Right);
@@ -351,7 +363,7 @@ package body Books.Rendering is
             end if;
             --  An inline box's left border on its first row, its right on its last.
             if Style.Display /= Styles.Block_Box and then Edge_Top + Edge_Right + Edge_Bottom + Edge_Left > 0
-              and then X >= L + Edge_Left and then X + W + Edge_Right <= L + Width (V)
+              and then X >= L + Edge_Left and then X + W + Edge_Right <= L + Slot
             then
                if First and then Edge_Left > 0 then
                   Stroke (X - Edge_Left, A, Edge_Left, B - A, Style, Styles.Left);
@@ -445,7 +457,7 @@ package body Books.Rendering is
                            A : constant Integer := Integer'Max (Y0, Top (V));
                            B : constant Integer := Integer'Min (Y1, Top (V) + Height (V));
                            X : constant Integer := L + Integer (D.X);
-                           W : constant Integer := Integer'Min (L + Width (V) - X, Integer (D.Width));
+                           W : constant Integer := Integer'Min (L + Slot - X, Integer (D.Width));
                         begin
                            if B > A and then W > 0 then
                               if Length (Style.Background) > 0 then
@@ -537,7 +549,7 @@ package body Books.Rendering is
                      if Doc.Pictures.Contains (G.Node) then
                         Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                  Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
-                     elsif X + G.Advance >= Float (L) and then X < Float (L + Width (V)) then
+                     elsif X + G.Advance >= Float (L) and then X < Float (L + Slot) then
                         if Link > 0 and then (I = Row.Start_Glyph or else
                           Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)
                         then
@@ -569,10 +581,10 @@ package body Books.Rendering is
                           Load_Document (G.Codepoint, (if Own then Face_Of else 0),
                                          G.Glyph_Index, Style.Italic, G.Font_Index)
                         then
-                           Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
+                           Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
                            if Style.Weight >= 600 and then Drawn_Bolder then
                               Paint (G.Codepoint, X + Style.Size / 28.0, Y,
-                                     Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
+                                     Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
                            end if;
                         end if;
                      end if;

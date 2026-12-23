@@ -469,6 +469,37 @@ begin
       Books.Reader.Resize (S, Font, 300, 400);
       Assert (S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 400 and then S.Flow.Rows (1).X = 0.0,
               "taller page area" & S.Doc.Page_Width'Image);
+      --  A fixed page fits the whole slot, not the reading column, and is
+      --  drawn and hit there; a reflowable chapter keeps the column.
+      declare
+         Wide : View := V;
+         X, Y : Float;
+         Unused : Positive;
+         Leftmost : Float := Float'Last;
+      begin
+         Wide.Width := 1200;
+         Wide.Height := 600;
+         Wide.Column := 320;
+         Wide.Display := Single;
+         Assert (Width (Wide) = 320 and then Area_Width (Wide) > 1000, "a slot wider than the column");
+         Books.Reader.Resize (S, Font, Width (Wide), Height (Wide), Area_Width (Wide));
+         Assert (S.Doc.Page_Height = Height (Wide) and then S.Doc.Page_Width > 320
+                 and then Near (S.Flow.Rows (1).X, Float (Area_Width (Wide) - S.Doc.Page_Width) / 2.0),
+                 "fitted to the slot" & S.Doc.Page_Width'Image);
+         Draw (S'Access, Wide, Font, Frame);
+         for I in 1 .. Frame.Vertices.Last_Index loop
+            if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Icon_Atlas) then
+               --  Vertices are in normalized device coordinates.
+               Leftmost := Float'Min (Leftmost, (Frame.Vertices (I).X + 1.0) / 2.0 * Float (Frame.Width));
+            end if;
+         end loop;
+         X := Float (Sidebar (Wide) + Wide.Margin) + S.Flow.Rows (1).X + 1.0;
+         Y := Float (Top (Wide)) + 1.0;
+         Locate (Wide, S, X, Y, Unused);
+         Assert (abs (Leftmost - (Float (Sidebar (Wide) + Wide.Margin) + S.Flow.Rows (1).X)) <= 1.0
+                 and then abs (X - (S.Flow.Rows (1).X + 1.0)) <= 1.0,
+                 "drawn and hit in the slot" & Leftmost'Image & X'Image);
+      end;
       --  The package's viewport, then the page area, for a page without one.
       Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>"
                                         & "<meta property='rendition:viewport'>width=300, height=200</meta>", "", ""));

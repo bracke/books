@@ -2298,13 +2298,14 @@ package body Books.Layout is
          return;
       end if;
       --  A fixed page: laid out at its own size, clipped to that one page,
-      --  and centred in the page area.
+      --  and centred in its slot (Doc.Area_Width) and the page height.
       Reflow_Page (Doc, Font, Doc.Page_Width, Doc.Page_Height, Stop, Result, Status);
       if Status /= OK then
          return;
       end if;
       declare
-         DX : constant Float := Float'Max (0.0, Float (Width - Integer'Min (Width, Doc.Page_Width)) / 2.0);
+         DX : constant Float := Float'Max (0.0, Float (Doc.Area_Width - Integer'Min (Doc.Area_Width, Doc.Page_Width))
+                                         / 2.0);
          DY : constant Float := Float'Max (0.0, Float (Height - Integer'Min (Height, Doc.Page_Height)) / 2.0);
          Kept, Last_Glyph : Natural := 0;
       begin
