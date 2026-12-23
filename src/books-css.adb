@@ -1961,6 +1961,58 @@ package body Books.CSS is
             Warn;
       end Unicode_Range;
 
+      --  List with each url() of a content value resolved against Base, the
+      --  style sheet's, to a publication path after a NUL; a reference out
+      --  of the publication generates nothing.
+      function Resolve_Images (List : Declarations.Vector; Base : String) return Declarations.Vector is
+         Hex_Digits : constant String := "0123456789ABCDEF";
+         Result : Declarations.Vector := List;
+      begin
+         for D of Result loop
+            if D.Key = Content_P and then Fixed.Index (To_String (D.Value), "url(") /= 0 then
+               declare
+                  V : constant String := To_String (D.Value);
+                  Out_Value : Unbounded_String;
+                  I : Positive := V'First;
+               begin
+                  while I <= V'Last loop
+                     declare
+                        At_Url : constant Natural := Fixed.Index (V (I .. V'Last), "url(");
+                        Close : constant Positive := (if At_Url = 0 then V'Last + 1 else Find (V, At_Url + 4, ")"));
+                     begin
+                        if At_Url = 0 or else Close > V'Last then
+                           Append (Out_Value, V (I .. V'Last));
+                           exit;
+                        end if;
+                        Append (Out_Value, V (I .. At_Url - 1));
+                        declare
+                           Target : constant URIs.Target :=
+                             URIs.Resolve (Base, Unescape (Unquote (Trim (V (At_Url + 4 .. Close - 1)))));
+                        begin
+                           if Target.Valid then
+                              --  Percent-encoded, so no space splits it.
+                              Append (Out_Value, "url(" & ASCII.NUL);
+                              for C of To_String (Target.Path) loop
+                                 if C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '/' | '.' | '-' | '_' | '~' then
+                                    Append (Out_Value, C);
+                                 else
+                                    Append (Out_Value, '%' & Hex_Digits (Character'Pos (C) / 16 + 1)
+                                            & Hex_Digits (Character'Pos (C) mod 16 + 1));
+                                 end if;
+                              end loop;
+                              Append (Out_Value, ")");
+                           end if;
+                        end;
+                        I := Close + 1;
+                     end;
+                  end loop;
+                  D.Value := Out_Value;
+               end;
+            end if;
+         end loop;
+         return Result;
+      end Resolve_Images;
+
       procedure Font_Face (S, Base : String) is
          Face : Embedded.Descriptor;
          I : Positive := S'First;
@@ -2164,7 +2216,7 @@ package body Books.CSS is
                      if Data.Last_Index >= 2_048 then
                         raise Limit;
                      end if;
-                     Data.Append (Parse_List (S (J + 1 .. K - 1)));
+                     Data.Append (Resolve_Images (Parse_List (S (J + 1 .. K - 1)), Base));
                      A := I;
                      while A < J loop
                         B := Find (S (A .. J - 1), A, ",");
@@ -2450,8 +2502,11 @@ package body Books.CSS is
                   Quote_Depth := Quote_Depth + 1;
                elsif Item = "no-close-quote" then
                   Quote_Depth := Natural'Max (0, Quote_Depth - 1);
+               elsif Name = "url" and then Inner'Length > 1 and then Inner (Inner'First) = ASCII.NUL then
+                  --  An image of the publication, its path between NULs.
+                  Append (Text, ASCII.NUL & Inner (Inner'First + 1 .. Inner'Last) & ASCII.NUL);
                end if;
-               --  url(), images and unknown values generate nothing.
+               --  Other images and unknown values generate nothing.
                I := Stop_At + 1;
             end;
             if Length (Text) > 4_096 then
@@ -2590,6 +2645,20 @@ package body Books.CSS is
                               end if;
                               if P.Content /= "" then
                                  Generate (To_String (P.Content), E, P, Text, Shown);
+                                 --  A marker shows text only.
+                                 declare
+                                    Plain : Unbounded_String;
+                                    Inside : Boolean := False;
+                                 begin
+                                    for Ch of To_String (Text) loop
+                                       if Ch = ASCII.NUL then
+                                          Inside := not Inside;
+                                       elsif not Inside then
+                                          Append (Plain, Ch);
+                                       end if;
+                                    end loop;
+                                    Text := Plain;
+                                 end;
                                  Own.Marker_Set := True;
                                  Own.Marker_Content := (if Shown then Text else Null_Unbounded_String);
                               end if;

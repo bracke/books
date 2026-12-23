@@ -90,6 +90,24 @@ begin
            and then Font.Atlas_Width * (Font.Atlas_Height + Books.Embedded.Height) <= Guikit.Draw.Max_Atlas_Bytes,
            "combined atlas within the upload limit");
    Check (PNG, "image/png", True);
+   --  An image in generated content is drawn like the book's own: resolved
+   --  against the style sheet, and only inside the publication.
+   declare
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='image/png'/><item id='css' href='theme.css' media-type='text/css'/>");
+      Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head>"
+        & "<link rel='stylesheet' href='theme.css'/></head><body><p class='o'>text</p></body></html>";
+   begin
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => OPF, Chapter_XML => Doc, Picture => PNG,
+         CSS => "p.o::after {content:' see' url('image') url(../../escape.png) ' end'}"));
+      Books.Reader.Open (S, File, Font, 80, 320);
+      Assert (S.Status = OK and then Natural (S.Doc.Pictures.Length) = 1
+              and then Index (S.Doc.Visible, "text see") /= 0 and then Index (S.Doc.Visible, "end") /= 0
+              and then Index (S.Doc.Visible, "escape") = 0, "generated image " & To_String (S.Doc.Visible));
+      Draw (S'Access, V, Font, Frame);
+      Assert (Frame.Icon_Quad_Count = 1, "generated image drawn");
+   end;
    Check (GIF, "image/gif", True, Small => True);
    Check (JPEG, "image/jpeg", True, Small => True);
    Check (JPEG (1 .. 35), "image/jpeg", False);

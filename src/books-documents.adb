@@ -210,22 +210,83 @@ package body Books.Documents is
             Sheet.Append (Style);
          end Add;
 
-         --  A generated element and its text, a child of Parent.
+         --  Path, a percent-encoded publication path, as a reference from the chapter.
+         function From_Chapter (Path : String) return String is
+            Chapter : constant String := To_String (Result.Path);
+            Common : Natural := 0;  --  The length of their common folders.
+            Result_Ref : Unbounded_String;
+         begin
+            for K in 1 .. Natural'Min (Chapter'Length, Path'Length) loop
+               exit when Chapter (Chapter'First + K - 1) /= Path (Path'First + K - 1);
+               if Path (Path'First + K - 1) = '/' then
+                  Common := K;
+               end if;
+            end loop;
+            for K in Chapter'First + Common .. Chapter'Last loop
+               if Chapter (K) = '/' then
+                  Append (Result_Ref, "../");
+               end if;
+            end loop;
+            for C of Path (Path'First + Common .. Path'Last) loop
+               if C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '/' | '.' | '-' | '_' | '~' | '%' then
+                  Append (Result_Ref, C);
+               else
+                  declare
+                     Hex : constant String := "0123456789ABCDEF";
+                  begin
+                     Append (Result_Ref, '%' & Hex (Character'Pos (C) / 16 + 1) & Hex (Character'Pos (C) mod 16 + 1));
+                  end;
+               end if;
+            end loop;
+            return To_String (Result_Ref);
+         end From_Chapter;
+
+         --  A generated element and its content, a child of Parent: text, and
+         --  images, their publication paths between NULs.
          procedure Add_Box (Parent : Positive; Name, Content : String; Style : Styles.Computed) is
             E : XML.Element;
+            Box : Positive;
+            I : Positive := Content'First;
+            J : Natural;
          begin
             E.Parent := Parent;
             E.Name := To_Unbounded_String (Name);
             E.URI := To_Unbounded_String (HTML);
             E.Offset := Result.Tree (Parent).Offset;
             Add (E, Style);
-            if Content /= "" then
-               E.Parent := Result.Tree.Last_Index;
-               E.Is_Text := True;
-               E.Name := Null_Unbounded_String;
-               E.Content := To_Unbounded_String (Content);
-               Add (E, Styles.Defaults (Text_Element, Style));
-            end if;
+            Box := Result.Tree.Last_Index;
+            while I <= Content'Last loop
+               J := Ada.Strings.Fixed.Index (Content (I .. Content'Last), "" & ASCII.NUL);
+               if J /= I then
+                  declare
+                     Child : XML.Element;
+                     Last : constant Natural := (if J = 0 then Content'Last else J - 1);
+                  begin
+                     Child.Parent := Box;
+                     Child.Offset := E.Offset;
+                     Child.Is_Text := True;
+                     Child.Content := To_Unbounded_String (Content (I .. Last));
+                     Add (Child, Styles.Defaults (Text_Element, Style));
+                  end;
+               end if;
+               exit when J = 0;
+               declare
+                  Close : constant Natural := Ada.Strings.Fixed.Index (Content (J + 1 .. Content'Last), "" & ASCII.NUL);
+                  Child : XML.Element;
+               begin
+                  exit when Close = 0;
+                  Child.Parent := Box;
+                  Child.Offset := E.Offset;
+                  Child.Name := To_Unbounded_String ("img");
+                  Child.URI := To_Unbounded_String (HTML);
+                  Child.Fields.Append (XML.Attribute'(Name => To_Unbounded_String ("src"), URI => Null_Unbounded_String,
+                                        Value => To_Unbounded_String (From_Chapter (Content (J + 1 .. Close - 1)))));
+                  Child.Fields.Append (XML.Attribute'(Name => To_Unbounded_String ("alt"), URI => Null_Unbounded_String,
+                                        Value => Null_Unbounded_String));
+                  Add (Child, Styles.Defaults (Child, Style));
+                  I := Close + 1;
+               end;
+            end loop;
          end Add_Box;
 
          --  The first text of K's subtree that is not only white space.
