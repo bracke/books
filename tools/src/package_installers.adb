@@ -3,6 +3,7 @@ with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Exceptions;
 with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
 with Ada.Strings.Unbounded;
 with Ada.Text_IO;
 with Books_Config;
@@ -56,8 +57,11 @@ procedure Package_Installers is
       Write_Raw_File (Path, String'[for B of Bytes => Character'Val (B)]);
    end Write_Bytes;
 
+   --  Text without the white space around it, line ends included: a
+   --  command's output ends with one.
+   Blank : constant Ada.Strings.Maps.Character_Set := Ada.Strings.Maps.To_Set (" " & ASCII.HT & ASCII.LF & ASCII.CR);
    function Trimmed (Text : String) return String is
-     (Ada.Strings.Fixed.Trim (Text, Ada.Strings.Both));
+     (Ada.Strings.Fixed.Trim (Text, Blank, Blank));
 
    function Starts (Text, Prefix : String) return Boolean is
      (Text'Length >= Prefix'Length and then Text (Text'First .. Text'First + Prefix'Length - 1) = Prefix);
