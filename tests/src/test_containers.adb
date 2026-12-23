@@ -69,6 +69,17 @@ begin
    Open (Fixtures.Wrong_Method, Unsupported_Method);
    Open (Fixtures.Many, Too_Large);
    Open (Fixtures.Long_Names, Too_Large);
+   --  A zipped Apple Books package: everything inside one folder, mimetype
+   --  after other entries. Its folder is the root; with a stray entry outside
+   --  the folder it is no EPUB.
+   Open (Fixtures.Wrapped);
+   Assert (Contains (Book, "mimetype") and then Contains (Book, "book.opf")
+           and then not Contains (Book, "A Book Title Longer Than Its Neighbours.epub/book.opf")
+           and then Read (Book, "one.xhtml", Stop).Status = OK, "wrapped package read from its folder");
+   Open (Fixtures.Wrapped_Stray, Invalid_Mimetype);
+   Open (Fixtures.Wrapped_Calibre);
+   Assert (Contains (Book, "book.opf") and then not Contains (Book, "META-INF/calibre_bookmarks.txt"),
+           "files added beside the folder are left out");
    --  Every open book's index shares one budget: a book is refused when
    --  others hold the rest, and its share goes when it closes.
    declare

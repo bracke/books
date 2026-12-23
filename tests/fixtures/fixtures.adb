@@ -36,7 +36,11 @@ package body Fixtures is
       Encryption : String := "") return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
-      procedure Add (Name, Text : String; Deflate : Boolean := False) is
+      procedure Add (Entry_Name, Text : String; Deflate : Boolean := False; Outside : Boolean := False) is
+         Name : constant String :=
+           (if Kind in Wrapped | Wrapped_Stray | Wrapped_Calibre and then not Outside
+            then "A Book Title Longer Than Its Neighbours.epub/" & Entry_Name
+            else Entry_Name);
          Payload : constant String := (if Deflate then Compressed (Text) else Text);
          Offset : constant Number := Number (Length (Content));
          Flag : constant Number :=
@@ -63,6 +67,19 @@ package body Fixtures is
          Count := Count + 1;
       end Add;
    begin
+      if Kind in Wrapped | Wrapped_Stray | Wrapped_Calibre then
+         Add ("", "");
+         Add ("META-INF/", "");
+      end if;
+      if Kind = Wrapped_Stray then
+         Add ("stray.txt", "outside", Outside => True);
+      end if;
+      if Kind = Wrapped_Calibre then
+         Add ("META-INF/calibre_bookmarks.txt", "bookmarks", Outside => True);
+      end if;
+      if Kind in Wrapped | Wrapped_Stray | Wrapped_Calibre then
+         Add ("before.txt", "an entry before mimetype");
+      end if;
       Add ("mimetype", (if Kind = Bad_Mime then "text/plain"
                         elsif Kind = Long_Mime then "application/epub+zip!" else "application/epub+zip"),
            Kind = Deflated_Mime);

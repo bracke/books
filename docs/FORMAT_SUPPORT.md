@@ -4,7 +4,7 @@ The executable checks packages and displays a subset of reflowable EPUB. It make
 
 | Input | Current behavior |
 |---|---|
-| OCF | Requires an uncompressed mimetype with data at offset 38 and the exact 20 bytes application/epub+zip. Requires META-INF/container.xml. |
+| OCF | Requires an uncompressed mimetype with data at offset 38 and the exact 20 bytes application/epub+zip. Requires META-INF/container.xml. A zipped Apple Books package, every entry inside one <title>.epub/ folder that holds an uncompressed mimetype and no mimetype at the root, opens with that folder as the root, its mimetype anywhere in the archive; entries a tool such as Calibre adds under a root META-INF/ are left out, and any other entry outside the folder rejects it. |
 | ZIP | Stored and raw DEFLATE, signed data descriptors and ZIP64 end records tested. Checks CRC and expanded length when reading a resource. |
 | Container | Tries up to 16 OPF candidates in listed order. Reports other candidates in the model. |
 | XML | UTF-8 and BOM-marked UTF-16LE/BE, namespace bindings, ASCII qualified names, comments, CDATA, predefined and numeric entities. Allows plain HTML and the exact XHTML 1.1 and NCX 2005-1 declarations as inert syntax. Rejects entity declarations. No schema validation, full XML declaration validation, or general XML name support. |

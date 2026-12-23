@@ -1,7 +1,11 @@
 package Fixtures is
    type Variant is (Basic, Descriptor, Zip64, Bad_CRC, Truncated, Duplicate, Unsafe, Encrypted,
                     Bad_Offset, Oversized, Bad_Mime, Bad_Size, DRM, No_Container,
-                    Wrong_Method, Many, Long_Mime, Deflated_Mime, Long_Names);
+                    Wrong_Method, Many, Long_Mime, Deflated_Mime, Long_Names,
+                    --  The book's files inside one <title>.epub/ folder, as a zipped
+                    --  Apple Books package; then with a stray entry outside it,
+                    --  and with the bookmarks file Calibre adds outside it.
+                    Wrapped, Wrapped_Stray, Wrapped_Calibre);
    Chapter : constant String :=
      "<html xmlns=""http://www.w3.org/1999/xhtml""><head><title>One</title></head>"
      & "<body><h1 id=""one"">One</h1><p>Hello, reader.</p></body></html>";

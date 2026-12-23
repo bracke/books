@@ -152,5 +152,13 @@ begin
    Assert (Doc.Tree.Is_Empty, "no partial tree");
    Load (Book, P, 2, Stop, Doc, Status);
    Assert (Status = Missing, "absent occurrence");
+   --  A zipped Apple Books package reads as the book in its folder.
+   Fixtures.Write (File, Fixtures.Build (Fixtures.Wrapped));
+   Books.Containers.Open (Book, File, Stop, Status);
+   Assert (Status = OK, "wrapped package opens");
+   Books.Publications.Load (Book, Stop, P, Status);
+   Assert (Status = OK, "wrapped package's OPF");
+   Load (Book, P, 1, Stop, Doc, Status);
+   Assert (Status = OK and then Index (Doc.Visible, "Hello, reader.") > 0, "wrapped package's chapter");
    Ada.Directories.Delete_File (File);
 end Test_Documents;

@@ -1,5 +1,6 @@
 with Hostkit.Fs;
 with Ada.Directories;
+with Ada.Strings.Fixed;
 with Ada.Streams.Stream_IO;
 with Books.URIs;
 with Archive.Archives.Readers.Zip;
@@ -154,6 +155,10 @@ package body Books.Containers is
       when Storage_Error => return (Status => Too_Large);
    end Read;
 
+   function Inside (Item : Archive_Entry; Folder : String) return Boolean is
+     (Length (Item.Original_Path) >= Folder'Length
+      and then Slice (Item.Original_Path, 1, Folder'Length) = Folder);
+
    function Build_Index (Book : in out Source; Path : String; Stop : Jobs.Cancellation) return Code is
       function Cancelled return Boolean is (Stop.Requested);
       Total : Size := 0;
@@ -173,41 +178,66 @@ package body Books.Containers is
          elsif Result.Status /= Results.Ok or else Result.Entries.Is_Empty then
             return Invalid_Zip;
          end if;
-         for Item of Result.Entries loop
-            declare
-               Name : constant String := To_String (Item.Original_Path);
-               Cost : constant Size := Index_Entry + 2 * Name'Length + Size (Length (Item.Format_Metadata));
-            begin
-               if Stop.Requested then
-                  return Stopped;
-               elsif not URIs.Safe (Name) then
-                  return Invalid_Path;
-               elsif Book.Index.Contains (Name) then
-                  return Duplicate_Name;
-               elsif Item.Encryption /= Not_Encrypted then
-                  return Encrypted;
-               elsif Item.Method not in Zip_Stored | Zip_Deflate then
-                  return Unsupported_Method;
-               elsif not Item.Uncompressed.Present or else not Item.Compressed.Present
-                 or else not Item.Data_Offset.Present or else not Item.CRC32.Present
-                 or else (Item.Method = Zip_Stored and then Item.Compressed.Value /= Item.Uncompressed.Value)
-               then
-                  return Invalid_Zip;
-               elsif Item.Uncompressed.Value > Archive.Types.Uncompressed_Size (Max_Resource)
-                 or else not Fits (Total, Size (Item.Uncompressed.Value), Max_Expanded)
-                 or else not Fits (Resident, Cost, Max_Index)
-               then
-                  return Too_Large;
-               elsif Name = "mimetype" and then (Item.Method /= Zip_Stored or else Item.Data_Offset.Value /= 38) then
-                  return Invalid_Mimetype;
-               end if;
-               Total := Total + Size (Item.Uncompressed.Value);
-               Resident := Resident + Cost;
-               --  Keep only what reading needs; comments and display fields go.
-               Book.Index.Insert (Name, (Item with delta Display_Name | Comment | Owner_Name | Group_Name
-                                         | Permissions | Modified_Time | Link_Target => Null_Unbounded_String));
-            end;
-         end loop;
+         declare
+            --  A zipped Apple Books package holds the book's files in one
+            --  <title>.epub/ folder, mimetype anywhere: with no mimetype at the
+            --  root and every entry inside that folder, it is the root. Files a
+            --  tool such as Calibre adds under a root META-INF/ are left out.
+            First : constant String := To_String (Result.Entries.First_Element.Original_Path);
+            Slash : constant Natural := Ada.Strings.Fixed.Index (First, "/");
+            Top : constant String := (if Slash = 0 then "" else First (First'First .. Slash));
+            Wrapped : constant Boolean := Top'Length > 6
+              and then Top (Top'Last - 5 .. Top'Last) = ".epub/"
+              and then not (for some Item of Result.Entries => Item.Original_Path = "mimetype")
+              and then (for some Item of Result.Entries => Item.Original_Path = Top & "mimetype")
+              and then (for all Item of Result.Entries => Inside (Item, Top) or else Inside (Item, "META-INF/"));
+            Skip : constant Natural := (if Wrapped then Top'Length else 0);
+         begin
+            for Item of Result.Entries loop
+               declare
+                  Name : constant String :=
+                    (if Wrapped and then not Inside (Item, Top) then ""
+                     else Slice (Item.Original_Path, Skip + 1, Length (Item.Original_Path)));
+                  Cost : constant Size := Index_Entry + 2 * Name'Length + Size (Length (Item.Format_Metadata));
+               begin
+                  if Name = "" or else (Wrapped and then not Inside (Item, Top)) then
+                     --  The wrapping folder's own entry, or one outside it.
+                     goto Next;
+                  end if;
+                  if Stop.Requested then
+                     return Stopped;
+                  elsif not URIs.Safe (Name) then
+                     return Invalid_Path;
+                  elsif Book.Index.Contains (Name) then
+                     return Duplicate_Name;
+                  elsif Item.Encryption /= Not_Encrypted then
+                     return Encrypted;
+                  elsif Item.Method not in Zip_Stored | Zip_Deflate then
+                     return Unsupported_Method;
+                  elsif not Item.Uncompressed.Present or else not Item.Compressed.Present
+                    or else not Item.Data_Offset.Present or else not Item.CRC32.Present
+                    or else (Item.Method = Zip_Stored and then Item.Compressed.Value /= Item.Uncompressed.Value)
+                  then
+                     return Invalid_Zip;
+                  elsif Item.Uncompressed.Value > Archive.Types.Uncompressed_Size (Max_Resource)
+                    or else not Fits (Total, Size (Item.Uncompressed.Value), Max_Expanded)
+                    or else not Fits (Resident, Cost, Max_Index)
+                  then
+                     return Too_Large;
+                  elsif Name = "mimetype" and then (Item.Method /= Zip_Stored
+                                                    or else (not Wrapped and then Item.Data_Offset.Value /= 38))
+                  then
+                     return Invalid_Mimetype;
+                  end if;
+                  Total := Total + Size (Item.Uncompressed.Value);
+                  Resident := Resident + Cost;
+                  --  Keep only what reading needs; comments and display fields go.
+                  Book.Index.Insert (Name, (Item with delta Display_Name | Comment | Owner_Name | Group_Name
+                                            | Permissions | Modified_Time | Link_Target => Null_Unbounded_String));
+               end;
+               <<Next>>
+            end loop;
+         end;
       end;
       if not Budgets.Reserve (Book.Reservation, Budgets.Indexes, Resident) then
          return Too_Large;
