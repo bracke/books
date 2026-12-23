@@ -40,7 +40,8 @@ package Books.Publications is
    function Is_Font (Media_Type : String) return Boolean is
      (Media_Type in "font/ttf" | "font/otf" | "font/sfnt" | "application/vnd.ms-opentype" | "application/font-sfnt"
         | "application/x-font-ttf" | "application/x-font-truetype" | "application/x-font-otf"
-        | "application/x-font-opentype");
+        | "application/x-font-opentype" | "font/woff" | "font/woff2" | "application/font-woff"
+        | "application/font-woff2" | "application/x-font-woff");
 
    --  Undo the obfuscation the manifest records for the resource at Path:
    --  XOR the first 1040 bytes with the SHA-1 of the unique identifier less

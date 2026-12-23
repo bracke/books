@@ -100,18 +100,22 @@ begin
    declare
       OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
         "<item id='face' href='image' media-type='font/ttf'/>");
-      procedure Typeface (URI, Data : String; Valid : Boolean; Encryption : String := "") is
+      procedure Typeface (URI, Data : String; Valid : Boolean; Encryption : String := "";
+                          Media : String := "font/ttf") is
+         Package_XML : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+           "<item id='face' href='image' media-type='" & Media & "'/>");
          Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
            & "@font-face{font-family:'Example';font-weight:bold;font-style:normal;src:url('" & URI & "') "
            & "format('truetype')}p{font-family:'Example', serif;font-weight:700}</style></head>"
            & "<body><p>Wi AVA&#x301; Wi&#x10FFFD;</p><p style='font-weight:400'>plain</p></body></html>";
       begin
-         Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data,
+         Fixtures.Write (File, Fixtures.Build (Package_XML => Package_XML, Chapter_XML => Doc, Picture => Data,
                                                Encryption => Encryption));
          Books.Reader.Open (S, File, Font, 450, 320);
          Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 2, "font flow " & S.Status'Image);
          Draw (S'Access, V, Font, Frame);
-         Assert ((Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height) = Valid, "font submission " & URI);
+         Assert ((Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height) = Valid,
+                 "font submission " & URI & " " & Media);
          if Valid then
             Assert (S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, Character'Pos ('W')))
                     and then S.Flow.Items (1).Advance > S.Flow.Items (2).Advance
@@ -153,6 +157,62 @@ begin
          end loop;
          Typeface ("image", Hidden, True, Fixtures.Encryption_XML ("image", "http://www.idpf.org/2008/embedding"));
          Typeface ("image", Hidden, False);
+      end;
+      --  The same face packed as WOFF, its tables stored, and as WOFF2, its
+      --  tables in one uncompressed Brotli meta-block with null transforms.
+      declare
+         Plain : constant String := To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf"));
+         Count : constant Natural := Character'Pos (Plain (Plain'First + 4)) * 256
+           + Character'Pos (Plain (Plain'First + 5));
+         function Big (Value, Width : Natural) return String is
+           (if Width = 0 then "" else Big (Value / 256, Width - 1) & Character'Val (Value mod 256));
+         function At_32 (Offset : Natural) return Natural is
+           (Character'Pos (Plain (Plain'First + Offset)) * 16#100_0000#
+            + Character'Pos (Plain (Plain'First + Offset + 1)) * 16#1_0000#
+            + Character'Pos (Plain (Plain'First + Offset + 2)) * 256
+            + Character'Pos (Plain (Plain'First + Offset + 3)));
+         function Name (I : Natural) return String is (Plain (Plain'First + 12 + 16 * I .. Plain'First + 15 + 16 * I));
+         function Table (I : Natural) return String is
+           (Plain (Plain'First + At_32 (20 + 16 * I) .. Plain'First + At_32 (20 + 16 * I) + At_32 (24 + 16 * I) - 1));
+         function Pad (S : String) return String is (S & (1 .. (4 - S'Length mod 4) mod 4 => Character'Val (0)));
+         function Tables (I : Natural) return String is (if I = Count then "" else Pad (Table (I)) & Tables (I + 1));
+         function Directory (I, Offset : Natural) return String is
+           (if I = Count then ""
+            else Name (I) & Big (Offset, 4) & Big (Table (I)'Length, 4) & Big (Table (I)'Length, 4)
+                 & Plain (Plain'First + 16 + 16 * I .. Plain'First + 19 + 16 * I)
+                 & Directory (I + 1, Offset + Pad (Table (I))'Length));
+         function High (Value : Natural) return String is
+           (if Value < 128 then [1 => Character'Val (128 + Value)]
+            else High (Value / 128) & Character'Val (128 + Value mod 128));
+         function Base_128 (Value : Natural) return String is
+           (if Value < 128 then [1 => Character'Val (Value)]
+            else High (Value / 128) & Character'Val (Value mod 128));
+         function Entries (I : Natural) return String is
+           (if I = Count then ""
+            else Character'Val (if Name (I) in "glyf" | "loca" then 255 else 63) & Name (I)
+                 & Base_128 (Table (I)'Length) & Entries (I + 1));
+         function Joined (I : Natural) return String is (if I = Count then "" else Table (I) & Joined (I + 1));
+         Stream : constant String := Joined (0);
+         --  WBITS 16; a meta-block, not last and uncompressed, whose length
+         --  takes five nibbles (the face is under 1 MiB); then an empty last
+         --  meta-block.
+         Header_Bits : constant Natural := 1 * 2 ** 2 + (Stream'Length - 1) * 2 ** 4 + 2 ** 24;
+         Brotli : constant String :=
+           Big (Header_Bits mod 256, 1) & Big (Header_Bits / 256 mod 256, 1)
+           & Big (Header_Bits / 65_536 mod 256, 1) & Big (Header_Bits / 16#100_0000#, 1)
+           & Stream & Character'Val (3);
+         WOFF : constant String :=
+           "wOFF" & Big (16#0001_0000#, 4) & Big (44 + 20 * Count + Tables (0)'Length, 4) & Big (Count, 2)
+           & Big (0, 6) & Big (1, 2) & Big (0, 22) & Directory (0, 44 + 20 * Count) & Tables (0);
+         Packed_Entries : constant String := Entries (0);
+         WOFF2 : constant String :=
+           "wOF2" & Big (16#0001_0000#, 4) & Big (48 + Packed_Entries'Length + Brotli'Length, 4) & Big (Count, 2)
+           & Big (0, 6) & Big (Brotli'Length, 4) & Big (1, 2) & Big (0, 22) & Packed_Entries & Brotli;
+      begin
+         Assert (Stream'Length in 2 ** 16 + 1 .. 2 ** 20, "five length nibbles");
+         Typeface ("image", WOFF, True, Media => "font/woff");
+         Typeface ("image", WOFF2, True, Media => "font/woff2");
+         Typeface ("image", WOFF2 (1 .. WOFF2'Length - 100), False, Media => "font/woff2");
       end;
       Typeface ("image", "not a valid font file", False);
       Typeface ("https://example.org/font", "ignored", False);

@@ -22,7 +22,8 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   simple tables contribute logical text. Left-to-right rows use a grid of equal columns when their cells fit: colspan widens a cell over several columns and rowspan keeps its column taken in the rows below, whose cells move past it. Rows that do not fit wrap as text. Local PNG, JPEG, GIF and SVG use Imagelib with alt fallback.
 - A bounded subset of embedded, linked and inline CSS controls sizes, line spacing,
   alignment, margins, indentation, whitespace, page breaks and decorations. The first named family can use a local
-  unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
+  TTF, OTF, WOFF or WOFF2 face, unpacked through Shaping.Web_Fonts to at most 16 MiB; one that cannot be unpacked
+  counts as unsupported and its text uses the reader font. Missing glyphs revert to the reader font.
 - The reader font is the bundled DejaVu Sans. A codepoint it lacks is drawn from the host's
   fallback chain as Guikit lists it (monospace and proportional symbol faces, CJK, broad
   international faces, Hebrew, Arabic, the Noto faces of the Indic scripts, Sinhala, Thai,
@@ -89,12 +90,12 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 | Lengths | px, pt at 96 dpi, em relative to the computed size or parent for font-size, rem relative to the reader base size, percentages of the reader column for boxes and of parent size for font-size. Unitless line-height is a multiplier. |
 | Typography | Size, line-height, italic, alignment, indent, direction, whitespace, underline and strike. vertical-align baseline, sub, super, lengths and percentages of the line height; sub and sup shifts accumulate when nested, and a row makes room for its tallest and deepest glyph on one shared baseline. Other vertical-align keywords keep the parent's baseline. Justification and nowrap are approximate. |
 | Geometry | Block, inline and hidden, shorthand and individual margins and padding, paragraph page breaks. Fitting paragraphs honor break-inside avoidance. Positive integer widows and orphans inherit and default to two. The paginator honors those counts at the first and last split where space permits. Floating point positions round to integer pixels for rectangles. |
-| Fonts | Up to four @font-face rules, local url() source, exact family, weight and italic match. The reader approximates bold with a second slightly offset glyph when no face is selected. |
+| Fonts | Up to four @font-face rules, local url() source (TTF, OTF, WOFF or WOFF2), exact family, weight and italic match. The reader approximates bold with a second slightly offset glyph when no face is selected. |
 | Appearance | Common named colors and three or six digit hex colors map to Guikit palette roles. The high-contrast theme overrides publisher colors. Background tints and uniform border widths apply per line. |
 | Display scale | Book content is laid out in device pixels at the window system's display scale (a framebuffer larger than the window, or the content scale of a scaled X11, Wayland or Windows display): px and pt lengths, the base size and images' natural sizes are multiplied by it, and media queries compare CSS pixels. Moving to a display with another scale restyles the open book. The toolbar, tabs, panels, lists, prompts and status lines scale with it too: their sizes, label text and the pointer areas that hit-test them. |
 | Boxes | Margins, padding and borders of nested block boxes apply where each box starts and ends; vertical margins collapse with adjacent and nested margins unless padding or a border separates them, and are dropped at the top of a page. A block box's background and border are drawn once over its padding, sliced at page edges. Glyphs, backgrounds, borders, marks, selections and text decorations are clipped to their page's column and text area. |
 | Lists and tables | Disc, decimal and none markers. Equal-width columns for rows of up to 32 columns, with colspan and rowspan. Oversized or bidi rows wrap as text. |
-| Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, WOFF, detailed borders, counters, column widths from content, full multi-page fragmentation. |
+| Missing or restricted | Escapes that introduce syntax, full selector and media grammars, full font selection, detailed borders, counters, column widths from content, full multi-page fragmentation. |
 
 Unsupported syntax can increment chapter diagnostics or leave rules unmatched. Invalid dimensions and unsupported display values
 leave earlier valid declarations in place. Full CSS conformance is unverified.

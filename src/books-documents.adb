@@ -322,7 +322,13 @@ package body Books.Documents is
                            begin
                               Publications.Deobfuscate (P, Path, Data, Readable);
                               if Readable then
-                                 Embedded.Add (Data, To_String (Samples (I)), I, Stop, Result.Fonts, Valid);
+                                 declare
+                                    Font : constant String := Embedded.Unpack (Data, Readable);
+                                 begin
+                                    if Readable then
+                                       Embedded.Add (Font, To_String (Samples (I)), I, Stop, Result.Fonts, Valid);
+                                    end if;
+                                 end;
                               end if;
                            end;
                         elsif Resource.Status in Source_Changed | Stopped then

@@ -70,4 +70,8 @@ package Books.Embedded is
    --  entries use the application's regular renderer.
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
                   Output : in out Sheet; Valid : out Boolean);
+   --  The TrueType or OpenType font in Data: Data itself, or the font a WOFF
+   --  or WOFF2 file packs, of at most 16 MiB. Valid is False, and the result
+   --  empty, when a web font cannot be unpacked.
+   function Unpack (Data : String; Valid : out Boolean) return String;
 end Books.Embedded;

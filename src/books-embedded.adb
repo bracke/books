@@ -9,6 +9,7 @@ with Shaping.Fonts;
 with Shaping.Indic;
 with Shaping.Results;
 with Shaping.Scripts;
+with Shaping.Web_Fonts;
 with Textrender.Fonts;
 with Textrender.Atlases;
 with Textrender.Rasterizer;
@@ -28,6 +29,22 @@ package body Books.Embedded is
    package IDs is new Ada.Containers.Ordered_Sets (Natural);
 
    function Script_Of (Point : Natural) return Shaping.Scripts.Script_ID renames Complex_Scripts.Script_Of;
+
+   function Unpack (Data : String; Valid : out Boolean) return String is
+      Status : Shaping.Results.Status;
+   begin
+      Valid := True;
+      if Data'Length < 4 or else Data (Data'First .. Data'First + 3) not in "wOFF" | "wOF2" then
+         return Data;
+      end if;
+      declare
+         Packed : constant Shaping.Byte_Array := [for C of Data => Shaping.Byte (Character'Pos (C))];
+         Font : constant Shaping.Byte_Array := Shaping.Web_Fonts.To_SFNT (Packed, Status, 16 * Limits.MiB);
+      begin
+         Valid := Shaping.Results.Is_Success (Status);
+         return [for B of Font => Character'Val (B)];
+      end;
+   end Unpack;
 
    function Complex (Point : Natural) return Boolean is
      (Shaping.Scripts."/=" (Script_Of (Point), Shaping.Scripts.Unknown_Script));
