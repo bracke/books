@@ -55,8 +55,16 @@ project Books is
       when "on" => Extra := ("--coverage", "-O0", "-fno-inline");
       when others => null;
    end case;
+   --  The Vulkan loader is vulkan-1 on Windows, beside the system libraries
+   --  hostkit and guikit call there, as Archive links them. Books keeps the
+   --  console subsystem: --check and --version print to it.
    package Linker is
-      for Default_Switches ("Ada") use Extra & ("-lvulkan");
+      case Books_Config.Alire_Host_OS is
+         when "windows" =>
+            for Default_Switches ("Ada") use Extra & ("-lvulkan-1", "-lshell32", "-lole32", "-lkernel32");
+         when others =>
+            for Default_Switches ("Ada") use Extra & ("-lvulkan");
+      end case;
    end Linker;
    package Compiler is
       for Default_Switches ("Ada") use
