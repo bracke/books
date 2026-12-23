@@ -1489,7 +1489,9 @@ package body Books.Layout is
                begin
                   Left := Left + P.Margin.Left + P.Padding.Left + P.Border.Left;
                   Right := Right + P.Margin.Right + P.Padding.Right + P.Border.Right;
-                  if Doc.Info (Parent).Kind = Documents.List and then Item.Marker /= None then
+                  if Doc.Info (Parent).Kind = Documents.List
+                    and then (Item.Marker /= None or else (Item.Marker_Set and then Length (Item.Marker_Content) > 0))
+                  then
                      Left := Left + 2.0 * Item.Size;
                   end if;
                end;

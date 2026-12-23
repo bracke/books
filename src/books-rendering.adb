@@ -367,14 +367,19 @@ package body Books.Rendering is
                end if;
             end if;
             if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0
-              and then Styles.Caption (Style, N.Counter) /= ""
               and then X - L >= 18 and then A = Y and then B = Y + Integer (Row.Height)
             then
                declare
-                  Caption : constant String := Styles.Caption (Style, N.Counter);
+                  Caption : constant String :=
+                    (if Style.Marker_Set then To_String (Style.Marker_Content) else Styles.Caption (Style, N.Counter));
+                  Size : constant Float :=
+                    (if Style.Marker_Size > 0.0 then Style.Marker_Size else Float'Min (Style.Size, 15.0 * V.Scale));
                begin
-                  Label (Caption, Integer'Max (L, X - Px (V, 32)), Base + Integer (Row.Baseline), X - Px (V, 2),
-                         Text_Color, Float'Min (Style.Size, 15.0 * V.Scale), Scaled => False);
+                  if Caption /= "" then
+                     Label (Caption, Integer'Max (L, X - Integer (Float'Max (32.0 * V.Scale, Size * 2.0))),
+                            Base + Integer (Row.Baseline), X - Px (V, 2),
+                            Colors.Resolve (Style.Marker_Color, V.Theme, Text_Color), Size, Scaled => False);
+                  end if;
                end;
             end if;
          end Decorate;

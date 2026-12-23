@@ -250,6 +250,10 @@ package body Books.Styles is
       Result.Count_Increment := No_Count;
       Result.Count_Set := No_Count;
       Result.Content := Null_Unbounded_String;
+      Result.Marker_Color := Null_Unbounded_String;
+      Result.Marker_Content := Null_Unbounded_String;
+      Result.Marker_Size := 0.0;
+      Result.Marker_Set := False;
       Result.Counter_Ops := [others => Null_Unbounded_String];
       if Dir = "rtl" then
          Result.Flow := RTL;

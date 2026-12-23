@@ -160,6 +160,25 @@ begin
                  and then S.Doc.Fonts.Items (Books.Embedded.Key (2, L)).Metric.W
                    > S.Doc.Fonts.Items (Books.Embedded.Key (1, L)).Metric.W + 2, "slanted glyph");
       end;
+      --  A list marker draws what ::marker's content gives: three glyphs, the
+      --  default bullet, or nothing.
+      declare
+         function Vertices (Rule : String) return Natural is
+            Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>li::marker{"
+              & Rule & "}</style></head><body><ul><li>a</li></ul></body></html>";
+         begin
+            Fixtures.Write (File, Fixtures.Build (Chapter_XML => Doc));
+            Books.Reader.Open (S, File, Font, 450, 320);
+            Draw (S'Access, V, Font, Frame);
+            return Frame.Glyph_Vertex_Count;
+         end Vertices;
+         Three : constant Natural := Vertices ("content:'xyz'");
+         Bullet : constant Natural := Vertices ("color:red");
+         None : constant Natural := Vertices ("content:none");
+      begin
+         Assert (Three > Bullet and then Bullet > None,
+                 "marker content drawn" & Three'Image & Bullet'Image & None'Image);
+      end;
       Typeface ("image", To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf")), True);
       --  The same face obfuscated with the IDPF algorithm: the first 1040 bytes
       --  XOR the SHA-1 of the fixture's unique identifier.

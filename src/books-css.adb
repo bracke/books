@@ -115,7 +115,7 @@ package body Books.CSS is
    end record;
    package Prefixes is new Ada.Containers.Vectors (Positive, Prefix);
    --  The element a rule styles, or one of its pseudo-elements.
-   type Element_Part is (Whole, Before_Part, After_Part, Letter_Part);
+   type Element_Part is (Whole, Before_Part, After_Part, Letter_Part, Marker_Part);
    type Rule is record
       Chain : Parts.Vector;
       Specificity, Block : Natural := 0;
@@ -1377,12 +1377,13 @@ package body Books.CSS is
                            --  A pseudo-element ends a whole selector; ::first-line,
                            --  ::marker and the others are not drawn.
                            if Depth > 0 or else Stop_At <= S'Last or else Found_Part /= Whole
-                             or else Name not in "before" | "after" | "first-letter"
+                             or else Name not in "before" | "after" | "first-letter" | "marker"
+                             or else (Name = "marker" and then not Double)
                            then
                               raise Invalid;
                            end if;
                            Found_Part := (if Name = "before" then Before_Part elsif Name = "after" then After_Part
-                                          else Letter_Part);
+                                          elsif Name = "marker" then Marker_Part else Letter_Part);
                            Weight := Weight + 1;
                            I := Stop_At;
                            Skip_Item := True;
@@ -2541,7 +2542,7 @@ package body Books.CSS is
          Count (C.Counter_Ops, E.Parent, E);
          --  The pseudo-elements' styles inherit from the element's.
          if Has_Parts and then Options.Publisher and then C.Display /= Hidden then
-            for Part in Before_Part .. Letter_Part loop
+            for Part in Before_Part .. Marker_Part loop
                declare
                   Chosen : Winners;
                   Any : Boolean := False;
@@ -2574,6 +2575,25 @@ package body Books.CSS is
                               Waiting.Append (Waiting_After'(I, Natural'Max (I, E.Last), P));
                            end if;
                         when Letter_Part => Add_Box (I, Styles.First_Letter, P);
+                        when Marker_Part =>
+                           --  The element keeps what its marker shows.
+                           declare
+                              Own : Computed renames Sheet.Reference (I);
+                              Text : Unbounded_String;
+                              Shown : Boolean;
+                           begin
+                              if Chosen (Ink).Rank > 0 then
+                                 Own.Marker_Color := P.Foreground;
+                              end if;
+                              if Chosen (Font_Size).Rank > 0 then
+                                 Own.Marker_Size := P.Size;
+                              end if;
+                              if P.Content /= "" then
+                                 Generate (To_String (P.Content), E, P, Text, Shown);
+                                 Own.Marker_Set := True;
+                                 Own.Marker_Content := (if Shown then Text else Null_Unbounded_String);
+                              end if;
+                           end;
                      end case;
                   end if;
                end;

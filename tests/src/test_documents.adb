@@ -281,6 +281,16 @@ begin
    Assert (Item ("x4").Style.Margin.Top = 42.0 and then Item ("x3").Style.Margin.Top = 0.0
            and then Item ("x3").Style.Margin.Bottom = 43.0 and then Item ("x4").Style.Margin.Bottom = 0.0,
            "sibling combinators in :where and :not");
+   --  ::marker: color, size and content, counters in it, none, and normal.
+   Read (Prefix & "<head><style>li::marker {color:red;font-size:20px} li.c::marker {content:counter(list-item) ') '}"
+         & "li.n::marker {content:none} li.d::marker {content:normal} li:marker {color:blue}</style></head>"
+         & "<body><ol><li id='k1'>a</li><li id='k2' class='c'>b</li><li id='k3' class='n'>c</li>"
+         & "<li id='k4' class='d'>d</li></ol></body></html>");
+   Assert (Item ("k1").Style.Marker_Color = "red" and then Item ("k1").Style.Marker_Size = 20.0
+           and then not Item ("k1").Style.Marker_Set, "marker color and size");
+   Assert (Item ("k2").Style.Marker_Set and then Item ("k2").Style.Marker_Content = "2) "
+           and then Item ("k3").Style.Marker_Set and then Item ("k3").Style.Marker_Content = ""
+           and then not Item ("k4").Style.Marker_Set, "marker content");
    --  :has with each kind of relative selector, its specificity, and no
    --  :has inside :has.
    Read (Prefix & "<head><style>div:has(img) {width:50px} div:has(> p.c) {height:51px}"

@@ -63,6 +63,11 @@ package Books.Styles is
       --  counter-reset, counter-increment and counter-set as written, for
       --  generated content and its counters.
       Content, Quotes : Ada.Strings.Unbounded.Unbounded_String;
+      --  A list item's ::marker: its color and size where given, and its
+      --  text when its content is set (empty for none).
+      Marker_Color, Marker_Content : Ada.Strings.Unbounded.Unbounded_String;
+      Marker_Size : Float := 0.0;
+      Marker_Set : Boolean := False;
       Counter_Ops : Counter_Texts;
    end record;
    --  A pseudo-element's box: ::before or ::after with the text its content
