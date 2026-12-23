@@ -66,6 +66,11 @@ package Books.Rendering is
    function Unscaled_Height (V : View) return Natural is (Integer (Float (V.Height) / V.Scale));
    --  Where the text area starts: below the toolbar and the tabs.
    function Top (V : View) return Natural is (Px (V, 84));
+   --  The application atlas: as wide as a chapter's book-font sheet, and as
+   --  high as lets the two, combined for a frame, stay within the most a
+   --  glyph atlas the window uploads holds.
+   Atlas_Width : constant := Embedded.Width;
+   Atlas_Height : constant := Guikit.Draw.Max_Atlas_Bytes / Atlas_Width - Embedded.Height;
    function Initialize (Font : in out Textrender.Renderer) return Boolean;
    --  The batch borrows Font's atlas or V.Combined until presentation.
    procedure Draw

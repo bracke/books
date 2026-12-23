@@ -57,13 +57,14 @@ package body Books.Rendering is
    end Locate;
    --  The bundled face first, then the host's fallback chain for codepoints it
    --  lacks. Layout and drawing use renderers initialized alike, so both
-   --  resolve a codepoint through the same font.
+   --  resolve a codepoint through the same font. The atlas leaves room for a
+   --  chapter's book fonts (Combine) within what guikit uploads.
    function Initialize (Font : in out Textrender.Renderer) return Boolean is
       use type Limits.Size;
       Primary : constant String := Hostkit.Resources.Beside_Executable ("share/fonts/DejaVuSans.ttf");
       Used : Limits.Size := 0;
    begin
-      if Font.Load_Font (Primary, Layout.Raster_Size, 32, 40, 2048, 2048) /= Textrender.Success then
+      if Font.Load_Font (Primary, Layout.Raster_Size, 32, 40, Atlas_Width, Atlas_Height) /= Textrender.Success then
          return False;
       end if;
       for Path of Guikit.Fonts.Fallback_Font_Paths (Primary) loop

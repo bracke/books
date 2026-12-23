@@ -13,6 +13,7 @@ with Books.Errors; use Books.Errors;
 with Fixtures;
 with Imagelib.Encoding;
 with Guikit.Utf8;
+with Guikit.Draw;
 with Guikit.Vulkan;
 with Textrender;
 with Textrender.Fonts;
@@ -82,6 +83,12 @@ procedure Test_Media is
      & Bytes ([255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 63, 255, 217]);
 begin
    Assert (Initialize (Font), "font");
+   --  A frame with book fonts uploads the application atlas and the
+   --  chapter's book-font sheet as one texture, which the window refuses
+   --  past Max_Atlas_Bytes.
+   Assert (Font.Atlas_Width = Books.Embedded.Width
+           and then Font.Atlas_Width * (Font.Atlas_Height + Books.Embedded.Height) <= Guikit.Draw.Max_Atlas_Bytes,
+           "combined atlas within the upload limit");
    Check (PNG, "image/png", True);
    Check (GIF, "image/gif", True, Small => True);
    Check (JPEG, "image/jpeg", True, Small => True);
