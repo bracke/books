@@ -1050,6 +1050,35 @@ begin
       Open (S, File, Font, 300, 100);
       Assert (S.Flow.Rows.Last_Index > 3 and then S.Flow.Pages = 1
               and then (for all R of S.Flow.Rows => R.Page = 1), "absolute: never broken across pages");
+      --  The margins around an absolutely positioned box still collapse.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0 0 20px'>a</p><p style='margin:0;position:absolute;top:100px'>abs</p>"
+         & "<p style='margin:10px 0 0'>b</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (3).Y, Row (1).Y + Row (1).Height + 20.0), "margins collapse past it" & Row (3).Y'Image);
+      --  A float in an absolutely positioned box: placed in it, its lines
+      --  beside it, and left with it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0'>a</p><div style='margin:0;position:absolute;top:0;left:50px;width:200px'>"
+         & "<p style='margin:0;float:left;width:60px'>F<br/>G</p><p style='margin:0'>beside</p>"
+         & "<p style='margin:0;clear:left'>under</p></div><p style='margin:0'>after</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 6 and then Near (Row (2).X, 50.0) and then Near (Row (2).Y, 0.0)
+              and then Near (Row (4).X, 110.0) and then Near (Row (4).Y, 0.0)
+              and then Near (Row (5).X, 50.0) and then Near (Row (5).Y, Row (3).Y + Row (3).Height)
+              and then Row (6).X = 0.0 and then Near (Row (6).Y, Row (1).Height),
+              "a float in an absolute box" & Row (2).X'Image & Row (4).X'Image & Row (4).Y'Image & Row (5).X'Image
+              & Row (5).Y'Image & Row (6).X'Image);
+      --  An absolutely positioned box in a float: placed from the float, out of its flow.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<div style='margin:0;float:left;width:100px;position:relative'><p style='margin:0'>in</p>"
+         & "<p style='margin:0;position:absolute;top:5px;left:200px'>abs</p><p style='margin:0'>on</p></div>"
+         & "<p style='margin:0'>beside</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 4 and then Near (Row (2).X, 200.0) and then Near (Row (2).Y, 5.0)
+              and then Near (Row (3).Y, Row (1).Height) and then Row (4).X >= 100.0 - 0.01
+              and then Near (Row (4).Y, 0.0),
+              "an absolute box in a float" & Row (2).X'Image & Row (2).Y'Image & Row (3).Y'Image & Row (4).X'Image);
    end;
    --  Multi-column layout: a box's content in columns of its content box,
    --  balanced on its last page, a full column going on in the next and

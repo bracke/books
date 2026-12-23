@@ -309,8 +309,11 @@ package body Books.Layout is
       --  and how wide it is, and the flow's state it goes on from.
       Abs_Root : Natural := 0;
       Abs_Right, Abs_Shrinks, Abs_Saved_Avoid : Boolean := False;
-      Abs_Width, Abs_Saved_Top, Abs_Saved_W, Abs_Saved_X : Float := 0.0;
+      Abs_Width, Abs_Saved_Top, Abs_Saved_W, Abs_Saved_X, Abs_Saved_Run, Abs_X : Float := 0.0;
       Abs_Saved_Stop, Abs_Saved_First : Natural := 0;
+      --  The floats placed before it: those after are its own, laid out in
+      --  it and left with it.
+      Abs_First_Float : Natural := 0;
       Abs_First_Row, Abs_First_Box : Positive := 1;
 
       --  Multi-column layout. Multi_Root's content is laid out in Multi_Count
@@ -378,27 +381,40 @@ package body Books.Layout is
 
       --  How far the floats on this page reach into the text from the left
       --  or the right at height Y; none inside a float.
+      --  Where floats are placed: the page, or the absolutely positioned
+      --  box being laid out (its margin box, as the page's lines are).
+      function Area_X return Float is (if Abs_Root /= 0 then Abs_X else 0.0);
+      function Area_W return Float is (if Abs_Root /= 0 then Abs_Width else Page_W);
+
       function Intrusion (Y : Float; On_Left : Boolean) return Float is
          Amount : Float := 0.0;
       begin
-         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 and then Abs_Root = 0 then
-            for E of Floats loop
-               if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom and then Y + 1.0 > E.Top
-               then
-                  Amount := Float'Max (Amount, (if On_Left then E.Right else Page_W - E.Left));
-               end if;
+         --  In an absolutely positioned box, its own floats from its edges;
+         --  elsewhere, the page's from the page's.
+         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 then
+            for I in (if Abs_Root /= 0 then Abs_First_Float + 1 else 1) .. Floats.Last_Index loop
+               declare
+                  E : Exclusion renames Floats (I);
+               begin
+                  if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom
+                    and then Y + 1.0 > E.Top
+                  then
+                     Amount := Float'Max
+                       (Amount, (if On_Left then E.Right - Area_X else Area_X + Area_W - E.Left));
+                  end if;
+               end;
             end loop;
          end if;
-         return Float'Min (Amount, Page_W);
+         return Float'Max (0.0, Float'Min (Amount, Area_W));
       end Intrusion;
 
       --  The nearest bottom below Y of a float on this page reaching height Y.
       function Next_Bottom (Y : Float) return Float is
          Lowest : Float := Float'Last;
       begin
-         for E of Floats loop
-            if E.Page = Result.Pages and then Y < E.Bottom and then Y + 1.0 > E.Top then
-               Lowest := Float'Min (Lowest, E.Bottom);
+         for I in (if Abs_Root /= 0 then Abs_First_Float + 1 else 1) .. Floats.Last_Index loop
+            if Floats (I).Page = Result.Pages and then Y < Floats (I).Bottom and then Y + 1.0 > Floats (I).Top then
+               Lowest := Float'Min (Lowest, Floats (I).Bottom);
             end if;
          end loop;
          return (if Lowest = Float'Last then Y else Lowest);
@@ -424,7 +440,7 @@ package body Books.Layout is
          S : Computed renames Doc.Info (A).Style;
          Explicit : constant Boolean := S.Width > 0.0;
          Wanted : constant Float := Float'Min
-           (Page_W, S.Width + S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right
+           (Area_W, S.Width + S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right
                     + S.Margin.Left + S.Margin.Right);
          Y : Float;
          Left_In, Right_In, Room, Width_Of : Float := 0.0;
@@ -435,17 +451,17 @@ package body Books.Layout is
          for Attempt in 1 .. 64 loop
             Left_In := Intrusion (Y, True);
             Right_In := Intrusion (Y, False);
-            Room := Float'Max (1.0, Page_W - Left_In - Right_In);
+            Room := Float'Max (1.0, Area_W - Left_In - Right_In);
             Width_Of := (if Explicit then Wanted else Room);
             exit when Width_Of <= Room + 0.01 or else Next_Bottom (Y) = Y;
             Y := Next_Bottom (Y);
          end loop;
-         Width_Of := Float'Min (Width_Of, Page_W);
+         Width_Of := Float'Min (Width_Of, Area_W);
          Float_Root := A;
          Column_Stop := Doc.Tree (A).Parent;
          Float_On_Left := S.Floating = Float_Left;
          Float_Shrinks := not Explicit;
-         Float_X := (if Float_On_Left then Left_In else Float'Max (0.0, Page_W - Right_In - Width_Of));
+         Float_X := Area_X + (if Float_On_Left then Left_In else Float'Max (0.0, Area_W - Right_In - Width_Of));
          Float_Width := Width_Of;
          Float_Top := Y;
          Float_Page := Result.Pages;
@@ -496,9 +512,9 @@ package body Books.Layout is
             Right_Edge : constant Float := Left_Edge + Float_Width - Spare;
          begin
             Float_Root := 0;
-            Column_Stop := 0;
-            Column_X := 0.0;
-            W := Page_W;
+            Column_Stop := (if Abs_Root /= 0 then Doc.Tree (Abs_Root).Parent else 0);
+            Column_X := Area_X;
+            W := Area_W;
             if Result.Pages = Float_Page then
                Floats.Append (Exclusion'(Float_Page, Float_Top, Bottom, Left_Edge, Right_Edge, Float_On_Left));
                Top := Saved_Top;
@@ -856,6 +872,10 @@ package body Books.Layout is
          Edges_Of : constant Float := S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right;
          Static_X : Float;
          CX, CY, CW, CH, Left_Edge, Width_Of, Y : Float;
+         --  The flow's top and margin, kept for it to go on from: the
+         --  margins on either side of the box still collapse.
+         Flow_Top : constant Float := Top;
+         Flow_Run : constant Float := Run;
       begin
          Flush;
          Static_X := Column_X + Inset (A, True) - S.Margin.Left;
@@ -866,6 +886,11 @@ package body Books.Layout is
            (if S.Width > 0.0 then S.Width + Edges_Of + Margins
             elsif S.Placed (Left) and then S.Placed (Right) then CW - S.Offset.Left - S.Offset.Right
             else CX + CW - Left_Edge - (if S.Placed (Right) then S.Offset.Right else 0.0));
+         --  Placed past its containing block's right edge: as wide as the
+         --  page leaves it, not a pixel (its content's width, in CSS).
+         if Width_Of < 1.0 and then S.Width <= 0.0 then
+            Width_Of := Page_W - Left_Edge;
+         end if;
          Width_Of := Float'Max (1.0, Width_Of);
          Abs_Right := S.Placed (Right) and then not S.Placed (Left);
          if Abs_Right then
@@ -876,7 +901,10 @@ package body Books.Layout is
                then CY + CH - S.Offset.Bottom - S.Height - S.Padding.Top - S.Padding.Bottom - S.Border.Top
                     - S.Border.Bottom - S.Margin.Top - S.Margin.Bottom
                else Top);
-         Abs_Saved_Top := Top;
+         Abs_Saved_Top := Flow_Top;
+         Abs_Saved_Run := Flow_Run;
+         Abs_First_Float := Floats.Last_Index;
+         Abs_X := Left_Edge;
          Abs_Saved_W := W;
          Abs_Saved_X := Column_X;
          Abs_Saved_Stop := Column_Stop;
@@ -930,7 +958,11 @@ package body Books.Layout is
          Column_Stop := Abs_Saved_Stop;
          Previous_First := Abs_Saved_First;
          Previous_Avoid := Abs_Saved_Avoid;
-         Run := 0.0;
+         Run := Abs_Saved_Run;
+         --  Its floats are left with it.
+         while Floats.Last_Index > Abs_First_Float loop
+            Floats.Delete_Last;
+         end loop;
       end End_Absolute;
 
       --  A relatively positioned box, once laid out, moves by its offsets:
@@ -1030,12 +1062,11 @@ package body Books.Layout is
                   if S.Clearing /= No_Clear and then Float_Root = 0 and then Multi_Root = 0 then
                      Clear_Past (S.Clearing);
                   end if;
-                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Float_Root = 0
-                    and then Multi_Root = 0 and then Paused_Root = 0
+                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Multi_Root = 0
+                    and then Paused_Root = 0
                   then
                      Start_Absolute (A);
                   elsif S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
-                    and then Abs_Root = 0
                   then
                      Start_Float (A);
                   end if;
