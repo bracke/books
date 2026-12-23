@@ -29,11 +29,14 @@ package Books.Layout is
    --  A block box with a background or border: the rows inside it, where it
    --  stands across the page, and how far its edges reach above its first
    --  row and below its last (padding, border and the spacing of boxes inside
-   --  it). A box over several pages is sliced at each page edge.
+   --  it). A box over several pages reaches each page edge it crosses,
+   --  less the padding and borders of the cloned boxes around it there:
+   --  Edge_Top below a page's top, Edge_Bottom above its bottom.
    type Box is record
       Node : Positive;
       First_Row, Last_Row : Natural := 0;
       X, Width, Above, Below : Float := 0.0;
+      Edge_Top, Edge_Bottom : Float := 0.0;
    end record;
    package Boxes is new Ada.Containers.Vectors (Positive, Box);
    type Flow is record

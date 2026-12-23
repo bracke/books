@@ -56,6 +56,9 @@ package Books.Styles is
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;
+      --  box-decoration-break: clone, each page's part of the box drawn
+      --  whole, with its padding and borders; slice by default.
+      Clone : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

@@ -260,6 +260,7 @@ package body Books.Layout is
       type Open_Box is record
          Node : Positive := 1;
          Index : Natural := 0;  --  Its entry in Result.Decorations; 0 when undecorated.
+         First_Row : Natural := 0;  --  Its first row once placed.
          Waiting : Boolean := True;  --  Its top is where the pending margins end.
          Y : Float := 0.0;
          Page : Positive := 1;
@@ -272,6 +273,27 @@ package body Books.Layout is
       Max_Depth : constant := 64;
       Open : array (1 .. Max_Depth) of Open_Box;
       Open_Count : Natural := 0;
+
+      --  The padding and borders the cloned boxes among the outermost Count
+      --  open ones repeat at a page's top, or reserve at its bottom.
+      function Clone_Edge (Count : Natural; Bottom : Boolean) return Float is
+         Total : Float := 0.0;
+      begin
+         for I in 1 .. Count loop
+            declare
+               S : Computed renames Doc.Info (Open (I).Node).Style;
+            begin
+               if S.Clone then
+                  Total := Total + (if Bottom then S.Padding.Bottom + S.Border.Bottom
+                                    else S.Padding.Top + S.Border.Top);
+               end if;
+            end;
+         end loop;
+         return Float'Min (Total, H * 0.25);
+      end Clone_Edge;
+      --  Where a new page's content starts, and where a page's content ends.
+      function Restart return Float is (Clone_Edge (Open_Count, False));
+      function Page_End return Float is (H - Clone_Edge (Open_Count, True));
 
       procedure Collapse (Margin : Float) is
       begin
@@ -315,6 +337,50 @@ package body Books.Layout is
          return Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Total));
       end Inset;
 
+      --  break-inside: avoid on a box: one that runs onto a later page from a
+      --  page it shares with what precedes it starts the next page instead,
+      --  if it fits there whole. Its rows keep their spacing; a margin a page
+      --  break dropped inside it stays dropped.
+      procedure Keep_Whole (E : Open_Box) is
+         First : constant Positive := E.First_Row;
+         Last : constant Positive := Result.Rows.Last_Index;
+         Page : constant Positive := Result.Rows (First).Page;
+         Above : constant Float :=
+           (if E.Page = Page and then not E.Waiting then Float'Max (0.0, Result.Rows (First).Y - E.Y) else 0.0);
+         Below : constant Float := Float'Max (0.0, Top - (Result.Rows (Last).Y + Result.Rows (Last).Height));
+         Start : constant Float := Clone_Edge (Open_Count - 1, False);
+         Total : Float := Above + Below;
+         Y : Float;
+         function Gap (I : Positive) return Float is
+           (if I > First and then Result.Rows (I).Page = Result.Rows (I - 1).Page
+            then Float'Max (0.0, Result.Rows (I).Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)) else 0.0);
+      begin
+         if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page then
+            return;
+         end if;
+         for I in First .. Last loop
+            Total := Total + Gap (I) + Result.Rows (I).Height;
+         end loop;
+         if Start + Total > H - Clone_Edge (Open_Count - 1, True) then
+            return;
+         end if;
+         Y := Start + Above;
+         for I in First .. Last loop
+            declare
+               Row : Line renames Result.Rows (I);
+               Spacing : constant Float := Gap (I);
+            begin
+               Y := Y + Spacing;
+               Row.Page := Page + 1;
+               Row.Baseline := Y + (Row.Baseline - Row.Y);
+               Row.Y := Y;
+               Y := Y + Row.Height;
+            end;
+         end loop;
+         Result.Pages := Page + 1;
+         Top := Y + Below;
+      end Keep_Whole;
+
       --  Leave the innermost open box: its padding and border below, then its
       --  bottom margin into Run.
       procedure Leave is
@@ -324,6 +390,9 @@ package body Books.Layout is
          if S.Padding.Bottom + S.Border.Bottom > 0.0 then
             Flush;
             Top := Top + S.Padding.Bottom + S.Border.Bottom;
+         end if;
+         if S.Avoid_Split and then E.First_Row in 2 .. Result.Rows.Last_Index then
+            Keep_Whole (E);
          end if;
          if E.Index /= 0 then
             declare
@@ -366,11 +435,12 @@ package body Books.Layout is
                if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
                   Collapse (S.Margin.Top);
                   Open_Count := Open_Count + 1;
-                  Open (Open_Count) := (Node => A, others => <>);
+                  Open (Open_Count) := (Node => A, First_Row => Result.Rows.Last_Index + 1, others => <>);
                   if Length (S.Background) > 0 or else S.Border /= (others => 0.0) then
                      Result.Decorations.Append
                        (Box'(A, Result.Rows.Last_Index + 1, 0, Inset (A, True),
-                             Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0));
+                             Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0,
+                             Clone_Edge (Open_Count - 1, False), Clone_Edge (Open_Count - 1, True)));
                      Open (Open_Count).Index := Result.Decorations.Last_Index;
                   end if;
                   if S.Padding.Top + S.Border.Top > 0.0 then
@@ -1152,8 +1222,8 @@ package body Books.Layout is
                declare
                   Row : Line renames Result.Rows (I);
                begin
-                  if Top > 0.0 and then Top + Row.Height > H then
-                     Top := 0.0;
+                  if Top > Restart and then Top + Row.Height > Page_End then
+                     Top := Restart;
                      Result.Pages := Result.Pages + 1;
                   end if;
                   Row.Page := Result.Pages;
@@ -1173,13 +1243,13 @@ package body Books.Layout is
             procedure Place (Start_At, Page : Positive) is
             begin
                Result.Pages := Page;
-               Top := 0.0;
+               Top := Restart;
                for I in Start_At .. Final loop
                   declare
                      Row : Line renames Result.Rows (I);
                   begin
-                     if Top > 0.0 and then Top + Row.Height > H then
-                        Top := 0.0;
+                     if Top > Restart and then Top + Row.Height > Page_End then
+                        Top := Restart;
                         Result.Pages := Result.Pages + 1;
                      end if;
                      Row.Page := Result.Pages;
@@ -1441,9 +1511,9 @@ package body Books.Layout is
             elsif Item.Align = Right or else (Item.Align = Styles.Start and then Item.Flow = RTL) then
                Row.X := X + Float'Max (0.0, Available - Cursor);
             end if;
-            if Top > 0.0 and then (New_Page or else Top + Row.Height > H) then
+            if Top > Restart and then (New_Page or else Top + Row.Height > Page_End) then
                Result.Pages := Result.Pages + 1;
-               Top := 0.0;
+               Top := Restart;
             end if;
             New_Page := False;
             Row.Page := Result.Pages;
@@ -1616,8 +1686,8 @@ package body Books.Layout is
       begin
          Previous_First := 0;
          Flush;
-         if Top > 0.0 and then (New_Page or else Top + DY > H) then
-            Top := 0.0;
+         if Top > Restart and then (New_Page or else Top + DY > Page_End) then
+            Top := Restart;
             Result.Pages := Result.Pages + 1;
          end if;
          New_Page := False;

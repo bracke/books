@@ -55,8 +55,8 @@ package body Books.CSS is
    Max_Faces : constant := 32;
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
-                     Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
-                     List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
+                     Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
@@ -420,6 +420,8 @@ package body Books.CSS is
          return Page_After;
       elsif Name in "break-inside" | "page-break-inside" then
          return Inside;
+      elsif Name in "box-decoration-break" | "-webkit-box-decoration-break" then
+         return Fragments;
       elsif Name = "widows" then
          return Widows;
       elsif Name = "orphans" then
@@ -550,6 +552,7 @@ package body Books.CSS is
                   C.Break_After := Source.Break_After;
                   C.Avoid_After := Source.Avoid_After;
                when Inside => C.Avoid_Split := Source.Avoid_Split;
+               when Fragments => C.Clone := Source.Clone;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style =>
@@ -674,6 +677,10 @@ package body Books.CSS is
                end if;
             end;
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
+         when Fragments =>
+            if S in "clone" | "slice" then
+               C.Clone := S = "clone";
+            end if;
          when List_Style =>
             if S'Length >= 2 and then S (S'First) in '"' | ''' then
                C.Marker := Custom;

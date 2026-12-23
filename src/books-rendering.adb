@@ -429,11 +429,19 @@ package body Books.Rendering is
                      end loop;
                      if Flow.Rows (Lo).Page = Number and then Flow.Rows (Hi).Page = Number then
                         declare
-                           Above : constant Float := (if Lo = D.First_Row then D.Above else 0.0);
-                           Below : constant Float := (if Hi = D.Last_Row then D.Below else 0.0);
-                           Y0 : constant Integer := Base + Integer (Float'Max (0.0, Flow.Rows (Lo).Y - Above));
-                           Y1 : constant Integer := Base + Integer (Float'Min
-                             (Float (Height (V)), Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + Below));
+                           --  A part continued from the page before starts at
+                           --  the page's top, and one continued on the next
+                           --  ends at the page's bottom, less what cloned boxes
+                           --  around it repeat there.
+                           Starts : constant Boolean := Lo = D.First_Row;
+                           Ends : constant Boolean := Hi = D.Last_Row;
+                           Page_Height : constant Float := Float (Height (V));
+                           Y0 : constant Integer := Base + Integer
+                             (if Starts then Float'Max (0.0, Flow.Rows (Lo).Y - D.Above)
+                              else Float'Min (D.Edge_Top, Flow.Rows (Lo).Y));
+                           Y1 : constant Integer := Base + Integer
+                             (if Ends then Float'Min (Page_Height, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + D.Below)
+                              else Float'Max (Page_Height - D.Edge_Bottom, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height));
                            A : constant Integer := Integer'Max (Y0, Top (V));
                            B : constant Integer := Integer'Min (Y1, Top (V) + Height (V));
                            X : constant Integer := L + Integer (D.X);
@@ -457,11 +465,12 @@ package body Books.Rendering is
                                  if Edge_Right > 0 then
                                     Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style, Styles.Right);
                                  end if;
-                                 --  The top on the box's first page, the bottom on its last.
-                                 if Edge_Top > 0 and then Lo = D.First_Row and then A = Y0 then
+                                 --  The top on the box's first page, the bottom on its
+                                 --  last; both on every page when it is cloned.
+                                 if Edge_Top > 0 and then (Starts or else Style.Clone) and then A = Y0 then
                                     Stroke (X, A, W, Edge_Top, Style, Styles.Top);
                                  end if;
-                                 if Edge_Bottom > 0 and then Hi = D.Last_Row and then B = Y1 then
+                                 if Edge_Bottom > 0 and then (Ends or else Style.Clone) and then B = Y1 then
                                     Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style, Styles.Bottom);
                                  end if;
                               end if;

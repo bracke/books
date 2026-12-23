@@ -839,6 +839,101 @@ begin
                  "double, dashed and a side's own color" & Double'Image & Dashed'Image & Tinted'Image);
       end;
    end;
+   --  Fragmentation: a box with break-inside: avoid starts the next page
+   --  rather than split, if it fits there; a cloned box repeats its padding
+   --  and border on each page, a sliced one keeps them at its ends, and the
+   --  part continued onto a page reaches that page's top.
+   declare
+      function Chapter (Box_Style : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body><p style='margin:0'>x</p><div style='" & Box_Style
+         & "'><p style='margin:0'>a</p><p style='margin:0'>b</p><p style='margin:0'>c</p></div></body></html>");
+      Row_Height, Page_Height : Float;
+      Plain_Page_2, Plain_Second_Y : Float;
+      function Edges_On (Page : Positive) return Natural is
+         Count : Natural := 0;
+      begin
+         S.Page := Page;
+         Draw (S'Access, V, Font, Batch);
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            declare
+               use type Guikit.Draw.Render_Color;
+            begin
+               if Batch.Vertices (I).Color = Guikit.Draw.Border_Color then
+                  Count := Count + 1;
+               end if;
+            end;
+         end loop;
+         return Count;
+      end Edges_On;
+      --  How far the box's border reaches down the page, in pixels, from its top.
+      function Border_Span (Page : Positive) return Float is
+         Low, High : Float := 0.0;
+         Seen : Boolean := False;
+      begin
+         S.Page := Page;
+         Draw (S'Access, V, Font, Batch);
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            declare
+               use type Guikit.Draw.Render_Color;
+               Y : constant Float := Batch.Vertices (I).Y;
+            begin
+               if Batch.Vertices (I).Color = Guikit.Draw.Border_Color then
+                  Low := (if Seen then Float'Min (Low, Y) else Y);
+                  High := (if Seen then Float'Max (High, Y) else Y);
+                  Seen := True;
+               end if;
+            end;
+         end loop;
+         return (High - Low) * Float (Batch.Height) / 2.0;
+      end Border_Span;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("margin:0")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Pages = 1, "fragment sample");
+      Row_Height := S.Flow.Rows (1).Height;
+      --  Room for three rows and a half: the box's last row goes over.
+      Page_Height := 3.5 * Row_Height;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("margin:0")));
+      Open (S, File, Font, 300, Positive (Page_Height));
+      Assert (S.Flow.Rows (3).Page = 1 and then S.Flow.Rows (4).Page = 2, "the box splits");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("margin:0;break-inside:avoid")));
+      Open (S, File, Font, 300, Positive (Page_Height));
+      Assert (S.Flow.Rows (1).Page = 1 and then (for all R in 2 .. 4 => S.Flow.Rows (R).Page = 2)
+              and then S.Flow.Rows (2).Y = 0.0 and then S.Flow.Pages = 2, "break-inside: avoid on a box");
+      --  Sliced: the box's padding and border stay at its ends.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("margin:0;padding:6px;border:2px solid")));
+      Open (S, File, Font, 300, Positive (Page_Height + 16.0));
+      Plain_Page_2 := Float (S.Flow.Rows (4).Page);
+      Plain_Second_Y := S.Flow.Rows (4).Y;
+      Assert (Plain_Page_2 = 2.0 and then Plain_Second_Y = 0.0, "sliced box continues at the page top");
+      --  On its first page the box reaches the page's bottom (the view's: the
+      --  layout here is shorter), not its last row there.
+      Assert (abs (Border_Span (1) - (Float (Height (V)) - (S.Flow.Rows (2).Y - 8.0))) < 2.0,
+              "sliced box reaches the page bottom" & Border_Span (1)'Image & Height (V)'Image);
+      declare
+         Sliced_First : constant Natural := Edges_On (1);
+         Sliced_Second : constant Natural := Edges_On (2);
+      begin
+         --  Cloned: each page's part has its padding and border.
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+           ("margin:0;padding:6px;border:2px solid;box-decoration-break:clone")));
+         Open (S, File, Font, 300, Positive (Page_Height + 16.0));
+         Assert (S.Flow.Rows (4).Page = 2 and then abs (S.Flow.Rows (4).Y - 8.0) < 0.01,
+                 "cloned box repeats its padding and border" & S.Flow.Rows (4).Y'Image);
+         Assert (S.Flow.Rows (3).Page = 1 and then S.Flow.Rows (3).Y + S.Flow.Rows (3).Height
+                   <= Page_Height + 16.0 - 8.0 + 0.01, "cloned box reserves its bottom edge");
+         declare
+            Cloned_First : constant Natural := Edges_On (1);
+            Cloned_Second : constant Natural := Edges_On (2);
+         begin
+            Assert (Sliced_First = 3 * (Sliced_First / 3) and then Cloned_First = 4 * (Sliced_First / 3)
+                    and then Sliced_Second = 3 * (Sliced_First / 3) and then Cloned_Second = Cloned_First,
+                    "edges per page" & Sliced_First'Image & Sliced_Second'Image & Cloned_First'Image
+                    & Cloned_Second'Image);
+         end;
+      end;
+      S.Page := 1;
+   end;
    --  text-transform, small caps and spacing change what is drawn, never
    --  the chapter's text.
    declare
