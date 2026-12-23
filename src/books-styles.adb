@@ -205,6 +205,18 @@ package body Books.Styles is
       end if;
    end Shown;
 
+   function Counter_Text (Kind : Marker_Kind; Value : Integer) return String is
+      Style : Computed;
+   begin
+      Style.Marker := (if Kind in Unspecified | Custom then Decimal else Kind);
+      declare
+         Text : constant String := Caption (Style, Value);
+      begin
+         return (if Style.Marker in Decimal .. Lower_Greek and then Text'Length > 0 and then Text (Text'Last) = '.'
+                 then Text (Text'First .. Text'Last - 1) else Text);
+      end;
+   end Counter_Text;
+
    procedure Settle_Border (C : in out Computed) is
       function Width (S : Side; W : Pixels) return Pixels is
         (if C.Lines (S) then Float'Max (0.0, Float'Min (64.0, W)) else 0.0);
@@ -237,6 +249,8 @@ package body Books.Styles is
       Result.Count_Reset := No_Count;
       Result.Count_Increment := No_Count;
       Result.Count_Set := No_Count;
+      Result.Content := Null_Unbounded_String;
+      Result.Counter_Ops := [others => Null_Unbounded_String];
       if Dir = "rtl" then
          Result.Flow := RTL;
       elsif Dir = "ltr" then

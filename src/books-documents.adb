@@ -1,5 +1,6 @@
 with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
+with Guikit.Utf8;
 with Books.CSS;
 with Books.Limits;
 
@@ -152,6 +153,163 @@ package body Books.Documents is
          Result.Info (Current).Limit := Position;
          Current := Result.Tree (Current).Parent;
       end Close;
+
+      --  The generated boxes as elements of the tree, with Sheet in step:
+      --  ::before as an element's first child and ::after as its last, each
+      --  holding its text, and ::first-letter around the first letter (with
+      --  any punctuation before it) of the element's first text.
+      procedure Insert_Generated (Generated : Styles.Pseudo_Boxes.Vector) is
+         Old_Tree : constant XML.Elements.Vector := Result.Tree;
+         Old_Sheet : constant Styles.Table.Vector := Sheet;
+         New_Index : array (0 .. Old_Tree.Last_Index) of Natural := [others => 0];
+         Letter_For : array (1 .. Old_Tree.Last_Index) of Natural := [others => 0];
+         G : Positive := 1;
+         Text_Element : XML.Element;
+
+         procedure Add (E : XML.Element; Style : Styles.Computed) is
+         begin
+            Result.Tree.Append (E);
+            Sheet.Append (Style);
+         end Add;
+
+         --  A generated element and its text, a child of Parent.
+         procedure Add_Box (Parent : Positive; Name, Content : String; Style : Styles.Computed) is
+            E : XML.Element;
+         begin
+            E.Parent := Parent;
+            E.Name := To_Unbounded_String (Name);
+            E.URI := To_Unbounded_String (HTML);
+            E.Offset := Result.Tree (Parent).Offset;
+            Add (E, Style);
+            if Content /= "" then
+               E.Parent := Result.Tree.Last_Index;
+               E.Is_Text := True;
+               E.Name := Null_Unbounded_String;
+               E.Content := To_Unbounded_String (Content);
+               Add (E, Styles.Defaults (Text_Element, Style));
+            end if;
+         end Add_Box;
+
+         --  The first text of K's subtree that is not only white space.
+         function First_Text (K : Positive) return Natural is
+         begin
+            for J in K + 1 .. Natural'Max (K, Old_Tree (K).Last) loop
+               if Old_Tree (J).Is_Text
+                 and then (for some C of To_String (Old_Tree (J).Content) =>
+                             C not in ' ' | ASCII.LF | ASCII.HT | ASCII.CR)
+               then
+                  return J;
+               end if;
+            end loop;
+            return 0;
+         end First_Text;
+
+         --  Text node K split into its first letter with the punctuation and
+         --  white space before it, in the ::first-letter box, and the rest.
+         procedure Split_Letter (K : Positive; Box : Styles.Pseudo_Box) is
+            Text : constant String := To_String (Old_Tree (K).Content);
+            Parent : constant Natural := New_Index (Old_Tree (K).Parent);
+            I : Positive := Text'First;
+            Letter_End : Natural;
+            C : Natural;
+            Next : Integer;
+            function Punctuation (C : Natural) return Boolean is
+              (C in 16#21# .. 16#2F# | 16#3A# .. 16#40# | 16#5B# .. 16#60# | 16#7B# .. 16#7E# | 16#A1# | 16#AB#
+                  | 16#BB# | 16#BF# | 16#2018# .. 16#201F# | 16#2039# | 16#203A#);
+            procedure Piece (Content : String) is
+               E : XML.Element := Old_Tree (K);
+            begin
+               if Content /= "" then
+                  E.Parent := Parent;
+                  E.Content := To_Unbounded_String (Content);
+                  Add (E, Old_Sheet (K));
+               end if;
+            end Piece;
+         begin
+            while I <= Text'Last and then Text (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR loop
+               I := I + 1;
+            end loop;
+            --  Punctuation, one letter, then the marks on it.
+            loop
+               exit when I > Text'Last;
+               Next := I;
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Next, C);
+               I := Next;
+               exit when not Punctuation (C);
+            end loop;
+            loop
+               exit when I > Text'Last;
+               Next := I;
+               Guikit.Utf8.Decode_Next_Codepoint (Text, Next, C);
+               exit when C not in 16#300# .. 16#36F#;
+               I := Next;
+            end loop;
+            Letter_End := I - 1;
+            --  Leading white space stays with the letter, to collapse as it did.
+            Add_Box (Parent, "::first-letter", Text (Text'First .. Letter_End), Box.Style);
+            Piece (Text (Letter_End + 1 .. Text'Last));
+         end Split_Letter;
+      begin
+         if Generated.Is_Empty then
+            return;
+         end if;
+         Text_Element.Is_Text := True;
+         Result.Tree.Clear;
+         Sheet.Clear;
+         for K in 1 .. Old_Tree.Last_Index loop
+            if Letter_For (K) /= 0 then
+               Split_Letter (K, Generated (Letter_For (K)));
+               New_Index (K) := Result.Tree.Last_Index;
+            else
+               declare
+                  E : XML.Element := Old_Tree (K);
+               begin
+                  E.Parent := New_Index (E.Parent);
+                  Add (E, Old_Sheet (K));
+                  New_Index (K) := Result.Tree.Last_Index;
+               end;
+            end if;
+            --  The boxes appear in the order the walk met them: an element's
+            --  ::before and ::first-letter after it, ::after boxes where their
+            --  element's subtree ends, innermost first.
+            while G <= Generated.Last_Index and then Generated (G).Element = K
+              and then Generated (G).Part /= Styles.After
+            loop
+               if Generated (G).Part = Styles.Before then
+                  Add_Box (New_Index (K), "::before", To_String (Generated (G).Text), Generated (G).Style);
+               else
+                  declare
+                     T : constant Natural := First_Text (K);
+                  begin
+                     if T /= 0 and then Letter_For (T) = 0 then
+                        Letter_For (T) := G;
+                     end if;
+                  end;
+               end if;
+               G := G + 1;
+            end loop;
+            while G <= Generated.Last_Index and then Generated (G).Part = Styles.After
+              and then Natural'Max (Generated (G).Element, Old_Tree (Generated (G).Element).Last) <= K
+            loop
+               Add_Box (New_Index (Generated (G).Element), "::after", To_String (Generated (G).Text),
+                        Generated (G).Style);
+               G := G + 1;
+            end loop;
+         end loop;
+         --  Each element's last descendant, from the parents.
+         for J in 1 .. Result.Tree.Last_Index loop
+            Result.Tree (J).Last := J;
+         end loop;
+         for J in reverse 2 .. Result.Tree.Last_Index loop
+            declare
+               P : constant Natural := Result.Tree (J).Parent;
+            begin
+               if P /= 0 then
+                  Result.Tree (P).Last := Natural'Max (Result.Tree (P).Last, Result.Tree (J).Last);
+               end if;
+            end;
+         end loop;
+      end Insert_Generated;
 
       procedure Visit (I : Positive) is
          E : XML.Element renames Result.Tree (I);
@@ -490,11 +648,17 @@ package body Books.Documents is
       elsif Result.Tree (1).Name /= "html" or else Result.Tree (1).URI /= HTML then
          raise Invalid;
       end if;
-      CSS.Compute (Book, Result.Path, Result.Tree, Options, Stop, Sheet, Faces, Result.Unsupported, Status);
-      if Status /= OK then
-         Result := (others => <>);
-         return;
-      end if;
+      declare
+         Generated : Styles.Pseudo_Boxes.Vector;
+      begin
+         CSS.Compute (Book, Result.Path, Result.Tree, Options, Stop, Sheet, Faces, Result.Unsupported, Status,
+                      Generated);
+         if Status /= OK then
+            Result := (others => <>);
+            return;
+         end if;
+         Insert_Generated (Generated);
+      end;
       for I in 1 .. Result.Tree.Last_Index loop
          if Stop.Requested then
             Result := (others => <>);

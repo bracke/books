@@ -1,4 +1,5 @@
 with Ada.Directories;
+with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Budgets;
@@ -153,7 +154,7 @@ begin
          & "@supports (display: block) and (not (display: grid)) {#s1 {width:20px}}"
          & "@supports (display: grid) {#s2 {width:21px}}"
          & "@supports selector(li:nth-child(2)) or (bogus: 1) {#s3 {width:22px}}"
-         & "@supports not selector(p::before) {#s4 {width:23px}}"
+         & "@supports not selector(p::first-line) {#s4 {width:23px}}"
          & "</style></head><body><ul><li id='l1'>1</li><li id='l2'>2</li><li id='l3'>3</li></ul>"
          & "<ol><li id='lo'>only</li></ol><section><p id='p1'>a</p><span id='sp'>s</span>"
          & "<p id='p2' class='x'>b</p><p id='p3'>c</p><div id='e'></div><div id='ne'> </div></section>"
@@ -259,6 +260,42 @@ begin
    Assert (Item ("x4").Style.Margin.Top = 42.0 and then Item ("x3").Style.Margin.Top = 0.0
            and then Item ("x3").Style.Margin.Bottom = 43.0 and then Item ("x4").Style.Margin.Bottom = 0.0,
            "sibling combinators in :where and :not");
+   --  Generated content: counters with styles and scopes, nested quotes,
+   --  attributes, the list-item counter nested, and ::first-letter.
+   Read (Prefix & "<head><style>body {counter-reset:chap} h2 {counter-increment:chap}"
+         & "h2::before {content:'Chapter ' counter(chap, upper-roman) ': '}"
+         & "q::before {content:open-quote} q::after {content:close-quote} a::after {content:' (' attr(href) ')'}"
+         & "li::before {content:counters(list-item, '.') ' '} p.drop::first-letter {font-size:40px}"
+         & "p.none::before {content:none} p.n::before {content:normal}"
+         & "</style></head><body><h2>One</h2><h2>Two</h2><p><q>a <q>b</q></q></p><p><a href='x.html'>l</a></p>"
+         & "<ol><li>A<ol><li>B</li><li>C</li></ol></li><li>D</li></ol>"
+         & "<p class='drop' id='d'>  " & '"' & "Hello</p><p class='none n'>z</p></body></html>");
+   declare
+      V : constant String := To_String (Doc.Visible);
+      function Has (Part : String) return Boolean is (Ada.Strings.Fixed.Index (V, Part) /= 0);
+      Q1 : constant String := Guikit.Utf8.Encode (16#201C#);
+      Q2 : constant String := Guikit.Utf8.Encode (16#2018#);
+      Q3 : constant String := Guikit.Utf8.Encode (16#2019#);
+      Q4 : constant String := Guikit.Utf8.Encode (16#201D#);
+      At_H : constant Natural := Ada.Strings.Fixed.Index (V, '"' & "Hello");
+      Letter : Natural := 0;
+   begin
+      Assert (Has ("Chapter I: One") and then Has ("Chapter II: Two"), "counter() in content " & V);
+      Assert (Has (Q1 & "a " & Q2 & "b" & Q3 & Q4) and then Has ("l (x.html)"), "quotes and attr()");
+      Assert (Has ("1 A") and then Has ("1.1 B") and then Has ("1.2 C") and then Has ("2 D"), "counters()");
+      Assert (Has (LF & "z") and then not Has ("none"), "content none and normal");
+      --  The node holding the H ends with the quote and the H (its first
+      --  byte is the line feed before the paragraph); the rest follows.
+      for N of Doc.Info loop
+         if N.Kind = Text_Node and then N.First <= At_H and then N.Limit > At_H then
+            Letter := N.Limit;
+            Assert (N.Style.Size = 40.0 and then V (N.Limit - 1 .. N.Limit) = '"' & "H", "the first letter styled");
+         elsif N.Kind = Text_Node and then Letter /= 0 and then N.First = Letter then
+            Assert (N.Style.Size = 16.0 and then V (N.First + 1 .. N.Limit) = "ello", "the rest unstyled");
+         end if;
+      end loop;
+      Assert (At_H > 0 and then Letter = At_H + 1, "punctuation and the first letter" & Letter'Image);
+   end;
    --  List counters: start, value and reversed, counter-reset, -increment
    --  and -set of list-item, and the markers each style shows.
    Read (Prefix & "<body><ol start='3'><li id='c1'>a</li><li id='c2' value='10'>b</li><li id='c3'>c</li></ol>"

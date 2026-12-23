@@ -22,6 +22,30 @@ package body Books.CSS is
       end loop;
       return Value;
    end Lower;
+   --  A declaration's value lowercased outside quoted strings and url()
+   --  arguments, whose case is the publication's.
+   function Lower_Value (S : String) return String is
+      Value : String := S;
+      Quote : Character := ' ';
+      In_URL : Boolean := False;
+   begin
+      for I in Value'Range loop
+         if Quote /= ' ' then
+            if Value (I) = Quote and then (I = Value'First or else Value (I - 1) /= '\') then
+               Quote := ' ';
+            end if;
+         elsif In_URL then
+            In_URL := Value (I) /= ')';
+         elsif Value (I) in '"' | ''' then
+            Quote := Value (I);
+         elsif Value (I) in 'A' .. 'Z' then
+            Value (I) := Ada.Characters.Handling.To_Lower (Value (I));
+         elsif Value (I) = '(' and then I - Value'First >= 3 and then Lower (Value (I - 3 .. I - 1)) = "url" then
+            In_URL := True;
+         end if;
+      end loop;
+      return Value;
+   end Lower_Value;
    function U (S : String) return Unbounded_String renames To_Unbounded_String;
    subtype Space is Character with Static_Predicate => Space in ' ' | ASCII.CR | ASCII.LF | ASCII.FF | ASCII.HT;
    subtype Separator is Character with Static_Predicate => Separator in '>' | '+' | '~';
@@ -33,7 +57,7 @@ package body Books.CSS is
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
                      List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
-                     Text_Transform, Caps, Letters, Words_Apart,
+                     Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
@@ -89,9 +113,12 @@ package body Books.CSS is
       Name, URI : Unbounded_String;
    end record;
    package Prefixes is new Ada.Containers.Vectors (Positive, Prefix);
+   --  The element a rule styles, or one of its pseudo-elements.
+   type Element_Part is (Whole, Before_Part, After_Part, Letter_Part);
    type Rule is record
       Chain : Parts.Vector;
       Specificity, Block : Natural := 0;
+      Part : Element_Part := Whole;
    end record;
    package Rules is new Ada.Containers.Vectors (Positive, Rule);
    package Blocks is new Ada.Containers.Vectors (Positive, Declarations.Vector, Declarations."=");
@@ -358,6 +385,10 @@ package body Books.CSS is
          return Letters;
       elsif Name = "word-spacing" then
          return Words_Apart;
+      elsif Name = "content" then
+         return Content_P;
+      elsif Name = "quotes" then
+         return Quotes_P;
       elsif Name = "text-indent" then
          return Indent;
       elsif Name = "direction" then
@@ -491,7 +522,7 @@ package body Books.CSS is
          declare
             Inherited : constant Boolean :=
               K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style | Text_Transform
-                 | Caps | Letters | Words_Apart;
+                 | Caps | Letters | Words_Apart | Quotes_P;
             Source : constant Computed :=
               (if S = "inherit" or else (S = "unset" and then Inherited) then Parent
                else (Size => Base, others => <>));
@@ -523,13 +554,21 @@ package body Books.CSS is
                when List_Style =>
                   C.Marker := Source.Marker;
                   C.Marker_Text := Source.Marker_Text;
-               when Count_Reset => C.Count_Reset := Source.Count_Reset;
+               when Count_Reset =>
+                  C.Count_Reset := Source.Count_Reset;
+                  C.Counter_Ops (Styles.Reset_Op) := Source.Counter_Ops (Styles.Reset_Op);
                when Text_Transform => C.Transform := Source.Transform;
                when Caps => C.Caps := Source.Caps;
                when Letters => C.Letter_Spacing := Source.Letter_Spacing;
                when Words_Apart => C.Word_Spacing := Source.Word_Spacing;
-               when Count_Increment => C.Count_Increment := Source.Count_Increment;
-               when Count_Set => C.Count_Set := Source.Count_Set;
+               when Content_P => C.Content := Source.Content;
+               when Quotes_P => C.Quotes := Source.Quotes;
+               when Count_Increment =>
+                  C.Count_Increment := Source.Count_Increment;
+                  C.Counter_Ops (Styles.Increment_Op) := Source.Counter_Ops (Styles.Increment_Op);
+               when Count_Set =>
+                  C.Count_Set := Source.Count_Set;
+                  C.Counter_Ops (Styles.Set_Op) := Source.Counter_Ops (Styles.Set_Op);
                when Line_Ink => C.Inks (Side_Of (K)) := Source.Inks (Side_Of (K));
                when Line_Style =>
                   C.Lines (Side_Of (K)) := Source.Lines (Side_Of (K));
@@ -565,7 +604,7 @@ package body Books.CSS is
                elsif S = "xx-large" then Base * 2.0 elsif S = "xxx-large" then Base * 3.0
                elsif S = "smaller" then Parent.Size / 1.2 elsif S = "larger" then Parent.Size * 1.2
                else Length (S, Parent.Size, Base, Parent.Size));
-         when Font_Family => C.Family := U (Families (S));
+         when Font_Family => C.Family := U (Lower (Families (S)));
          when Weight =>
             if S = "bold" then
                C.Weight := 700;
@@ -680,7 +719,13 @@ package body Books.CSS is
                   C.Word_Spacing := V;
                end if;
             end;
+         when Content_P =>
+            C.Content := (if S = "normal" then Null_Unbounded_String else U (S));
+         when Quotes_P =>
+            C.Quotes := (if S = "auto" then Null_Unbounded_String else U (S));
          when Count_Reset | Count_Increment | Count_Set =>
+            C.Counter_Ops (if K = Count_Reset then Styles.Reset_Op elsif K = Count_Increment then Styles.Increment_Op
+                           else Styles.Set_Op) := (if S = "none" then Null_Unbounded_String else U (S));
             --  Of the counters named, Books keeps list-item's: its value, or
             --  the default, 0 for a reset or set and 1 for an increment.
             declare
@@ -774,9 +819,11 @@ package body Books.CSS is
      (Book : in out Containers.Source; Path : Unbounded_String;
       Tree : XML.Elements.Vector; Options : Preferences; Stop : Jobs.Cancellation;
       Sheet : out Styles.Table.Vector; Fonts : out Embedded.Faces.Vector;
-      Warnings : out Natural; Status : out Code)
+      Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector)
    is
       Data : Blocks.Vector;
+      --  What pseudo-elements' default styles derive from.
+      Pseudo_Element : XML.Element;
       Selectors : Rules.Vector;
       --  Each element's previous sibling element, its position among its
       --  parent's elements and among theirs of its name, and their counts.
@@ -791,6 +838,9 @@ package body Books.CSS is
       Imports_Left : Natural := 32;
       Chain : array (1 .. 8) of Unbounded_String;
       Cancel, Stale : exception;
+      --  The pseudo-element of the selector being parsed.
+      Found_Part : Element_Part := Whole;
+      Has_Parts : Boolean := False;
 
       procedure Charge (Amount : Natural := 1) is
       begin
@@ -1051,7 +1101,7 @@ package body Books.CSS is
             if K < J then
                declare
                   Name : constant String := Lower (Trim (S (I .. K - 1)));
-                  V : constant String := Lower (Trim (S (K + 1 .. J - 1)));
+                  V : constant String := Lower_Value (Trim (S (K + 1 .. J - 1)));
                   Bang : constant Natural := Fixed.Index (V, "!", Ada.Strings.Backward);
                   Strong : constant Boolean := Bang > 0 and then Trim (V (Bang + 1 .. V'Last)) = "important";
                begin
@@ -1252,7 +1302,7 @@ package body Books.CSS is
          end Pseudo_Class;
       begin
          Weight := 0;
-         if S'Length = 0 or else Depth > 4 or else Pool.Last_Index >= 32_768 then
+         if S'Length = 0 or else Depth > 4 or else Pool.Last_Index >= 32_768 or else Found_Part /= Whole then
             raise Invalid;
          end if;
          if S (I) in '*' | '|' or else Name_End (S, I) > I then
@@ -1272,8 +1322,12 @@ package body Books.CSS is
             declare
                Item : Simple;
                Mark : constant Character := S (I);
+               Skip_Item : Boolean := False;
             begin
                I := I + 1;
+               if Found_Part /= Whole then
+                  raise Invalid;
+               end if;
                case Mark is
                   when '#' | '.' =>
                      Item.Kind := (if Mark = '#' then Id_Sel else Class_Sel);
@@ -1283,15 +1337,35 @@ package body Books.CSS is
                      Attribute (Item);
                      Weight := Weight + 300;
                   when ':' =>
-                     if I <= S'Last and then S (I) = ':' then
-                        --  Pseudo-elements generate boxes Books does not draw.
-                        raise Invalid;
-                     end if;
-                     Pseudo_Class (Item);
+                     declare
+                        Double : constant Boolean := I <= S'Last and then S (I) = ':';
+                        From : constant Positive := I + Boolean'Pos (Double);
+                        Stop_At : constant Positive := Name_End (S, From);
+                        Name : constant String := Lower (S (From .. Stop_At - 1));
+                     begin
+                        if Double or else Name in "before" | "after" | "first-letter" | "first-line" then
+                           --  A pseudo-element ends a whole selector; ::first-line,
+                           --  ::marker and the others are not drawn.
+                           if Depth > 0 or else Stop_At <= S'Last or else Found_Part /= Whole
+                             or else Name not in "before" | "after" | "first-letter"
+                           then
+                              raise Invalid;
+                           end if;
+                           Found_Part := (if Name = "before" then Before_Part elsif Name = "after" then After_Part
+                                          else Letter_Part);
+                           Weight := Weight + 1;
+                           I := Stop_At;
+                           Skip_Item := True;
+                        else
+                           Pseudo_Class (Item);
+                        end if;
+                     end;
                   when others =>
                      raise Invalid;
                end case;
-               Local.Append (Item);
+               if not Skip_Item then
+                  Local.Append (Item);
+               end if;
             end;
          end loop;
          declare
@@ -1345,7 +1419,17 @@ package body Books.CSS is
             raise Invalid;
          end if;
          R.Block := Data.Last_Index;
-         R.Chain := Chain_Of (S, 0, R.Specificity);
+         Found_Part := Whole;
+         begin
+            R.Chain := Chain_Of (S, 0, R.Specificity);
+         exception
+            when Invalid =>
+               Found_Part := Whole;
+               raise;
+         end;
+         R.Part := Found_Part;
+         Found_Part := Whole;
+         Has_Parts := Has_Parts or else R.Part /= Whole;
          Selectors.Append (R);
       exception
          when Invalid => Warn;
@@ -1962,24 +2046,330 @@ package body Books.CSS is
          end loop;
       end Parse;
 
+      --  Counters in scope, innermost last: each the element whose children
+      --  and later siblings' subtrees it covers, Owner, 0 for the document.
+      type Counter_Instance is record
+         Name : Unbounded_String;
+         Value : Integer := 0;
+         Owner : Natural := 0;
+      end record;
+      package Counter_Stacks is new Ada.Containers.Vectors (Positive, Counter_Instance);
+      Counters : Counter_Stacks.Vector;
+      Quote_Depth : Natural := 0;
+      --  ::after boxes waiting for the end of their element's subtree.
+      type Waiting_After is record
+         Element, Last : Positive;
+         Style : Computed;
+      end record;
+      package Afters is new Ada.Containers.Vectors (Positive, Waiting_After);
+      Waiting : Afters.Vector;
+
+      --  Whether A is X or one of its ancestors.
+      function Covers (A : Natural; X : Positive) return Boolean is
+         J : Natural := X;
+      begin
+         if A = 0 then
+            return True;
+         end if;
+         while J /= 0 loop
+            if J = A then
+               return True;
+            end if;
+            J := Tree (J).Parent;
+         end loop;
+         return False;
+      end Covers;
+
+      --  The innermost counter Name in scope, 0 if none.
+      function Innermost (Name : String) return Natural is
+      begin
+         for K in reverse 1 .. Counters.Last_Index loop
+            if Counters (K).Name = Name then
+               return K;
+            end if;
+         end loop;
+         return 0;
+      end Innermost;
+
+      --  Counters leave scope when the walk leaves their owner.
+      procedure Enter_Scope (X : Positive) is
+      begin
+         while not Counters.Is_Empty and then not Covers (Counters.Last_Element.Owner, Tree (X).Parent) loop
+            Counters.Delete_Last;
+         end loop;
+      end Enter_Scope;
+
+      --  counter-reset, counter-increment and counter-set (Ops) of an
+      --  element or pseudo-element whose counters Owner scopes. A counter
+      --  incremented or set out of any scope is first reset to 0 there.
+      --  Implied list-item steps follow HTML: lists reset it (ol from its
+      --  start), list items increment it.
+      procedure Count (Ops : Styles.Counter_Texts; Owner : Natural; E : XML.Element) is
+         function Named (Op : Styles.Counter_Op; Name : String) return Boolean is
+           (Fixed.Index (" " & To_String (Ops (Op)) & " ", " " & Name & " ") /= 0);
+         procedure Each (Op : Styles.Counter_Op; Text : String) is
+            I : Positive := Text'First;
+         begin
+            while I <= Text'Last loop
+               while I <= Text'Last and then Text (I) in Space loop
+                  I := I + 1;
+               end loop;
+               exit when I > Text'Last;
+               declare
+                  Stop_At : constant Positive := Find (Text, I, " ");
+                  Name : constant String := Text (I .. Stop_At - 1);
+                  Next : Positive := Stop_At + 1;
+                  Amount : Integer := (if Op = Styles.Increment_Op then 1 else 0);
+                  Found : Natural := Innermost (Name);
+               begin
+                  while Next <= Text'Last and then Text (Next) in Space loop
+                     Next := Next + 1;
+                  end loop;
+                  if Next <= Text'Last and then Text (Next) in '0' .. '9' | '-' | '+' then
+                     declare
+                        Last : constant Positive := Find (Text, Next, " ");
+                     begin
+                        Amount := Integer'Value (Text (Next .. Last - 1));
+                        Next := Last + 1;
+                     exception
+                        when Constraint_Error => Next := Last + 1;
+                     end;
+                  end if;
+                  if Name'Length in 1 .. 64 and then Name /= "none" then
+                     if Op = Styles.Reset_Op and then (Found = 0 or else Counters (Found).Owner /= Owner) then
+                        if Counters.Last_Index < 256 then
+                           Counters.Append (Counter_Instance'(U (Name), Amount, Owner));
+                        end if;
+                     elsif Found = 0 then
+                        if Counters.Last_Index < 256 then
+                           Counters.Append (Counter_Instance'(U (Name), Amount, Owner));
+                        end if;
+                     elsif Op = Styles.Increment_Op then
+                        Counters (Found).Value := Counters (Found).Value + Amount;
+                     else
+                        Counters (Found).Value := Amount;
+                     end if;
+                     Found := 0;
+                  end if;
+                  I := Next;
+               end;
+            end loop;
+         end Each;
+         Tag : constant String := To_String (E.Name);
+         Start : constant String := XML.Get (E, "start");
+         HTML_Element : constant Boolean := To_String (E.URI) = "http://www.w3.org/1999/xhtml";
+      begin
+         Each (Styles.Reset_Op, To_String (Ops (Styles.Reset_Op)));
+         if HTML_Element and then Tag in "ol" | "ul" | "menu" and then not Named (Styles.Reset_Op, "list-item") then
+            declare
+               First : Integer := 1;
+            begin
+               if Tag = "ol" and then Start /= "" then
+                  First := Integer'Value (Start);
+               end if;
+               Each (Styles.Reset_Op, "list-item" & Integer'Image (First - 1));
+            exception
+               when Constraint_Error => Each (Styles.Reset_Op, "list-item 0");
+            end;
+         end if;
+         Each (Styles.Increment_Op, To_String (Ops (Styles.Increment_Op)));
+         if HTML_Element and then Tag = "li" and then not Named (Styles.Increment_Op, "list-item") then
+            Each (Styles.Increment_Op, "list-item 1");
+         end if;
+         Each (Styles.Set_Op, To_String (Ops (Styles.Set_Op)));
+      end Count;
+
+      --  A counter style's name as list-style-type has it, decimal if unknown.
+      function Kind_Of (Name : String) return Styles.Marker_Kind is
+      begin
+         if Name = "lower-latin" then
+            return Styles.Lower_Alpha;
+         elsif Name = "upper-latin" then
+            return Styles.Upper_Alpha;
+         elsif Name in "unspecified" | "custom" | "" then
+            return Styles.Decimal;
+         end if;
+         return Styles.Marker_Kind'Value (Fixed.Translate (Name, Ada.Strings.Maps.To_Mapping ("-", "_")));
+      exception
+         when Constraint_Error => return Styles.Decimal;
+      end Kind_Of;
+
+      --  The quote at depth Level, opening or closing, from quotes (Value).
+      function Quote (Value : String; Level : Natural; Opening : Boolean) return String is
+         Pairs : constant String := (if Value = "" then "'" & Character'Val (16#E2#) & Character'Val (16#80#)
+                                       & Character'Val (16#9C#) & "' '" & Character'Val (16#E2#)
+                                       & Character'Val (16#80#) & Character'Val (16#9D#) & "' '"
+                                       & Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#98#)
+                                       & "' '" & Character'Val (16#E2#) & Character'Val (16#80#)
+                                       & Character'Val (16#99#) & "'" else Value);
+         Items : array (1 .. 16) of Unbounded_String;
+         Count : Natural := 0;
+         I : Positive := Pairs'First;
+      begin
+         if Value = "none" then
+            return "";
+         end if;
+         while I <= Pairs'Last and then Count < Items'Last loop
+            while I <= Pairs'Last and then Pairs (I) in Space loop
+               I := I + 1;
+            end loop;
+            exit when I > Pairs'Last;
+            declare
+               Stop_At : constant Positive := Find (Pairs, I, " ");
+               Item : constant String := Pairs (I .. Stop_At - 1);
+            begin
+               if Item'Length >= 2 and then Item (Item'First) in '"' | ''' then
+                  Count := Count + 1;
+                  Items (Count) := U (Unescape (Unquote (Item)));
+               end if;
+               I := Stop_At + 1;
+            end;
+         end loop;
+         if Count < 2 then
+            return "";
+         end if;
+         declare
+            Pair : constant Positive := Natural'Min (Level, Count / 2 - 1) * 2 + 1;
+         begin
+            return To_String (Items (if Opening then Pair else Pair + 1));
+         end;
+      end Quote;
+
+      --  The text content (Value) generates for a pseudo-element of E;
+      --  Shown is false for normal and none.
+      procedure Generate (Value : String; E : XML.Element; Style : Computed; Text : out Unbounded_String;
+                          Shown : out Boolean) is
+         I : Positive := Value'First;
+         function Argument_List (Inner : String) return Parts_Of is
+            Result : Parts_Of;
+            A : Positive := Inner'First;
+            B : Positive;
+         begin
+            while A <= Inner'Last + 1 and then Result.Count < Result.Items'Last loop
+               B := Find (Inner, A, ",");
+               Result.Count := Result.Count + 1;
+               Result.Items (Result.Count) := U (Trim (Inner (A .. B - 1)));
+               A := B + 1;
+               exit when B > Inner'Last;
+            end loop;
+            return Result;
+         end Argument_List;
+         function Text_Of (Item : String) return String is
+           (if Item'Length >= 2 and then Item (Item'First) in '"' | ''' then Unescape (Unquote (Item)) else "");
+      begin
+         Text := Null_Unbounded_String;
+         Shown := Value /= "" and then Value /= "none" and then Value /= "normal";
+         if not Shown then
+            return;
+         end if;
+         while I <= Value'Last loop
+            while I <= Value'Last and then Value (I) in Space loop
+               I := I + 1;
+            end loop;
+            exit when I > Value'Last;
+            declare
+               Stop_At : constant Positive := Find (Value, I, " ");
+               Item : constant String := Value (I .. Stop_At - 1);
+               Open : constant Natural := Fixed.Index (Item, "(");
+               Name : constant String := (if Open > 0 then Item (Item'First .. Open - 1) else Item);
+               Inner : constant String :=
+                 (if Open > 0 and then Item (Item'Last) = ')' then Item (Open + 1 .. Item'Last - 1) else "");
+               Args : constant Parts_Of := Argument_List (Inner);
+               function Arg (K : Positive) return String is
+                 (if K <= Args.Count then To_String (Args.Items (K)) else "");
+            begin
+               if Item (Item'First) in '"' | ''' then
+                  Append (Text, Text_Of (Item));
+               elsif Name = "counter" then
+                  declare
+                     Found : constant Natural := Innermost (Arg (1));
+                  begin
+                     Append (Text, Styles.Counter_Text (Kind_Of (Arg (2)),
+                                                        (if Found = 0 then 0 else Counters (Found).Value)));
+                  end;
+               elsif Name = "counters" then
+                  declare
+                     First : Boolean := True;
+                  begin
+                     for K in 1 .. Counters.Last_Index loop
+                        if Counters (K).Name = Arg (1) then
+                           if not First then
+                              Append (Text, Text_Of (Arg (2)));
+                           end if;
+                           Append (Text, Styles.Counter_Text (Kind_Of (Arg (3)), Counters (K).Value));
+                           First := False;
+                        end if;
+                     end loop;
+                     if First then
+                        Append (Text, Styles.Counter_Text (Kind_Of (Arg (3)), 0));
+                     end if;
+                  end;
+               elsif Name = "attr" then
+                  Append (Text, XML.Get (E, Arg (1)));
+               elsif Item = "open-quote" then
+                  Append (Text, Quote (To_String (Style.Quotes), Quote_Depth, True));
+                  Quote_Depth := Quote_Depth + 1;
+               elsif Item = "close-quote" then
+                  if Quote_Depth > 0 then
+                     Quote_Depth := Quote_Depth - 1;
+                     Append (Text, Quote (To_String (Style.Quotes), Quote_Depth, False));
+                  end if;
+               elsif Item = "no-open-quote" then
+                  Quote_Depth := Quote_Depth + 1;
+               elsif Item = "no-close-quote" then
+                  Quote_Depth := Natural'Max (0, Quote_Depth - 1);
+               end if;
+               --  url(), images and unknown values generate nothing.
+               I := Stop_At + 1;
+            end;
+            if Length (Text) > 4_096 then
+               raise Limit;
+            end if;
+         end loop;
+      end Generate;
+
+      procedure Add_Box (Element : Positive; Part : Styles.Pseudo_Part; Style : Computed) is
+         Text : Unbounded_String;
+         Shown : Boolean := True;
+      begin
+         if Part /= Styles.First_Letter then
+            Count (Style.Counter_Ops, Element, Pseudo_Element);
+            Generate (To_String (Style.Content), Tree (Element), Style, Text, Shown);
+         end if;
+         if Shown and then Generated.Last_Index < 4_096 then
+            Generated.Append (Styles.Pseudo_Box'(Element, Part, Style, Text));
+         end if;
+      end Add_Box;
+
+      --  The ::after boxes whose element's subtree ends at I, innermost first.
+      procedure Close_Afters (I : Positive) is
+      begin
+         while not Waiting.Is_Empty and then Waiting.Last_Element.Last <= I loop
+            Enter_Scope (Waiting.Last_Element.Last);
+            Add_Box (Waiting.Last_Element.Element, Styles.After, Waiting.Last_Element.Style);
+            Waiting.Delete_Last;
+         end loop;
+      end Close_Afters;
+
       procedure Style_Node (I : Positive) is
          E : XML.Element renames Tree (I);
          Parent : Computed;
          C : Computed;
          Selected : Winners;
-         procedure Select_List (List : Declarations.Vector; Specificity : Natural) is
+         procedure Select_List (List : Declarations.Vector; Specificity : Natural; Into : in out Winners;
+                                Base : Computed) is
          begin
             Charge (List.Last_Index);
             for D of List loop
                declare
                   Rank : constant Positive := 1 + Specificity + (if D.Important then 100_000_000 else 0);
                begin
-                  if Rank >= Selected (D.Key).Rank then
+                  if Rank >= Into (D.Key).Rank then
                      declare
-                        Trial : Computed := C;
+                        Trial : Computed := Base;
                      begin
                         Apply (Trial, Parent, D.Key, To_String (D.Value), Options);
-                        Selected (D.Key) := (Rank, D.Value);
+                        Into (D.Key) := (Rank, D.Value);
                      exception
                         when Invalid => Warn;
                      end;
@@ -1996,11 +2386,11 @@ package body Books.CSS is
          C := Defaults (E, Parent);
          if Options.Publisher and then not E.Is_Text then
             for R of Selectors loop
-               if Matches (R.Chain, R.Chain.Last_Index, I) then
-                  Select_List (Data (R.Block), R.Specificity);
+               if R.Part = Whole and then Matches (R.Chain, R.Chain.Last_Index, I) then
+                  Select_List (Data (R.Block), R.Specificity, Selected, C);
                end if;
             end loop;
-            Select_List (Parse_List (Clean (XML.Get (E, "style"))), 50_000_000);
+            Select_List (Parse_List (Clean (XML.Get (E, "style"))), 50_000_000, Selected, C);
             for K in Property loop
                if Selected (K).Rank > 0 then
                   begin
@@ -2013,9 +2403,55 @@ package body Books.CSS is
          end if;
          Styles.Settle_Border (C);
          Sheet.Append (C);
+         if E.Is_Text then
+            return;
+         end if;
+         Enter_Scope (I);
+         Count (C.Counter_Ops, E.Parent, E);
+         --  The pseudo-elements' styles inherit from the element's.
+         if Has_Parts and then Options.Publisher and then C.Display /= Hidden then
+            for Part in Before_Part .. Letter_Part loop
+               declare
+                  Chosen : Winners;
+                  Any : Boolean := False;
+                  P : Computed := Defaults (Pseudo_Element, C);
+                  Saved : constant Computed := Parent;
+               begin
+                  for R of Selectors loop
+                     if R.Part = Part and then Matches (R.Chain, R.Chain.Last_Index, I) then
+                        Parent := C;
+                        Select_List (Data (R.Block), R.Specificity, Chosen, P);
+                        Parent := Saved;
+                        Any := True;
+                     end if;
+                  end loop;
+                  if Any then
+                     for K in Property loop
+                        if Chosen (K).Rank > 0 then
+                           begin
+                              Apply (P, C, K, To_String (Chosen (K).Value), Options);
+                           exception
+                              when Invalid => Warn;
+                           end;
+                        end if;
+                     end loop;
+                     Styles.Settle_Border (P);
+                     case Part is
+                        when Before_Part => Add_Box (I, Styles.Before, P);
+                        when After_Part =>
+                           if Waiting.Last_Index < 256 then
+                              Waiting.Append (Waiting_After'(I, Natural'Max (I, E.Last), P));
+                           end if;
+                        when Letter_Part => Add_Box (I, Styles.First_Letter, P);
+                     end case;
+                  end if;
+               end;
+            end loop;
+         end if;
       end Style_Node;
    begin
       Sheet.Clear;
+      Generated.Clear;
       Fonts.Clear;
       Warnings := 0;
       Status := OK;
@@ -2090,6 +2526,7 @@ package body Books.CSS is
       for I in 1 .. Tree.Last_Index loop
          Charge;
          Style_Node (I);
+         Close_Afters (I);
       end loop;
    exception
       when Cancel => Status := Stopped;

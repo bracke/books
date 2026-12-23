@@ -23,6 +23,8 @@ package Books.Styles is
    type Line_Kind is (Solid, Dotted, Dashed, Double, Groove, Ridge, Inset, Outset);
    type Side_Kinds is array (Side) of Line_Kind;
    type Side_Inks is array (Side) of Ada.Strings.Unbounded.Unbounded_String;
+   type Counter_Op is (Reset_Op, Increment_Op, Set_Op);
+   type Counter_Texts is array (Counter_Op) of Ada.Strings.Unbounded.Unbounded_String;
    type Computed is record
       Display : Display_Mode := Inline_Box;
       Align : Alignment := Start;
@@ -57,7 +59,22 @@ package Books.Styles is
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;
+      --  content and quotes as written, empty for normal and auto, and
+      --  counter-reset, counter-increment and counter-set as written, for
+      --  generated content and its counters.
+      Content, Quotes : Ada.Strings.Unbounded.Unbounded_String;
+      Counter_Ops : Counter_Texts;
    end record;
+   --  A pseudo-element's box: ::before or ::after with the text its content
+   --  generates, or ::first-letter, which styles the element's first letter.
+   type Pseudo_Part is (Before, After, First_Letter);
+   type Pseudo_Box is record
+      Element : Positive := 1;
+      Part : Pseudo_Part := Before;
+      Style : Computed;
+      Text : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+   package Pseudo_Boxes is new Ada.Containers.Vectors (Positive, Pseudo_Box);
    type Preferences is record
       Width : Positive := 800;
       Base_Size : Positive range 8 .. 72 := 18;
@@ -70,6 +87,9 @@ package Books.Styles is
    --  A list item's marker for its counter's Value: a bullet, a number in
    --  the marker's style with a full stop, Marker_Text, or nothing.
    function Caption (C : Computed; Value : Integer) return String;
+   --  Value in a counter style, as counter() shows it: Caption without the
+   --  full stop.
+   function Counter_Text (Kind : Marker_Kind; Value : Integer) return String;
 
    --  The codepoints drawn for Point, a codepoint of the text, after
    --  text-transform and small caps: Count of them, more than one where
