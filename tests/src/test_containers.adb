@@ -11,9 +11,11 @@ with Books.Jobs;
 with Books.Types;
 with Fixtures;
 with Hostkit.Fs;
+with Hostkit.Host;
 
 procedure Test_Containers is
    use type Books.Types.Publication_ID;
+   use type Hostkit.Host.Kind;
    Name : constant String := "obj/books-generated.epub";
    Book : Source;
    Stop : Books.Jobs.Cancellation;
@@ -117,12 +119,15 @@ begin
    Assert (Status = Read_Error, "directory refused");
    Open (Book, "/dev/null", Stop, Status);
    Assert (Status = Read_Error, "device refused");
-   Open (Fixtures.Basic);
-   Ada.Directories.Delete_File (Name);
-   Assert (Hostkit.Fs.Create_FIFO (Name, 8#600#), "replacement pipe");
-   Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed, "pipe replacement is nonblocking");
-   Open (Book, Name, Stop, Status);
-   Assert (Status = Read_Error and then Hostkit.Fs.Delete_File (Name), "pipe rejected on open");
+   --  A book replaced by a named pipe, which Windows has none of.
+   if Hostkit.Host.Current /= Hostkit.Host.Windows then
+      Open (Fixtures.Basic);
+      Ada.Directories.Delete_File (Name);
+      Assert (Hostkit.Fs.Create_FIFO (Name, 8#600#), "replacement pipe");
+      Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed, "pipe replacement is nonblocking");
+      Open (Book, Name, Stop, Status);
+      Assert (Status = Read_Error and then Hostkit.Fs.Delete_File (Name), "pipe rejected on open");
+   end if;
    Open (Fixtures.Basic);
    Open (Book, Name & ASCII.NUL & ".other", Stop, Status);
    Assert (Status = Read_Error, "no truncated path");

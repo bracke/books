@@ -2,6 +2,7 @@ with Ada.Characters.Handling;
 with Ada.Directories;
 with Guikit.Utf8;
 with Hostkit.Fs;
+with Hostkit.Path_Text;
 
 package body Books.Chooser is
    use Ada.Strings.Unbounded;
@@ -16,10 +17,12 @@ package body Books.Chooser is
    begin
       if Name = "../" then
          return D.Containing_Directory (Folder);
-      elsif Folder = "" or else Name = "" or else Name (Name'First) = '/' then
+      elsif Folder = "" or else Name = "" or else Hostkit.Path_Text.Root_Length (Name) > 0 then
          return Name;
       end if;
-      return Folder & (if Folder (Folder'Last) = '/' then "" else "/") & Name;
+      --  Folder is Full_Name's, so joined with the host's own separator.
+      return Folder & (if Hostkit.Path_Text.Is_Separator_In (Folder, Folder (Folder'Last)) then ""
+                       else [1 => Hostkit.Fs.Separator]) & Name;
    end Resolve;
 
    procedure Browse (Value : in out Listing; Path : String) is
