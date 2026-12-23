@@ -59,7 +59,13 @@ package Books.Rendering is
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
    function Width (V : View) return Positive;
    function Height (V : View) return Positive;
-   Top : constant := 84;
+   --  A length of the window's chrome (toolbar, tabs, panels, lists and
+   --  status lines) at the display scale; N is in pixels at scale 1.
+   function Px (V : View; N : Integer) return Integer is (Integer (Float (N) * V.Scale));
+   --  The window's height at scale 1, for lists that count rows of a fixed height.
+   function Unscaled_Height (V : View) return Natural is (Integer (Float (V.Height) / V.Scale));
+   --  Where the text area starts: below the toolbar and the tabs.
+   function Top (V : View) return Natural is (Px (V, 84));
    function Initialize (Font : in out Textrender.Renderer) return Boolean;
    --  The batch borrows Font's atlas or V.Combined until presentation.
    procedure Draw

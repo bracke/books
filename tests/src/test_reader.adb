@@ -73,7 +73,7 @@ begin
       Tree : constant A11y.Hosts.Tree := Guikit.Accessibility.Tree_Of (V.Access_Tree);
       pragma Unreferenced (Tree);
       X : Float := Float (Left (V) + Width (V) + 35);
-      Y : Float := Float (Top + 1);
+      Y : Float := Float (Top (V) + 1);
       P : Positive;
    begin
       Locate (V, S, X, Y, P);
@@ -81,7 +81,7 @@ begin
       V.Display := Continuous;
       V.Scroll := 20;
       X := Float (Left (V));
-      Y := Float (Top + Height (V) - 17);
+      Y := Float (Top (V) + Height (V) - 17);
       Locate (V, S, X, Y, P);
       Assert (P = 2 and then Y = 3.0, "scroll hit");
       Draw (S'Access, V, Font, Batch);
@@ -525,6 +525,25 @@ begin
          end if;
       end;
    end if;
+   --  The chrome scales with the display: toolbar buttons and the text area's top.
+   declare
+      Button_Height : Natural := 0;
+      Saved : constant View := V;
+   begin
+      V.Input := Reading;
+      V.Focus_Mode := False;
+      V.Scale := 2.0;
+      Draw (S'Access, V, Font, Batch);
+      for N of V.Access_Tree loop
+         if N.Role = Guikit.Draw.Role_Button and then N.Y = 0 and then Button_Height = 0 then
+            Button_Height := N.Height;
+         end if;
+      end loop;
+      Assert (Button_Height = 116 and then Books.Rendering.Top (V) = 168 and then Books.Rendering.Px (V, 28) = 56,
+              "chrome at scale 2" & Button_Height'Image);
+      V := Saved;
+      Draw (S'Access, V, Font, Batch);
+   end;
    --  Arabic is shaped with its font's GSUB, in whichever font of the chain
    --  draws it, and placed right to left: beh beh is an initial and a final
    --  form, lam alef one ligature.
@@ -648,7 +667,7 @@ begin
       V.Scroll := Integer (S.Flow.Rows (2).Y) + 3;
       Draw (S'Access, V, Font, Batch);
       declare
-         Pixel_Top : constant Float := Float (Top) / Float (Batch.Height) * 2.0 - 1.0 - 0.001;
+         Pixel_Top : constant Float := Float (Top (V)) / Float (Batch.Height) * 2.0 - 1.0 - 0.001;
          Selected : Natural := 0;
       begin
          for I in 1 .. Batch.Rectangle_Vertex_Count loop

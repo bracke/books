@@ -25,15 +25,15 @@ package body Books.Rendering is
    function Tab_Width (V : View) return Positive is
      (Integer'Max (1, (V.Width - Sidebar (V)) / Integer'Max (1, V.Count)));
    function First_Row (V : View) return Positive is
-     (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - 162) / 28)));
+     (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - Px (V, 162)) / Px (V, 28))));
    function Menu_Start (V : View) return Positive is
-     (Integer'Max (1, Settings.Action'Pos (V.Menu_Position) - Integer'Max (0, (V.Height - 140) / 28)));
+     (Integer'Max (1, Settings.Action'Pos (V.Menu_Position) - Integer'Max (0, (V.Height - Px (V, 140)) / Px (V, 28))));
    function Two (V : View) return Boolean is
      (V.Display = Spread and then V.Width - Sidebar (V) - 2 * V.Margin >= 500);
    function Width (V : View) return Positive is
      (Integer'Max (1, Integer'Min (V.Column,
       (V.Width - Sidebar (V) - 2 * V.Margin - (if Two (V) then 32 else 0)) / (if Two (V) then 2 else 1))));
-   function Height (V : View) return Positive is (Integer'Max (1, V.Height - Top - 60));
+   function Height (V : View) return Positive is (Integer'Max (1, V.Height - Top (V) - Px (V, 60)));
    function Left (V : View) return Natural is
      (Sidebar (V) + (V.Width - Sidebar (V) - (if Two (V) then 2 * Width (V) + 32 else Width (V))) / 2);
    function Button_Width (V : View) return Positive is (Integer'Max (1, V.Width / (Tool'Pos (Tool'Last) + 1)));
@@ -42,7 +42,7 @@ package body Books.Rendering is
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive) is
       Second : Boolean := False;
    begin
-      Y := Y - Float (Top);
+      Y := Y - Float (Top (V));
       if Two (V) then
          Second := S.Pub.RTL xor (X >= Float (Left (V) + Width (V) + 16));
       elsif V.Display = Continuous then
@@ -93,6 +93,7 @@ package body Books.Rendering is
       Run : Text_Render_Result;
       M : Textrender.Glyph_Metric;
       Used_Embedded : Boolean := False;
+      function P (N : Integer) return Integer is (Px (V, N));
       function Load (C : Natural; Italic : Boolean := False) return Boolean is
         (Font.Get_Glyph (C, M, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success
          or else Font.Get_Glyph (16#FFFD#, M) = Textrender.Success);
@@ -157,9 +158,9 @@ package body Books.Rendering is
       begin
          if Column >= 0 then
             A := Trim (Float (Column) - X0);
-            B := Trim (Float (Top) - Y0);
+            B := Trim (Float (Top (V)) - Y0);
             D := Trim (X1 - Float (Column + Width (V)));
-            E := Trim (Y1 - Float (Top + Height (V)));
+            E := Trim (Y1 - Float (Top (V) + Height (V)));
          end if;
          if M.W > A + D and then M.H > B + E then
             Run.Glyphs.Append
@@ -169,12 +170,14 @@ package body Books.Rendering is
          end if;
       end Paint;
 
-      procedure Label (Value : String; X, Y, Right : Integer; Color : Render_Color := Text_Color; Size : Float := 15.0)
+      --  Size is at the display scale unless Scaled is False: book text is laid out at it already.
+      procedure Label (Value : String; X, Y, Right : Integer; Color : Render_Color := Text_Color; Size : Float := 15.0;
+                       Scaled : Boolean := True)
       is
          I : Integer := Value'First;
          Pos : Float := Float (X);
          C : Natural;
-         Scale : constant Float := Size / Float (Layout.Raster_Size);
+         Scale : constant Float := Size * (if Scaled then V.Scale else 1.0) / Float (Layout.Raster_Size);
       begin
          while I <= Value'Last and then Y > 0 and then Y <= V.Height loop
             Guikit.Utf8.Decode_Next_Codepoint (Value, I, C);
@@ -202,16 +205,16 @@ package body Books.Rendering is
                       Own : Boolean := True) is
          use type Styles.Marker_Kind, Styles.Display_Mode;
          L : constant Natural := Origin (V, S.Pub.RTL, Second);
-         Base : constant Integer := Top + (if V.Display = Continuous then
+         Base : constant Integer := Top (V) + (if V.Display = Continuous then
                                            Boolean'Pos (Second) * Height (V) - V.Scroll else 0);
          --  A rectangle clipped to this page's column and text area: backgrounds,
          --  borders, marks, selections and decorations never spill over the
          --  other page, the margins or the bars.
          procedure Fill (X, Y, W, H : Integer; Color : Render_Color) is
             X0 : constant Integer := Integer'Max (X, L);
-            Y0 : constant Integer := Integer'Max (Y, Top);
+            Y0 : constant Integer := Integer'Max (Y, Top (V));
             X1 : constant Integer := Integer'Min (X + W, L + Width (V));
-            Y1 : constant Integer := Integer'Min (Y + H, Top + Height (V));
+            Y1 : constant Integer := Integer'Min (Y + H, Top (V) + Height (V));
          begin
             if X1 > X0 and then Y1 > Y0 then
                Box (X0, Y0, X1 - X0, Y1 - Y0, Color);
@@ -219,8 +222,8 @@ package body Books.Rendering is
          end Fill;
          procedure Picture (P : Media.Picture; X, Y : Integer; W, H : Positive) is
             package Shared renames Guikit.Shared_Bytes;
-            First : constant Integer := Integer'Max (Top, Y);
-            Last : constant Integer := Integer'Min (Top + Height (V), Y + H);
+            First : constant Integer := Integer'Max (Top (V), Y);
+            Last : constant Integer := Integer'Min (Top (V) + Height (V), Y + H);
             Skip : constant Natural := Integer'Min (P.Height - 1, (First - Y) * P.Height / H);
             Pixels : Shared.Bytes := P.Pixels;
          begin
@@ -246,8 +249,8 @@ package body Books.Rendering is
             Style : Styles.Computed renames N.Style;
             X : constant Integer := L + Integer (Row.X);
             Y : constant Integer := Base + Integer (Row.Y);
-            A : constant Integer := Integer'Max (Y, Top);
-            B : constant Integer := Integer'Min (Y + Integer (Row.Height), Top + Height (V));
+            A : constant Integer := Integer'Max (Y, Top (V));
+            B : constant Integer := Integer'Min (Y + Integer (Row.Height), Top (V) + Height (V));
             W : constant Integer := Integer'Min (L + Width (V) - X, Integer (Row.Width));
             First : constant Boolean := Row.First <= N.First + 1;
             Edge : constant Natural := Integer (Style.Border);
@@ -283,8 +286,8 @@ package body Books.Rendering is
                        Ada.Strings.Fixed.Trim (N.Ordinal'Image, Ada.Strings.Left) & "."
                      else Guikit.Utf8.Encode (16#2022#));
                begin
-                  Label (Caption, Integer'Max (L, X - 32), Base + Integer (Row.Baseline), X - 2,
-                         Text_Color, Float'Min (Style.Size, 15.0));
+                  Label (Caption, Integer'Max (L, X - Px (V, 32)), Base + Integer (Row.Baseline), X - Px (V, 2),
+                         Text_Color, Float'Min (Style.Size, 15.0 * V.Scale), Scaled => False);
                end;
             end if;
          end Decorate;
@@ -336,8 +339,8 @@ package body Books.Rendering is
                            Y0 : constant Integer := Base + Integer (Float'Max (0.0, Flow.Rows (Lo).Y - Above));
                            Y1 : constant Integer := Base + Integer (Float'Min
                              (Float (Height (V)), Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + Below));
-                           A : constant Integer := Integer'Max (Y0, Top);
-                           B : constant Integer := Integer'Min (Y1, Top + Height (V));
+                           A : constant Integer := Integer'Max (Y0, Top (V));
+                           B : constant Integer := Integer'Min (Y1, Top (V) + Height (V));
                            X : constant Integer := L + Integer (D.X);
                            W : constant Integer := Integer'Min (L + Width (V) - X, Integer (D.Width));
                         begin
@@ -373,8 +376,8 @@ package body Books.Rendering is
          Boxes;
          for Row of Flow.Rows loop
             exit when Row.Page > Number;
-            if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top
-              and then Base + Integer (Row.Y) < Top + Height (V)
+            if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top (V)
+              and then Base + Integer (Row.Y) < Top (V) + Height (V)
             then
                declare
                   Role : Accessibility_Role := Role_Static_Text;
@@ -389,7 +392,7 @@ package body Books.Rendering is
                      Node := Doc.Tree (Node).Parent;
                   end loop;
                   Describe (Role, Slice (Doc.Visible, Row.First + 1, Row.Limit),
-                            Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top, Base + Integer (Row.Y)),
+                            Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
                             Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)),
                             Selected => Own and then Row.First < S.Selection_End
                                           and then Row.Limit > S.Selection_Start);
@@ -413,7 +416,7 @@ package body Books.Rendering is
                         then
                            Describe (Role_Button,
                                      Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
-                                     Integer'Max (L, Integer (X)), Integer'Max (Top, Base + Integer (Row.Y)),
+                                     Integer'Max (L, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
                                      Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
                         end if;
                         for M of S.Marks loop
@@ -456,8 +459,8 @@ package body Books.Rendering is
       Describe (Role_Window, Text ("title"), 0, 0, V.Width, V.Height);
       Box (0, 0, V.Width, V.Height, Main_Color);
       if not V.Focus_Mode then
-         Box (0, 0, V.Width, 58, Toolbar_Color);
-         Box (0, V.Height - 38, V.Width, 38, Bottom_Bar_Color);
+         Box (0, 0, V.Width, P (58), Toolbar_Color);
+         Box (0, V.Height - P (38), V.Width, P (38), Bottom_Bar_Color);
       end if;
       if V.Input = Reading then
          if not V.Focus_Mode then
@@ -466,8 +469,8 @@ package body Books.Rendering is
                   X : constant Natural := Tool'Pos (Action) * Button_Width (V);
                   Caption : constant String := Text ("tool." & Action'Image);
                begin
-                  Describe (Role_Button, Caption, X, 0, Button_Width (V), 58);
-                  Label (Caption, X + 8, 35, X + Button_Width (V) - 3);
+                  Describe (Role_Button, Caption, X, 0, Button_Width (V), P (58));
+                  Label (Caption, X + P (8), P (35), X + Button_Width (V) - P (3));
                end;
             end loop;
             if V.Count > 1 then
@@ -476,9 +479,9 @@ package body Books.Rendering is
                      X : constant Natural := Sidebar (V) + (I - 1) * Tab_Width (V);
                      Caption : constant String := I'Image & " " & To_String (V.Tab_Names (I));
                   begin
-                     Box (X, 58, Tab_Width (V), 26, (if I = V.Current then Selection_Color else Pane_Color));
-                     Describe (Role_Tab, Caption, X, 58, Tab_Width (V), 26, Selected => I = V.Current);
-                     Label (Caption, X + 3, 76, X + Tab_Width (V) - 2, Size => 13.0);
+                     Box (X, P (58), Tab_Width (V), P (26), (if I = V.Current then Selection_Color else Pane_Color));
+                     Describe (Role_Tab, Caption, X, P (58), Tab_Width (V), P (26), Selected => I = V.Current);
+                     Label (Caption, X + P (3), P (76), X + Tab_Width (V) - P (2), Size => 13.0);
                   end;
                end loop;
             end if;
@@ -503,13 +506,13 @@ package body Books.Rendering is
                  else "")
               & "  " & To_String (V.Buffer);
          begin
-            Describe (Role_Text_Input, Prompt, 12, 0, V.Width, 58, True);
+            Describe (Role_Text_Input, Prompt, P (12), 0, V.Width, P (58), True);
             if V.Input = Confirm_Web then
-               Label (Text ("web"), 20, 35, V.Width - 12);
+               Label (Text ("web"), P (20), P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
               | Commands
             then
-               Label (Prompt, 20, 35, V.Width - 12);
+               Label (Prompt, P (20), P (35), V.Width - P (12));
             else
                declare
                   Before : constant Natural := Prompt'Last - Length (V.Buffer);
@@ -518,7 +521,7 @@ package body Books.Rendering is
                begin
                   Label (Prompt (1 .. A) & (if A = B then "|" else "[") & Prompt (A + 1 .. B)
                          & (if A = B then "" else "]") & Prompt (B + 1 .. Prompt'Last),
-                         20, 35, V.Width - 12, (if V.Miss then Error_Text_Color else Text_Color));
+                         P (20), P (35), V.Width - P (12), (if V.Miss then Error_Text_Color else Text_Color));
                end;
             end if;
          end;
@@ -526,46 +529,47 @@ package body Books.Rendering is
       V.Web_Shown := False;
       if V.Input = Confirm_Web then
          declare
-            Columns : constant Positive := Integer'Max (1, (V.Width - 40) / 18);
+            Columns : constant Positive := Integer'Max (1, (V.Width - P (40)) / P (18));
             Start : Positive := 1;
-            Y : Natural := 82;
+            Y : Natural := P (82);
          begin
-            while Start <= Length (V.Buffer) and then Y <= V.Height - 20 loop
+            while Start <= Length (V.Buffer) and then Y <= V.Height - P (20) loop
                Label (Slice (V.Buffer, Start, Natural'Min (Length (V.Buffer), Start + Columns - 1)),
-                      20, Y, V.Width - 12);
+                      P (20), Y, V.Width - P (12));
                Start := Start + Columns;
-               Y := Y + 22;
+               Y := Y + P (22);
             end loop;
-            V.Web_Shown := Start > Length (V.Buffer) and then V.Width >= 360;
+            V.Web_Shown := Start > Length (V.Buffer) and then V.Width >= P (360);
             if not V.Web_Shown then
-               Label (Text ("enlarge"), 20, V.Height - 5, V.Width - 12, Error_Text_Color);
+               Label (Text ("enlarge"), P (20), V.Height - P (5), V.Width - P (12), Error_Text_Color);
             end if;
          end;
       elsif V.Input = Opening then
          declare
-            Y : Natural := 124;
+            Y : Natural := P (124);
             Heading : constant String :=
               (if V.Picker.Failed then Text ("error.read") elsif V.Picker.Partial then Text ("partial")
                else Text ("folder")) & "  " & To_String (V.Picker.Folder);
          begin
-            Describe (Role_Static_Text, Heading, 16, 62, V.Width - 24, 28);
-            Label (Heading, 20, 84, V.Width - 12);
-            for I in Chooser.First (V.Picker, V.Height) .. V.Picker.Names.Last_Index loop
-               exit when Y > V.Height - 40;
+            Describe (Role_Static_Text, Heading, P (16), P (62), V.Width - P (24), P (28));
+            Label (Heading, P (20), P (84), V.Width - P (12));
+            for I in Chooser.First (V.Picker, Unscaled_Height (V)) .. V.Picker.Names.Last_Index loop
+               exit when Y > V.Height - P (40);
                if I = V.Picker.Selected then
-                  Box (12, Y - 20, V.Width - 24, 28, Selection_Color);
+                  Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
                end if;
-               Describe (Role_Button, V.Picker.Names (I), 12, Y - 20, V.Width - 24, 28, I = V.Picker.Selected);
-               Label (V.Picker.Names (I), 24, Y, V.Width - 16);
-               Y := Y + 28;
+               Describe (Role_Button, V.Picker.Names (I), P (12), Y - P (20), V.Width - P (24), P (28),
+                         I = V.Picker.Selected);
+               Label (V.Picker.Names (I), P (24), Y, V.Width - P (16));
+               Y := Y + P (28);
             end loop;
          end;
       elsif V.Input = Commands then
          declare
-            Y : Natural := 92;
+            Y : Natural := P (92);
          begin
             for Item in Settings.Action'Val (Menu_Start (V)) .. Settings.Menu_Item'Last loop
-               exit when Y > V.Height - 40;
+               exit when Y > V.Height - P (40);
                declare
                   Caption : Unbounded_String := To_Unbounded_String (Text ("menu." & Item'Image));
                begin
@@ -578,64 +582,64 @@ package body Books.Rendering is
                      end if;
                   end loop;
                   if Item = V.Menu_Position then
-                     Box (12, Y - 20, V.Width - 24, 28, Selection_Color);
+                     Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
                   end if;
-                  Describe (Role_Menu_Item, To_String (Caption), 12, Y - 20, Integer'Max (1, V.Width - 24),
-                            28, Item = V.Menu_Position);
-                  Label (To_String (Caption), 24, Y, V.Width - 16);
-                  Y := Y + 28;
+                  Describe (Role_Menu_Item, To_String (Caption), P (12), Y - P (20), Integer'Max (1, V.Width - P (24)),
+                            P (28), Item = V.Menu_Position);
+                  Label (To_String (Caption), P (24), Y, V.Width - P (16));
+                  Y := Y + P (28);
                end;
             end loop;
          end;
       elsif V.Input = Results_List and then S /= null then
          declare
-            Y : Natural := 92;
+            Y : Natural := P (92);
          begin
-            for I in Integer'Max (1, V.Selected - (V.Height - 140) / 28) .. S.Matches.Last_Index loop
-               exit when Y > V.Height - 40;
+            for I in Integer'Max (1, V.Selected - (V.Height - P (140)) / P (28)) .. S.Matches.Last_Index loop
+               exit when Y > V.Height - P (40);
                declare
                   M : Reader.Result_Item renames S.Matches (I);
                   Caption : constant String :=
                     Text ("chapter") & M.Position.Spine'Image & "   " & To_String (M.Snippet);
                begin
                   if I = V.Selected then
-                     Box (12, Y - 20, V.Width - 24, 28, Selection_Color);
+                     Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
                   end if;
-                  Describe (Role_Button, Caption, 12, Y - 20, V.Width - 24, 28, I = V.Selected);
-                  Label (Caption, 24, Y, V.Width - 16);
-                  Y := Y + 28;
+                  Describe (Role_Button, Caption, P (12), Y - P (20), V.Width - P (24), P (28), I = V.Selected);
+                  Label (Caption, P (24), Y, V.Width - P (16));
+                  Y := Y + P (28);
                end;
             end loop;
          end;
       elsif V.Input = Recents then
          for I in 1 .. V.Preferences.Recent.Last_Index loop
             if I = V.Selected then
-               Box (12, 52 + 28 * I, V.Width - 24, 28, Selection_Color);
+               Box (P (12), P (52) + P (28) * I, V.Width - P (24), P (28), Selection_Color);
             end if;
-            Label (V.Preferences.Recent (I), 24, 72 + 28 * I, V.Width - 16);
+            Label (V.Preferences.Recent (I), P (24), P (72) + P (28) * I, V.Width - P (16));
          end loop;
       elsif S = null then
-         Label (Text ("title"), 42, 138, V.Width, Text_Color, 28.0);
-         Label (Text ("welcome"), 42, 184, V.Width);
+         Label (Text ("title"), P (42), P (138), V.Width, Text_Color, 28.0);
+         Label (Text ("welcome"), P (42), P (184), V.Width);
       else
          Label (V.Current'Image & " /" & V.Count'Image & "    " &
                 To_String (if S.Status = OK and then not S.Loading then S.Pub.Title else S.Path),
-                16, V.Height - 14, V.Width - 265);
+                P (16), V.Height - P (14), V.Width - P (265));
          if S.Loading then
-            Label (Text ("loading"), 40, 120, V.Width);
+            Label (Text ("loading"), P (40), P (120), V.Width);
          elsif S.Status /= OK then
-            Label (Text (Key (S.Status)), 40, 120, V.Width, Error_Text_Color);
+            Label (Text (Key (S.Status)), P (40), P (120), V.Width, Error_Text_Color);
          else
             if V.Panel and then V.Info then
-               Box (0, 58, Sidebar (V), V.Height - 96, Pane_Color);
+               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
                declare
-                  Y : Natural := 88;
+                  Y : Natural := P (88);
                   procedure Field (Value : String) is
                   begin
                      if Value /= "" then
-                        Label (Value, 12, Y, Sidebar (V) - 6);
-                        Describe (Role_Static_Text, Value, 0, Y - 20, Sidebar (V), 28);
-                        Y := Y + 28;
+                        Label (Value, P (12), Y, Sidebar (V) - P (6));
+                        Describe (Role_Static_Text, Value, 0, Y - P (20), Sidebar (V), P (28));
+                        Y := Y + P (28);
                      end if;
                   end Field;
                begin
@@ -649,15 +653,15 @@ package body Books.Rendering is
                   Field (Text ("chapter") & S.Doc.Occurrence'Image & " /" & S.Pub.Spine.Last_Index'Image);
                end;
             elsif V.Panel and then V.Notes then
-               Box (0, 58, Sidebar (V), V.Height - 96, Pane_Color);
-               Label (Text ("marks"), 12, 88, Sidebar (V));
+               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
+               Label (Text ("marks"), P (12), P (88), Sidebar (V));
                declare
-                  Y : Natural := 122;
+                  Y : Natural := P (122);
                begin
                   for I in First_Row (V) .. S.Marks.Last_Index loop
-                     exit when Y > V.Height - 40;
+                     exit when Y > V.Height - P (40);
                      if I = V.Selected then
-                        Box (0, Y - 20, Sidebar (V), 28, Selection_Color);
+                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
                      end if;
                      declare
                         M : Reader.Annotation renames S.Marks (I);
@@ -665,31 +669,32 @@ package body Books.Rendering is
                                (if M.Note /= "" then To_String (M.Note) elsif M.Is_Bookmark then Text ("bookmark")
                                 else To_String (M.Quote));
                      begin
-                        Describe (Role_Button, Caption, 0, Y - 20, Sidebar (V), 28, Selected => I = V.Selected);
-                        Label (Caption, 12, Y, Sidebar (V) - 6);
+                        Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28), Selected => I = V.Selected);
+                        Label (Caption, P (12), Y, Sidebar (V) - P (6));
                      end;
-                     Y := Y + 28;
+                     Y := Y + P (28);
                   end loop;
                end;
             elsif V.Panel then
-               Box (0, 58, Sidebar (V), V.Height - 96, Pane_Color);
+               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
                Label (Text (case V.Section is
                          when Navigation.Contents => "contents",
                          when Navigation.Landmarks => "landmarks",
-                         when Navigation.Pages => "pages"), 12, 88, Sidebar (V));
+                         when Navigation.Pages => "pages"), P (12), P (88), Sidebar (V));
                declare
                   List : Navigation.Links.Vector renames S.Guide.Lists (V.Section);
-                  Y : Natural := 122;
+                  Y : Natural := P (122);
                begin
                   for I in First_Row (V) .. List.Last_Index loop
-                     exit when Y > V.Height - 40;
+                     exit when Y > V.Height - P (40);
                      if I = V.Selected then
-                        Box (0, Y - 20, Sidebar (V), 28, Selection_Color);
+                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
                      end if;
-                     Describe (Role_Button, To_String (List (I).Label), 0, Y - 20, Sidebar (V), 28,
+                     Describe (Role_Button, To_String (List (I).Label), 0, Y - P (20), Sidebar (V), P (28),
                                Selected => I = V.Selected);
-                     Label (To_String (List (I).Label), (if List (I).Parent > 0 then 25 else 12), Y, Sidebar (V) - 6);
-                     Y := Y + 28;
+                     Label (To_String (List (I).Label), (if List (I).Parent > 0 then P (25) else P (12)), Y,
+                            Sidebar (V) - P (6));
+                     Y := Y + P (28);
                   end loop;
                end;
             end if;
@@ -703,28 +708,28 @@ package body Books.Rendering is
                Page (True, S.Doc, S.Flow, S.Page + 1);
             end if;
             if S.Pending not in Reader.Idle | Reader.Look_Around then
-               Label (Text ("working"), 20, V.Height - 44, V.Width);
+               Label (Text ("working"), P (20), V.Height - P (44), V.Width);
             elsif S.Notice /= OK then
-               Label (Text (Key (S.Notice)), 20, V.Height - 44, V.Width, Error_Text_Color);
+               Label (Text (Key (S.Notice)), P (20), V.Height - P (44), V.Width, Error_Text_Color);
             elsif S.Wrapped then
-               Label (Text ("wrapped"), 20, V.Height - 44, V.Width);
+               Label (Text ("wrapped"), P (20), V.Height - P (44), V.Width);
             elsif S.Flow.Items.Is_Empty then
-               Label (Text ("empty"), Left (V), 130, V.Width);
+               Label (Text ("empty"), Left (V), P (130), V.Width);
             end if;
             Label ((if Reader.Mark_At_Page (S.all) > 0 then "* " else "") &
                    (if Reader.Book_Page (S.all) = 0 then
                        Text ("chapter") & S.Doc.Occurrence'Image & "    " & Text ("page") & S.Page'Image
                        & " /" & S.Flow.Pages'Image
                     else Text ("book_page") & Reader.Book_Page (S.all)'Image & " /" & S.Page_Totals.Last_Element'Image),
-                   Integer'Max (0, V.Width - 255), V.Height - 14, V.Width);
+                   Integer'Max (0, V.Width - P (255)), V.Height - P (14), V.Width);
          end if;
       end if;
       if V.Preferences.Recovered and then not V.Save_Failed then
-         Label (Text ("recovered"), 12, V.Height - 46, V.Width);
+         Label (Text ("recovered"), P (12), V.Height - P (46), V.Width);
       elsif V.Save_Failed then
-         Label (Text ("error.save"), 12, V.Height - 46, V.Width, Error_Text_Color);
+         Label (Text ("error.save"), P (12), V.Height - P (46), V.Width, Error_Text_Color);
       elsif V.Overflow then
-         Label (Text ("error.limit"), 12, V.Height - 46, V.Width, Error_Text_Color);
+         Label (Text ("error.limit"), P (12), V.Height - P (46), V.Width, Error_Text_Color);
       end if;
       V.Version := V.Version mod (Natural'Last - 1) + 1;
       Run.Status := Text_Render_Success;

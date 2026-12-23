@@ -804,10 +804,10 @@ package body Books.Desktop is
                   end if;
                end if;
             elsif V.Input = Opening and then (Key in K.Up | K.Down or else E.Click) then
-               if E.Click and then E.Y >= 104.0 and then E.Y < Float (V.Height - 32) then
+               if E.Click and then E.Y >= Float (Px (V, 104)) and then E.Y < Float (V.Height - Px (V, 32)) then
                   declare
-                     Row : constant Positive := Chooser.First (V.Picker, V.Height)
-                       + Natural (Float'Floor ((E.Y - 104.0) / 28.0));
+                     Row : constant Positive := Chooser.First (V.Picker, Unscaled_Height (V))
+                       + Natural (Float'Floor ((E.Y - Float (Px (V, 104))) / Float (Px (V, 28))));
                   begin
                      if Row <= V.Picker.Names.Last_Index then
                         V.Picker.Selected := Row;
@@ -836,9 +836,9 @@ package body Books.Desktop is
                   end loop;
                elsif Key = K.Enter then
                   Invoke (V.Menu_Position);
-               elsif E.Click and then E.Y in 72.0 .. Float (V.Height - 40) then
+               elsif E.Click and then E.Y in Float (Px (V, 72)) .. Float (V.Height - Px (V, 40)) then
                   declare
-                     Row : constant Integer := Menu_Start (V) + (Integer (E.Y) - 72) / 28;
+                     Row : constant Integer := Menu_Start (V) + (Integer (E.Y) - Px (V, 72)) / Px (V, 28);
                   begin
                      if Row <= Settings.Action'Pos (Settings.Quit) then
                         Invoke (Settings.Action'Val (Row));
@@ -866,10 +866,10 @@ package body Books.Desktop is
                S.Match := 0;
                S.Match_End := 0;
             elsif V.Input = Results_List then
-               if E.Click and then E.Y >= 72.0 then
+               if E.Click and then E.Y >= Float (Px (V, 72)) then
                   declare
-                     Row : constant Integer := Integer'Max (1, V.Selected - (V.Height - 140) / 28)
-                       + Integer (Float'Floor ((E.Y - 72.0) / 28.0));
+                     Row : constant Integer := Integer'Max (1, V.Selected - (V.Height - Px (V, 140)) / Px (V, 28))
+                       + Integer (Float'Floor ((E.Y - Float (Px (V, 72))) / Float (Px (V, 28))));
                   begin
                      if Row <= S.Matches.Last_Index then
                         V.Selected := Row;
@@ -1104,7 +1104,7 @@ package body Books.Desktop is
                            Drag_Tab := 0;
                         end if;
                         return;
-                     elsif not V.Focus_Mode and then BY in 0.0 .. 57.0 and then BX >= 0.0
+                     elsif not V.Focus_Mode and then BY in 0.0 .. Float (Px (V, 58)) - 1.0 and then BX >= 0.0
                        and then BX < Float (Button_Width (V) * (Tool'Pos (Tool'Last) + 1))
                      then
                         declare
@@ -1115,7 +1115,8 @@ package body Books.Desktop is
                            Dispatch ((Key => Keys (Button), Primary => Button in Open_File | Find_Text, others => <>));
                         end;
                         return;
-                     elsif not V.Focus_Mode and then V.Count > 1 and then BY in 58.0 .. 83.0
+                     elsif not V.Focus_Mode and then V.Count > 1
+                       and then BY in Float (Px (V, 58)) .. Float (Top (V)) - 1.0
                        and then BX >= Float (Sidebar (V))
                      then
                         V.Current := Integer'Min (V.Count, 1 + (Integer (BX) - Sidebar (V)) / Tab_Width (V));
@@ -1124,13 +1125,13 @@ package body Books.Desktop is
                         return;
                      elsif S = null or else S.Loading or else S.Status /= OK then
                         return;
-                     elsif V.Panel and then abs (AX - Float (Sidebar (V))) <= 6.0 then
-                        V.Panel_Width := Integer'Max (160, Integer'Min (560, Integer (BX)));
+                     elsif V.Panel and then abs (AX - Float (Sidebar (V))) <= Float (Px (V, 6)) then
+                        V.Panel_Width := Integer'Max (Px (V, 160), Integer'Min (Px (V, 560), Integer (BX)));
                         return;
                      elsif V.Panel and then BX < Float (Sidebar (V)) then
-                        if not V.Info and then BY in 102.0 .. Float (V.Height - 40) then
+                        if not V.Info and then BY in Float (Px (V, 102)) .. Float (V.Height - Px (V, 40)) then
                            declare
-                              Index : constant Positive := First_Row (V) + (Integer (BY) - 102) / 28;
+                              Index : constant Positive := First_Row (V) + (Integer (BY) - Px (V, 102)) / Px (V, 28);
                               Last : constant Natural := (if V.Notes then S.Marks.Last_Index
                                                          else S.Guide.Lists (V.Section).Last_Index);
                            begin
