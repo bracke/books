@@ -1069,6 +1069,30 @@ begin
               and then Row (6).X = 0.0 and then Near (Row (6).Y, Row (1).Height),
               "a float in an absolute box" & Row (2).X'Image & Row (4).X'Image & Row (4).Y'Image & Row (5).X'Image
               & Row (5).Y'Image & Row (6).X'Image);
+      --  An absolutely positioned box in columns: placed, not spread over them.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<div style='margin:0;columns:2;column-gap:0'><p style='margin:0'>l1</p><p style='margin:0'>l2</p>"
+         & "<p style='margin:0;position:absolute;top:200px;left:10px'>abs</p><p style='margin:0;background:red'>l3</p>"
+         & "<p style='margin:0'>l4</p></div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Near (Row (3).X, 10.0) and then Near (Row (3).Y, 200.0)
+              and then Row (1).X = 0.0 and then Near (Row (2).Y, Row (1).Height)
+              and then Near (Row (4).X, 150.0) and then Near (Row (4).Y, 0.0)
+              and then Near (Row (5).X, 150.0) and then Near (Row (5).Y, Row (4).Height),
+              "an absolute box in columns" & Row (3).X'Image & Row (3).Y'Image & Row (4).X'Image & Row (4).Y'Image);
+      Assert (S.Flow.Decorations.Last_Index = 1 and then Near (S.Flow.Decorations (1).X, 150.0),
+              "its boxes moved with their rows" & S.Flow.Decorations (1).X'Image);
+      --  Columns in an absolutely positioned box: balanced, never broken across pages.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<div style='margin:0;position:absolute;top:50px;left:0;width:200px;columns:2;column-gap:0;"
+         & "column-fill:auto'>"
+         & "<p style='margin:0'>a</p><p style='margin:0'>b</p><p style='margin:0'>c</p><p style='margin:0'>d</p>"
+         & "</div>")));
+      Open (S, File, Font, 300, 100);
+      Assert (S.Flow.Rows.Last_Index = 4 and then (for all R of S.Flow.Rows => R.Page = 1)
+              and then Row (1).X = 0.0 and then Near (Row (1).Y, 50.0) and then Near (Row (2).Y, 50.0 + Row (1).Height)
+              and then Near (Row (3).X, 100.0) and then Near (Row (3).Y, 50.0) and then Near (Row (4).X, 100.0),
+              "columns in an absolute box" & Row (2).X'Image & Row (3).X'Image & Row (3).Y'Image & S.Flow.Pages'Image);
       --  An absolutely positioned box in a float: placed from the float, out of its flow.
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
         ("<div style='margin:0;float:left;width:100px;position:relative'><p style='margin:0'>in</p>"

@@ -329,10 +329,15 @@ package body Books.Layout is
       Multi_Balance : Boolean := True;
       New_Column : Boolean := False;
       package Float_Vectors is new Ada.Containers.Vectors (Positive, Float);
+      package Row_Vectors is new Ada.Containers.Vectors (Positive, Positive);
       --  Rows a column break (break-before or -after: column) starts a column
       --  with: balancing keeps them there.
       package Row_Sets is new Ada.Containers.Ordered_Sets (Positive);
       Forced_Rows : Row_Sets.Set;
+      --  The rows of absolutely positioned boxes inside the columns: out of
+      --  their flow, so not spread over them.
+      Placed_Rows : Row_Sets.Set;
+      function In_Columns (I : Positive) return Boolean is (not Placed_Rows.Contains (I));
 
       --  The padding and borders the cloned boxes among the outermost Count
       --  open ones repeat at a page's top, or reserve at its bottom.
@@ -553,7 +558,9 @@ package body Books.Layout is
          Bottom : Float := Multi_Top;
       begin
          for I in Multi_Page_First .. Result.Rows.Last_Index loop
-            Bottom := Float'Max (Bottom, Result.Rows (I).Y + Result.Rows (I).Height);
+            if In_Columns (I) then
+               Bottom := Float'Max (Bottom, Result.Rows (I).Y + Result.Rows (I).Height);
+            end if;
          end loop;
          return Bottom;
       end Rows_Bottom;
@@ -569,11 +576,18 @@ package body Books.Layout is
          then
             return;
          end if;
-         for I in Multi_Page_First + 1 .. Result.Rows.Last_Index loop
-            if Result.Rows (I).Y <= Result.Rows (I - 1).Y then
-               Used := Used + 1;
-            end if;
-         end loop;
+         declare
+            Before : Natural := 0;
+         begin
+            for I in Multi_Page_First .. Result.Rows.Last_Index loop
+               if In_Columns (I) then
+                  if Before /= 0 and then Result.Rows (I).Y <= Result.Rows (Before).Y then
+                     Used := Used + 1;
+                  end if;
+                  Before := I;
+               end if;
+            end loop;
+         end;
          for C in 1 .. Natural'Min (Used, Multi_Count) - 1 loop
             Result.Rules.Append
               (Rule'(Multi_Root, Result.Pages, Multi_X + Float (C) * Multi_Step - Multi_Gap / 2.0,
@@ -588,10 +602,13 @@ package body Books.Layout is
          First : constant Positive := Multi_Page_First;
          Gaps, Heights, Moves : Float_Vectors.Vector;
          Old_Columns : Float_Vectors.Vector;
+         --  The rows spread, by their place among them, and each row's move.
+         Index_Of : Row_Vectors.Vector;
+         Row_Moves : Float_Vectors.Vector;
          Bottom : Float := Multi_Top;
          Low, High, Used, Y : Float := 0.0;
          Column : Positive := 1;
-         function Forced (K : Positive) return Boolean is (Forced_Rows.Contains (First + K - 1));
+         function Forced (K : Positive) return Boolean is (Forced_Rows.Contains (Index_Of (K)));
          function Columns_For (Limit : Float) return Positive is
             Count : Positive := 1;
             Filled : Float := 0.0;
@@ -611,22 +628,30 @@ package body Books.Layout is
             return Multi_Top;
          end if;
          for I in First .. Result.Rows.Last_Index loop
-            declare
-               Row : Line renames Result.Rows (I);
-               Starts : constant Boolean := I = First or else Row.Y <= Result.Rows (I - 1).Y;
-            begin
-               if Starts and then I > First then
-                  Column := Column + 1;
-               end if;
-               Gaps.Append (if Starts then 0.0
-                            else Float'Max (0.0, Row.Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)));
-               Heights.Append (Row.Height);
-               Old_Columns.Append (Float (Column));
-               Bottom := Float'Max (Bottom, Row.Y + Row.Height);
-               Low := Float'Max (Low, Row.Height);
-               High := High + Gaps.Last_Element + Row.Height;
-            end;
+            Row_Moves.Append (0.0);
+            if In_Columns (I) then
+               declare
+                  Row : Line renames Result.Rows (I);
+                  Before : constant Natural := (if Index_Of.Is_Empty then 0 else Index_Of.Last_Element);
+                  Starts : constant Boolean := Before = 0 or else Row.Y <= Result.Rows (Before).Y;
+               begin
+                  if Starts and then Before /= 0 then
+                     Column := Column + 1;
+                  end if;
+                  Index_Of.Append (I);
+                  Gaps.Append (if Starts then 0.0
+                               else Float'Max (0.0, Row.Y - (Result.Rows (Before).Y + Result.Rows (Before).Height)));
+                  Heights.Append (Row.Height);
+                  Old_Columns.Append (Float (Column));
+                  Bottom := Float'Max (Bottom, Row.Y + Row.Height);
+                  Low := Float'Max (Low, Row.Height);
+                  High := High + Gaps.Last_Element + Row.Height;
+               end;
+            end if;
          end loop;
+         if Index_Of.Is_Empty then
+            return Multi_Top;
+         end if;
          if not Multi_Balance then
             return Bottom;
          end if;
@@ -645,7 +670,7 @@ package body Books.Layout is
          Bottom := Multi_Top;
          for K in 1 .. Heights.Last_Index loop
             declare
-               Row : Line renames Result.Rows (First + K - 1);
+               Row : Line renames Result.Rows (Index_Of (K));
                Move : Float;
             begin
                if Used > 0.0 and then (Forced (K) or else Used + Gaps (K) + Heights (K) > High + 0.001) then
@@ -656,6 +681,7 @@ package body Books.Layout is
                Used := Y - Multi_Top + Heights (K);
                Move := (Float (Column) - Old_Columns (K)) * Multi_Step;
                Moves.Append (Move);
+               Row_Moves.Replace_Element (Index_Of (K) - First + 1, Move);
                Row.X := Row.X + Move;
                Row.Baseline := Y + (Row.Baseline - Row.Y);
                Row.Y := Y;
@@ -668,8 +694,8 @@ package body Books.Layout is
                D : Box renames Result.Decorations.Reference (I);
             begin
                exit when D.First_Row < First;
-               if D.First_Row - First + 1 <= Moves.Last_Index then
-                  D.X := D.X + Moves (D.First_Row - First + 1);
+               if D.First_Row - First + 1 <= Row_Moves.Last_Index then
+                  D.X := D.X + Row_Moves (D.First_Row - First + 1);
                end if;
             end;
          end loop;
@@ -733,7 +759,10 @@ package body Books.Layout is
          Multi_X := Column_X + Left_Edge;
          Multi_Top := Top;
          Multi_Page_First := Result.Rows.Last_Index + 1;
-         Multi_Balance := not S.Fill_Auto;
+         --  In an absolutely positioned box, which breaks nowhere, the
+         --  columns are always balanced.
+         Multi_Balance := not S.Fill_Auto or else Abs_Root /= 0;
+         Placed_Rows.Clear;
          Saved_W := W;
          Saved_X := Column_X;
          W := Multi_Step - Gap;
@@ -959,6 +988,11 @@ package body Books.Layout is
          Previous_First := Abs_Saved_First;
          Previous_Avoid := Abs_Saved_Avoid;
          Run := Abs_Saved_Run;
+         if Multi_Root /= 0 then
+            for I in Abs_First_Row .. Result.Rows.Last_Index loop
+               Placed_Rows.Include (I);
+            end loop;
+         end if;
          --  Its floats are left with it.
          while Floats.Last_Index > Abs_First_Float loop
             Floats.Delete_Last;
@@ -1062,9 +1096,7 @@ package body Books.Layout is
                   if S.Clearing /= No_Clear and then Float_Root = 0 and then Multi_Root = 0 then
                      Clear_Past (S.Clearing);
                   end if;
-                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Multi_Root = 0
-                    and then Paused_Root = 0
-                  then
+                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Paused_Root = 0 then
                      Start_Absolute (A);
                   elsif S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
                   then
@@ -1094,7 +1126,7 @@ package body Books.Layout is
                      Top := Top + S.Padding.Top + S.Border.Top;
                   end if;
                   if (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
-                    and then Float_Root = 0 and then Abs_Root = 0
+                    and then Float_Root = 0
                   then
                      Start_Multi (A);
                   end if;
