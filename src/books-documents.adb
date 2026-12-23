@@ -583,6 +583,7 @@ package body Books.Documents is
                   declare
                      --  An inline SVG drawing (Inline_Images).
                      Drawn : constant String := XML.Get (E, "svg", Inline_URI);
+                     Sheet : constant String := XML.Get (E, "sheet", Inline_URI);
                   begin
                      if N.Reference.Valid then
                         Pending := ASCII.LF;
@@ -598,7 +599,20 @@ package body Books.Documents is
                                  Code : Errors.Code;
                               begin
                                  if Drawn /= "" then
-                                    Media.Decode_Data (Drawn, Stop, Picture, Code, Picture_Side);
+                                    --  The drawing styled by the chapter's sheets
+                                    --  where both fit what is decoded.
+                                    if Sheet /= "" and then Drawn'Length + Sheet'Length + 32 <= 8_388_608 then
+                                       declare
+                                          Root_End : constant Natural := Ada.Strings.Fixed.Index (Drawn, ">");
+                                       begin
+                                          Media.Decode_Data
+                                            (Drawn (Drawn'First .. Root_End) & "<style><![CDATA[" & Sheet
+                                             & "]]></style>" & Drawn (Root_End + 1 .. Drawn'Last), Stop, Picture,
+                                             Code, Picture_Side);
+                                       end;
+                                    else
+                                       Media.Decode_Data (Drawn, Stop, Picture, Code, Picture_Side);
+                                    end if;
                                  else
                                     Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code,
                                                   Picture_Side);
@@ -946,6 +960,76 @@ package body Books.Documents is
             return "";
          end Embedded;
 
+         --  The chapter's own style sheets, its style elements' text and the
+         --  publication's sheets it links, for screens (without @import),
+         --  read once for the first drawing; empty without publisher styles.
+         Sheets : Unbounded_String;
+         Sheets_Read : Boolean := False;
+         function For_Screen (Query : String) return Boolean is
+           (Query = "" or else Ada.Strings.Fixed.Index (Ada.Characters.Handling.To_Lower (Query), "screen") /= 0
+            or else Ada.Strings.Fixed.Index (Ada.Characters.Handling.To_Lower (Query), "all") /= 0);
+         procedure Read_Sheets is
+         begin
+            Sheets_Read := True;
+            if not Styled.Publisher then
+               return;
+            end if;
+            for I in 1 .. Result.Tree.Last_Index loop
+               declare
+                  E : XML.Element renames Result.Tree (I);
+               begin
+                  exit when Length (Sheets) > Max_Drawing / 2;
+                  if not E.Is_Text and then E.URI = HTML and then E.Name = "style"
+                    and then For_Screen (Field (E, "media"))
+                  then
+                     for J in I + 1 .. Natural'Max (I, E.Last) loop
+                        if Result.Tree (J).Is_Text then
+                           Append (Sheets, Result.Tree (J).Content);
+                        end if;
+                     end loop;
+                     Append (Sheets, ASCII.LF);
+                  elsif not E.Is_Text and then E.URI = HTML and then E.Name = "link"
+                    and then XML.Token (Field (E, "rel"), "stylesheet") and then For_Screen (Field (E, "media"))
+                  then
+                     declare
+                        Target : constant URIs.Target := URIs.Resolve (To_String (Result.Path), Field (E, "href"));
+                     begin
+                        if Target.Valid and then (for some M of P.Manifest =>
+                                                    M.Path = Target.Path and then M.Media_Type = "text/css")
+                        then
+                           declare
+                              Data : constant Containers.Resource :=
+                                Containers.Read (Book, To_String (Target.Path), Stop, 1_048_576);
+                           begin
+                              if Data.Status = OK then
+                                 Append (Sheets, Data.Data);
+                                 Append (Sheets, ASCII.LF);
+                              end if;
+                           end;
+                        end if;
+                     end;
+                  end if;
+               end;
+            end loop;
+            --  Kept out of the markup's CDATA end.
+            declare
+               Text : constant String := To_String (Sheets);
+               Kept : Unbounded_String;
+               I : Natural := Text'First;
+            begin
+               while I <= Text'Last loop
+                  if I + 2 <= Text'Last and then Text (I .. I + 2) = "]]>" then
+                     Append (Kept, "]] >");
+                     I := I + 3;
+                  else
+                     Append (Kept, Text (I));
+                     I := I + 1;
+                  end if;
+               end loop;
+               Sheets := Kept;
+            end;
+         end Read_Sheets;
+
          --  Element K and its subtree as SVG markup.
          procedure Write (K : Positive; Into : in out Unbounded_String; Root : Boolean) is
             E : XML.Element renames Result.Tree (K);
@@ -1039,6 +1123,13 @@ package body Books.Documents is
                                                     To_Unbounded_String ("#")));
                         Kept.Append (XML.Attribute'(To_Unbounded_String ("svg"), To_Unbounded_String (Inline_URI),
                                                     Drawing));
+                        if not Sheets_Read then
+                           Read_Sheets;
+                        end if;
+                        if Length (Sheets) > 0 then
+                           Kept.Append (XML.Attribute'(To_Unbounded_String ("sheet"), To_Unbounded_String (Inline_URI),
+                                                       Sheets));
+                        end if;
                      end if;
                      Kept.Append (XML.Attribute'(To_Unbounded_String ("alt"), Null_Unbounded_String,
                                                  Null_Unbounded_String));

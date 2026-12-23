@@ -716,6 +716,40 @@ begin
       end;
       Assert (Near (S.Flow.Rows (2).Width, 40.0) and then Near (S.Flow.Rows (2).Height, 20.0)
               and then Index (S.Doc.Visible, "after") /= 0, "sized by its width and height");
+      --  Styled by the chapter's own style sheets.
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>svg rect.shape { fill: #0000ff }</style></head>"
+        & "<body><svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+        & "<rect class='shape' width='40' height='20' fill='#ff0000'/></svg></body></html>", Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      declare
+         P : constant Books.Media.Picture := S.Doc.Pictures.First_Element;
+      begin
+         Assert (Red (P, P.Width / 2, P.Height / 2) = 0 and then Alpha (P, P.Width / 2, P.Height / 2) = 255,
+                 "styled by the chapter's sheets" & Red (P, P.Width / 2, P.Height / 2)'Image);
+      end;
+      --  A sheet holding the end of the markup it is put in, kept out of it.
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>/* ]]&gt; */ svg rect.shape { fill: #0000ff }"
+        & "</style></head><body><svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+        & "<rect class='shape' width='40' height='20' fill='#ff0000'/></svg></body></html>", Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Doc.Pictures.Length = 1 and then Red (S.Doc.Pictures.First_Element, 20, 10) = 0,
+              "a sheet's ]]> kept out of the markup");
+      --  A linked sheet, from the publication.
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => Ada.Strings.Fixed.Insert
+           (OPF, Ada.Strings.Fixed.Index (OPF, "</manifest>"), "<item id='css' href='theme.css' media-type='text/css'/>"),
+         Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><head><link rel='stylesheet' href='theme.css'/></head>"
+           & "<body><svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
+           & "<rect class='shape' width='40' height='20' fill='#ff0000'/></svg></body></html>",
+         CSS => "svg rect.shape { fill: #0000ff }", Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Doc.Pictures.Length = 1 and then Red (S.Doc.Pictures.First_Element, 20, 10) = 0,
+              "styled by a linked sheet");
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+        Drawing ("<rect width='40' height='20' fill='#ff0000'/>"), Picture => PNG));
       --  Drawn at the page's size, past the 768 pixels of a small window.
       Books.Reader.Open (S, File, Font, 1_200, 1_000);
       Assert (S.Doc.Pictures.First_Element.Width = 1_200 and then S.Doc.Pictures.First_Element.Height = 600,
