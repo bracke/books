@@ -143,6 +143,23 @@ begin
          end if;
       end Typeface;
    begin
+      --  A family with only an upright face draws its italics with a slanted copy of it.
+      declare
+         Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+           & "@font-face{font-family:'Example';src:url('image')}p{font-family:'Example'}</style></head>"
+           & "<body><p>l</p><p style='font-style:italic'>l</p></body></html>";
+         L : constant Natural := Character'Pos ('l');
+      begin
+         Fixtures.Write (File, Fixtures.Build
+           (Package_XML => OPF, Chapter_XML => Doc,
+            Picture => To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf"))));
+         Books.Reader.Open (S, File, Font, 450, 320);
+         Assert (S.Status = OK and then S.Doc.Info (S.Flow.Items.First_Element.Node).Face = 1
+                 and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Face = 2, "synthetic italic face");
+         Assert (S.Doc.Fonts.Items.Contains (Books.Embedded.Key (2, L))
+                 and then S.Doc.Fonts.Items (Books.Embedded.Key (2, L)).Metric.W
+                   > S.Doc.Fonts.Items (Books.Embedded.Key (1, L)).Metric.W + 2, "slanted glyph");
+      end;
       Typeface ("image", To_String (Books.Files.Read ("../share/fonts/DejaVuSans.ttf")), True);
       --  The same face obfuscated with the IDPF algorithm: the first 1040 bytes
       --  XOR the SHA-1 of the fixture's unique identifier.

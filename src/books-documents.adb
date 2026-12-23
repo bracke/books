@@ -158,6 +158,27 @@ package body Books.Documents is
       --  ::before as an element's first child and ::after as its last, each
       --  holding its text, and ::first-letter around the first letter (with
       --  any punctuation before it) of the element's first text.
+      --  A family without an italic face gets a slanted copy of each of its
+      --  upright faces, so font-synthesis' default draws its italics.
+      procedure Synthesize_Italics is
+         Declared : constant Natural := Faces.Last_Index;
+      begin
+         for I in 1 .. Declared loop
+            if not Faces (I).Italic
+              and then not (for some J in 1 .. Declared =>
+                              Faces (J).Italic and then Faces (J).Family = Faces (I).Family)
+            then
+               declare
+                  Copy : Embedded.Descriptor := Faces (I);
+               begin
+                  Copy.Italic := True;
+                  Copy.Synthetic := True;
+                  Faces.Append (Copy);
+               end;
+            end if;
+         end loop;
+      end Synthesize_Italics;
+
       --  Each element's last descendant, from the parents.
       procedure Recompute_Last is
       begin
@@ -518,8 +539,8 @@ package body Books.Documents is
 
       --  CSS font matching: the first family of the list with a face of the
       --  wanted style, and of those the nearest weight. A generic family ends
-      --  the search with the reader's font. Book faces are never slanted, so
-      --  a family without the style is passed over.
+      --  the search with the reader's font. A family without the style is
+      --  passed over; Synthesize_Italics gives each family an italic.
       function Select_Face (Style : Styles.Computed; Point : Natural := 0) return Natural is
          List : constant String := To_String (Style.Family);
          Want : constant Positive := Style.Weight;
@@ -709,7 +730,8 @@ package body Books.Documents is
                                     Font : constant String := Embedded.Unpack (Data, Readable);
                                  begin
                                     if Readable then
-                                       Embedded.Add (Font, To_String (Samples (I)), I, Stop, Result.Fonts, Valid);
+                                       Embedded.Add (Font, To_String (Samples (I)), I, Stop, Result.Fonts, Valid,
+                                                     Slanted => Faces (I).Synthetic);
                                     end if;
                                  end;
                               end if;
@@ -758,6 +780,7 @@ package body Books.Documents is
             Result := (others => <>);
             return;
          end if;
+         Synthesize_Italics;
          Insert_Generated (Generated);
          Split_By_Range;
       end;

@@ -21,7 +21,11 @@ package Books.Embedded is
       --  Its unicode-range; none covers every codepoint.
       Ranges : Code_Ranges;
       Range_Count : Natural := 0;
+      --  An italic Books makes from an upright face, for a family without one.
+      Synthetic : Boolean := False;
    end record;
+   --  How far a synthesized italic slants, as textrender slants its own.
+   Slant : constant := 0.21;
    function Covers (Face : Descriptor; Point : Natural) return Boolean is
      (Face.Range_Count = 0
       or else (for some K in 1 .. Face.Range_Count => Point in Face.Ranges (K).First .. Face.Ranges (K).Last));
@@ -80,8 +84,9 @@ package Books.Embedded is
    --  shapes, the face's bytes are kept and the glyphs shaping gives those
    --  runs are added too. The font is released before returning. Missing
    --  entries use the application's regular renderer.
+   --  Slanted rasterizes every glyph sheared by Slant, for a synthetic italic.
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
-                  Output : in out Sheet; Valid : out Boolean);
+                  Output : in out Sheet; Valid : out Boolean; Slanted : Boolean := False);
    --  The TrueType or OpenType font in Data: Data itself, or the font a WOFF
    --  or WOFF2 file packs, of at most 16 MiB. Valid is False, and the result
    --  empty, when a web font cannot be unpacked.

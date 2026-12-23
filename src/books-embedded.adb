@@ -52,7 +52,7 @@ package body Books.Embedded is
    function Continues (Point : Natural) return Boolean renames Complex_Scripts.Continues;
 
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
-                  Output : in out Sheet; Valid : out Boolean) is
+                  Output : in out Sheet; Valid : out Boolean; Slanted : Boolean := False) is
       Font : F.Font;
       Atlas : A.Atlas;
       Raw : Bytes;
@@ -91,18 +91,27 @@ package body Books.Embedded is
             return;
          end if;
          if not G.Is_Empty then
-            M.W := Natural (Float'Ceiling ((Float (B.X_Max) - Float (B.X_Min)) * Scale));
-            M.H := Natural (Float'Ceiling ((Float (B.Y_Max) - Float (B.Y_Min)) * Scale));
-            if M.W not in 1 .. 192 or else M.H not in 1 .. 192
-              or else not A.Allocate_Rect (Atlas, M.W + 2, M.H + 2, X, Y)
-              or else not Textrender.Rasterizer.Rasterize_Glyph
-                (Font, Atlas, G.Glyph_Index, X + 1, Y + 1, M.W, M.H, B.X_Min, B.Y_Min, B.X_Max, B.Y_Max, Size)
-            then
-               return;
-            end if;
+            declare
+               --  A slanted glyph leans right above the baseline and left below it.
+               Lean : constant Float := (if Slanted then Slant else 0.0);
+               Left : constant Integer := B.X_Min + (if B.Y_Min < 0 then Integer (Float (B.Y_Min) * Lean - 0.5) else 0);
+               Right : constant Integer :=
+                 B.X_Max + (if B.Y_Max > 0 then Integer (Float (B.Y_Max) * Lean + 0.5) else 0);
+            begin
+               M.W := Natural (Float'Ceiling ((Float (Right) - Float (Left)) * Scale));
+               M.H := Natural (Float'Ceiling ((Float (B.Y_Max) - Float (B.Y_Min)) * Scale));
+               if M.W not in 1 .. 192 or else M.H not in 1 .. 192
+                 or else not A.Allocate_Rect (Atlas, M.W + 2, M.H + 2, X, Y)
+                 or else not Textrender.Rasterizer.Rasterize_Glyph
+                   (Font, Atlas, G.Glyph_Index, X + 1, Y + 1, M.W, M.H, Left, B.Y_Min, Right, B.Y_Max, Size,
+                    (XX => 1.0, XY => Lean, YX => 0.0, YY => 1.0, DX => 0.0, DY => 0.0))
+               then
+                  return;
+               end if;
+               M.Bearing_X := Float (G.Left_Side_Bearing + Left - B.X_Min) * Scale;
+            end;
             M.X := X + 1;
             M.Y := Output.Used_Rows + Y + 1;
-            M.Bearing_X := Float (G.Left_Side_Bearing) * Scale;
             M.Bearing_Y := Float (B.Y_Max) * Scale;
             Bottom := Natural'Max (Bottom, Y + M.H + 2);
          end if;
