@@ -32,13 +32,15 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
-                     List_Style, Vertical, Border_Ink, Count_Reset, Count_Increment, Count_Set,
-                     Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L);
+                     List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
+   subtype Line_Ink is Property range Ink_T .. Ink_L;
    --  The side a border property is for.
    function Side_Of (K : Property) return Styles.Side is
      (Styles.Side'Val (if K in Line_Style then Property'Pos (K) - Property'Pos (Line_T)
+                       elsif K in Line_Ink then Property'Pos (K) - Property'Pos (Ink_T)
                        else Property'Pos (K) - Property'Pos (Width_T)));
    type Word_List is array (1 .. 8) of Unbounded_String;
    type Parts_Of is record
@@ -388,10 +390,14 @@ package body Books.CSS is
          return Count_Increment;
       elsif Name = "counter-set" then
          return Count_Set;
-      elsif Name in "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
-                  | "border-left-color"
-      then
-         return Border_Ink;
+      elsif Name = "border-top-color" then
+         return Ink_T;
+      elsif Name = "border-right-color" then
+         return Ink_R;
+      elsif Name = "border-bottom-color" then
+         return Ink_B;
+      elsif Name = "border-left-color" then
+         return Ink_L;
       elsif Name = "border-top-style" then
          return Line_T;
       elsif Name = "border-right-style" then
@@ -509,8 +515,10 @@ package body Books.CSS is
                when Count_Reset => C.Count_Reset := Source.Count_Reset;
                when Count_Increment => C.Count_Increment := Source.Count_Increment;
                when Count_Set => C.Count_Set := Source.Count_Set;
-               when Border_Ink => C.Border_Ink := Source.Border_Ink;
-               when Line_Style => C.Lines (Side_Of (K)) := Source.Lines (Side_Of (K));
+               when Line_Ink => C.Inks (Side_Of (K)) := Source.Inks (Side_Of (K));
+               when Line_Style =>
+                  C.Lines (Side_Of (K)) := Source.Lines (Side_Of (K));
+                  C.Kinds (Side_Of (K)) := Source.Kinds (Side_Of (K));
                when Width_T => C.Line_Width.Top := Source.Line_Width.Top;
                when Width_R => C.Line_Width.Right := Source.Line_Width.Right;
                when Width_B => C.Line_Width.Bottom := Source.Line_Width.Bottom;
@@ -661,13 +669,15 @@ package body Books.CSS is
                   when others => C.Count_Set := Found;
                end case;
             end;
-         when Border_Ink => C.Border_Ink := U (S);
+         when Line_Ink => C.Inks (Side_Of (K)) := (if S = "currentcolor" then Null_Unbounded_String else U (S));
          when Line_Style =>
             if S in "none" | "hidden" then
                C.Lines (Side_Of (K)) := False;
             elsif S in "solid" | "dotted" | "dashed" | "double" | "groove" | "ridge" | "inset" | "outset" then
-               --  Every style that draws one is drawn solid.
                C.Lines (Side_Of (K)) := True;
+               C.Kinds (Side_Of (K)) :=
+                 (if S = "dotted" then Styles.Dotted elsif S = "dashed" then Styles.Dashed
+                  elsif S = "double" then Styles.Double else Styles.Solid);
             else
                raise Invalid;
             end if;
@@ -890,10 +900,10 @@ package body Books.CSS is
             List.Append (Declaration'(Property'Val (Property'Pos (Width_T) + J - 1),
                                       (if Width_Value = "" then U ("medium") else Width_Value), Strong));
          end loop;
-         --  One color serves every side: a side's shorthand sets it only when it names one.
-         if Name = "border" or else Ink /= "" then
-            List.Append (Declaration'(Border_Ink, (if Ink = "" then U ("currentcolor") else Ink), Strong));
-         end if;
+         for J in First .. Last loop
+            List.Append (Declaration'(Property'Val (Property'Pos (Ink_T) + J - 1),
+                                      (if Ink = "" then U ("currentcolor") else Ink), Strong));
+         end loop;
       exception
          when Invalid =>
             List.Set_Length (Ada.Containers.Count_Type (Kept));
@@ -936,8 +946,9 @@ package body Books.CSS is
          elsif Name in "list-style-position" | "list-style-image" then
             --  Read and ignored: markers sit outside, and are never images.
             null;
-         elsif Name in "border-width" | "border-style" then
-            Four_Sides (List, (if Name = "border-width" then Width_T else Line_T), Value, Strong);
+         elsif Name in "border-width" | "border-style" | "border-color" then
+            Four_Sides (List, (if Name = "border-width" then Width_T elsif Name = "border-style" then Line_T
+                               else Ink_T), Value, Strong);
          elsif Name in "margin" | "padding" then
             while I <= Value'Last loop
                if Count = 4 then

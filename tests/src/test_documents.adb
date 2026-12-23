@@ -236,14 +236,18 @@ begin
          & "<p id='b5' style='border-style:solid;border-top-width:thin'>5</p>"
          & "<p id='b6' style='border:2px solid;border:bogus thing here more'>6</p>"
          & "<p id='b7' style='border-width:7px'>7</p><p id='b8' style='border:2px solid;border-width:3%'>8</p>"
+         & "<p id='b9' style='border-style:dotted double;border-color:red green blue'>9</p>"
          & "</body></html>");
-   Assert (Item ("b1").Style.Border = (1.0, 1.0, 1.0, 0.0) and then Item ("b1").Style.Border_Ink = "red",
+   Assert (Item ("b1").Style.Border = (1.0, 1.0, 1.0, 0.0) and then Item ("b1").Style.Inks (Top) = "red"
+           and then Item ("b1").Style.Inks (Left) = "",
            "border, then a side");
    Assert (Item ("b2").Style.Border = (2.0, 0.0, 2.0, 0.0) and then Item ("b3").Style.Border = (0.0, 0.0, 5.0, 0.0)
            and then Item ("b4").Style.Border = (3.0, 3.0, 3.0, 3.0)
            and then Item ("b5").Style.Border = (1.0, 3.0, 3.0, 3.0), "widths and styles per side");
    Assert (Item ("b6").Style.Border = (2.0, 2.0, 2.0, 2.0) and then Item ("b7").Style.Border = (0.0, 0.0, 0.0, 0.0)
            and then Item ("b8").Style.Border = (2.0, 2.0, 2.0, 2.0), "invalid shorthands, no style, no percentages");
+   Assert (Item ("b9").Style.Kinds = [Dotted, Double, Dotted, Double] and then Item ("b9").Style.Inks (Left) = "green"
+           and then Item ("b9").Style.Inks (Bottom) = "blue", "styles and colors per side");
    --  List counters: start, value and reversed, counter-reset, -increment
    --  and -set of list-item, and the markers each style shows.
    Read (Prefix & "<body><ol start='3'><li id='c1'>a</li><li id='c2' value='10'>b</li><li id='c3'>c</li></ol>"

@@ -255,6 +255,45 @@ package body Books.Rendering is
                Draw_Height => Y + H - First, Clip_Bottom => Last, others => <>));
          end Picture;
 
+         --  One border side, H high and W wide, drawn as its style asks:
+         --  dots and dashes along its length, a double line as two thirds
+         --  of it with a gap between, at most 512 pieces, else solid.
+         procedure Stroke (X, Y, W, H : Integer; Kind : Styles.Line_Kind; Across : Boolean; Ink : Render_Color) is
+            use type Styles.Line_Kind;
+            Thick : constant Positive := Positive'Max (1, (if Across then H else W));
+            Long : constant Integer := (if Across then W else H);
+            Piece : constant Positive := (if Kind = Styles.Dashed then 3 * Thick else Thick);
+            Step : constant Positive := Piece + (if Kind = Styles.Dashed then 2 * Thick else Thick);
+            P : Integer := 0;
+         begin
+            if W <= 0 or else H <= 0 then
+               return;
+            elsif Kind = Styles.Double and then Thick >= 3 then
+               declare
+                  Band : constant Positive := (Thick + 1) / 3;
+               begin
+                  if Across then
+                     Fill (X, Y, W, Band, Ink);
+                     Fill (X, Y + H - Band, W, Band, Ink);
+                  else
+                     Fill (X, Y, Band, H, Ink);
+                     Fill (X + W - Band, Y, Band, H, Ink);
+                  end if;
+               end;
+            elsif Kind in Styles.Dotted | Styles.Dashed and then Long / Step <= 512 then
+               while P < Long loop
+                  if Across then
+                     Fill (X + P, Y, Integer'Min (Piece, Long - P), H, Ink);
+                  else
+                     Fill (X, Y + P, W, Integer'Min (Piece, Long - P), Ink);
+                  end if;
+                  P := P + Step;
+               end loop;
+            else
+               Fill (X, Y, W, H, Ink);
+            end if;
+         end Stroke;
+
          procedure Decorate (Row : Layout.Line; Node : Positive) is
             N : Documents.Node renames Doc.Info (Node);
             Style : Styles.Computed renames N.Style;
@@ -268,7 +307,8 @@ package body Books.Rendering is
             Edge_Right : constant Natural := Natural (Style.Border.Right);
             Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
             Edge_Left : constant Natural := Natural (Style.Border.Left);
-            Ink : constant Render_Color := Colors.Resolve (Style.Border_Ink, V.Theme, Border_Color);
+            function Ink (S : Styles.Side) return Render_Color is
+              (Colors.Resolve (Style.Inks (S), V.Theme, Border_Color));
          begin
             --  Block boxes are drawn whole from the layout's decorations.
             if Style.Display /= Styles.Block_Box and then Length (Style.Background) > 0 then
@@ -285,16 +325,16 @@ package body Books.Rendering is
               and then X >= L + Edge_Left and then X + W + Edge_Right <= L + Width (V)
             then
                if First and then Edge_Left > 0 then
-                  Fill (X - Edge_Left, A, Edge_Left, B - A, Ink);
+                  Stroke (X - Edge_Left, A, Edge_Left, B - A, Style.Kinds (Styles.Left), False, Ink (Styles.Left));
                end if;
                if Row.Limit >= N.Limit and then Edge_Right > 0 then
-                  Fill (X + W, A, Edge_Right, B - A, Ink);
+                  Stroke (X + W, A, Edge_Right, B - A, Style.Kinds (Styles.Right), False, Ink (Styles.Right));
                end if;
                if Edge_Top > 0 and then A = Y then
-                  Fill (X, A, W, Edge_Top, Ink);
+                  Stroke (X, A, W, Edge_Top, Style.Kinds (Styles.Top), True, Ink (Styles.Top));
                end if;
                if Edge_Bottom > 0 and then B = Y + Integer (Row.Height) then
-                  Fill (X, B - Edge_Bottom, W, Edge_Bottom, Ink);
+                  Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style.Kinds (Styles.Bottom), True, Ink (Styles.Bottom));
                end if;
             end if;
             if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0
@@ -349,7 +389,8 @@ package body Books.Rendering is
                      Edge_Right : constant Natural := Natural (Style.Border.Right);
                      Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
                      Edge_Left : constant Natural := Natural (Style.Border.Left);
-                     Ink : constant Render_Color := Colors.Resolve (Style.Border_Ink, V.Theme, Border_Color);
+                     function Ink (S : Styles.Side) return Render_Color is
+                       (Colors.Resolve (Style.Inks (S), V.Theme, Border_Color));
                   begin
                      while Hi > Lo and then Flow.Rows (Hi).Page > Number loop
                         Hi := Hi - 1;
@@ -379,17 +420,20 @@ package body Books.Rendering is
                               end if;
                               if W > Edge_Left + Edge_Right then
                                  if Edge_Left > 0 then
-                                    Fill (X, A, Edge_Left, B - A, Ink);
+                                    Stroke (X, A, Edge_Left, B - A, Style.Kinds (Styles.Left), False,
+                                            Ink (Styles.Left));
                                  end if;
                                  if Edge_Right > 0 then
-                                    Fill (X + W - Edge_Right, A, Edge_Right, B - A, Ink);
+                                    Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style.Kinds (Styles.Right),
+                                            False, Ink (Styles.Right));
                                  end if;
                                  --  The top on the box's first page, the bottom on its last.
                                  if Edge_Top > 0 and then Lo = D.First_Row and then A = Y0 then
-                                    Fill (X, A, W, Edge_Top, Ink);
+                                    Stroke (X, A, W, Edge_Top, Style.Kinds (Styles.Top), True, Ink (Styles.Top));
                                  end if;
                                  if Edge_Bottom > 0 and then Hi = D.Last_Row and then B = Y1 then
-                                    Fill (X, B - Edge_Bottom, W, Edge_Bottom, Ink);
+                                    Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style.Kinds (Styles.Bottom), True,
+                                            Ink (Styles.Bottom));
                                  end if;
                               end if;
                            end if;

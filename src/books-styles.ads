@@ -17,6 +17,10 @@ package Books.Styles is
    end record;
    type Side is (Top, Right, Bottom, Left);
    type Sides is array (Side) of Boolean;
+   --  How a border side is drawn: groove, ridge, inset and outset as solid.
+   type Line_Kind is (Solid, Dotted, Dashed, Double);
+   type Side_Kinds is array (Side) of Line_Kind;
+   type Side_Inks is array (Side) of Ada.Strings.Unbounded.Unbounded_String;
    type Computed is record
       Display : Display_Mode := Inline_Box;
       Align : Alignment := Start;
@@ -32,12 +36,14 @@ package Books.Styles is
       --  The list-item counter's reset, increment and set, or No_Count.
       Count_Reset, Count_Increment, Count_Set : Integer := No_Count;
       --  Each side's border as drawn: its width, or 0 when its style is none
-      --  or hidden. Lines records the sides whose style draws one, Line_Width
-      --  their declared widths (medium is 3 pixels), Border_Ink their color.
+      --  or hidden. Lines records the sides whose style draws one, Kinds how,
+      --  Line_Width their declared widths (medium is 3 pixels), Inks their
+      --  colors, empty for the text's.
       Border : Edges;
       Line_Width : Edges := (others => 3.0);
       Lines : Sides := [others => False];
-      Border_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      Kinds : Side_Kinds := [others => Solid];
+      Inks : Side_Inks;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;

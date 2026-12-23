@@ -95,7 +95,8 @@ package body Books.Styles is
       Result.Border := (others => 0.0);
       Result.Line_Width := (others => 3.0);
       Result.Lines := [others => False];
-      Result.Border_Ink := Null_Unbounded_String;
+      Result.Kinds := [others => Solid];
+      Result.Inks := [others => Null_Unbounded_String];
       Result.Display := Inline_Box;
       Result.Count_Reset := No_Count;
       Result.Count_Increment := No_Count;

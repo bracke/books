@@ -783,6 +783,15 @@ begin
    begin
       Assert (Bottom > 0 and then Around = 4 * Bottom, "border sides drawn" & Bottom'Image & Around'Image);
       Assert (Bottom_Y = None_Y and then abs (All_Y - (None_Y + 4.0)) < 0.01, "a top border moves the first row");
+      declare
+         Unused : Float;
+         Double : constant Natural := Edges_Drawn ("border-bottom:4px double", Unused) - None;
+         Dashed : constant Natural := Edges_Drawn ("border-bottom:4px dashed", Unused) - None;
+         Tinted : constant Natural := Edges_Drawn ("border:4px solid;border-top-color:red", Unused) - None;
+      begin
+         Assert (Double = 2 * Bottom and then Dashed > 10 * Bottom and then Tinted = 3 * Bottom,
+                 "double, dashed and a side's own color" & Double'Image & Dashed'Image & Tinted'Image);
+      end;
    end;
    --  A heading avoids a page break after it: at a page height where it
    --  would end a page with break-after:auto, it moves to the next page
