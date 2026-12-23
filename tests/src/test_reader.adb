@@ -377,6 +377,95 @@ begin
                  "kerned right-to-left glyphs stay contiguous");
       end loop;
    end;
+   --  Cursive attachment, with a font of empty outlines that maps beh (glyph
+   --  1, advance 600 of 1000) and joins it to itself under arab curs with the
+   --  RightToLeft flag: entry anchor (500, 0), exit anchor (0, 100). Three
+   --  behs draw from the left as the third, second and first: the second and
+   --  third take 500 as their advance, and each earlier letter sits 100 lower.
+   declare
+      function U8 (V : Natural) return String is [1 => Character'Val (V mod 256)];
+      function U16 (V : Natural) return String is (U8 (V / 256) & U8 (V));
+      function U32 (V : Natural) return String is (U16 (V / 65_536) & U16 (V mod 65_536));
+      function Repeat (N : Natural; S : String) return String is (if N = 0 then "" else S & Repeat (N - 1, S));
+      Glyphs : constant := 3;  --  .notdef, beh, U+FFFD
+      Head : constant String := U32 (16#1_0000#) & U32 (16#1_0000#) & U32 (0) & U32 (16#5F0F_3CF5#) & U16 (0)
+        & U16 (1000) & Repeat (4, U32 (0)) & U16 (0) & U16 (0) & U16 (1000) & U16 (1000) & U16 (0) & U16 (8)
+        & U16 (2) & U16 (0) & U16 (0);
+      Hhea : constant String := U32 (16#1_0000#) & U16 (800) & U16 (65_536 - 200) & U16 (0) & U16 (600)
+        & Repeat (11, U16 (0)) & U16 (Glyphs);
+      Cmap : constant String := U16 (0) & U16 (1) & U16 (3) & U16 (1) & U32 (12)
+        & U16 (4) & U16 (40) & U16 (0) & U16 (6) & U16 (4) & U16 (1) & U16 (2)
+        & U16 (16#628#) & U16 (16#FFFD#) & U16 (16#FFFF#) & U16 (0)
+        & U16 (16#628#) & U16 (16#FFFD#) & U16 (16#FFFF#)
+        & U16 (65_536 - 16#627#) & U16 (5) & U16 (1) & Repeat (3, U16 (0));
+      GPOS : constant String := U16 (1) & U16 (0) & U16 (10) & U16 (30) & U16 (44)
+        & U16 (1) & "arab" & U16 (8) & U16 (4) & U16 (0) & U16 (0) & U16 (16#FFFF#) & U16 (1) & U16 (0)
+        & U16 (1) & "curs" & U16 (8) & U16 (0) & U16 (1) & U16 (0)
+        & U16 (1) & U16 (4) & U16 (3) & U16 (1) & U16 (1) & U16 (8)
+        & U16 (1) & U16 (10) & U16 (1) & U16 (16) & U16 (22) & U16 (1) & U16 (1) & U16 (1)
+        & U16 (1) & U16 (500) & U16 (0) & U16 (1) & U16 (0) & U16 (100);
+      type Table is record
+         Tag : String (1 .. 4);
+         Data : Unbounded_String;
+      end record;
+      --  In tag order, with the directory's search fields, as shaping's validation asks.
+      Tables : constant array (1 .. 8) of Table :=
+        [("GPOS", To_Unbounded_String (GPOS)), ("cmap", To_Unbounded_String (Cmap)),
+         ("glyf", To_Unbounded_String (U32 (0))), ("head", To_Unbounded_String (Head)),
+         ("hhea", To_Unbounded_String (Hhea)), ("hmtx", To_Unbounded_String (Repeat (Glyphs, U16 (600) & U16 (0)))),
+         ("loca", To_Unbounded_String (Repeat (Glyphs + 1, U16 (0)))),
+         ("maxp", To_Unbounded_String (U32 (16#5000#) & U16 (Glyphs)))];
+      Directory, Data : Unbounded_String;
+      Path : constant String := "obj/cursive.ttf";
+      --  The table checksum: the sum of its big-endian 32-bit words, zero padded.
+      function Checksum (Data : String) return String is
+         Padded : constant String := Data & Repeat ((4 - Data'Length mod 4) mod 4, U8 (0));
+         Sum : Long_Long_Integer := 0;
+      begin
+         for I in 0 .. Padded'Length / 4 - 1 loop
+            Sum := (Sum + Long_Long_Integer (Character'Pos (Padded (Padded'First + 4 * I))) * 16#100_0000#
+                    + Long_Long_Integer (Character'Pos (Padded (Padded'First + 4 * I + 1))) * 16#1_0000#
+                    + Long_Long_Integer (Character'Pos (Padded (Padded'First + 4 * I + 2))) * 16#100#
+                    + Long_Long_Integer (Character'Pos (Padded (Padded'First + 4 * I + 3)))) mod 2 ** 32;
+         end loop;
+         return U16 (Natural (Sum / 65_536)) & U16 (Natural (Sum mod 65_536));
+      end Checksum;
+      Arabic : Textrender.Renderer;
+      Stop : Books.Jobs.Cancellation;
+      Flow : Books.Layout.Flow;
+      Status : Code;
+      Beh : constant String := Guikit.Utf8.Encode (16#628#);
+      use type Textrender.Status_Code;
+   begin
+      for T of Tables loop
+         Append (Directory, T.Tag & Checksum (To_String (T.Data)) & U32 (12 + 16 * Tables'Length + Length (Data))
+                 & U32 (Length (T.Data)));
+         Append (Data, T.Data & Repeat ((4 - Length (T.Data) mod 4) mod 4, U8 (0)));
+      end loop;
+      Fixtures.Write (Path, U32 (16#1_0000#) & U16 (Tables'Length) & U16 (128) & U16 (3) & U16 (0)
+                      & To_String (Directory) & To_String (Data));
+      Assert (Arabic.Load_Font (Path, Books.Layout.Raster_Size, 32, 40, 512, 512) = Textrender.Success,
+              "cursive Arabic font");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Beh & Beh & Beh & "</p></body></html>"));
+      Open (S, File, Font, 600, 400);
+      Assert (S.Status = OK, "cursive sample");
+      Books.Layout.Reflow (S.Doc, Arabic, 600, 400, Stop, Flow, Status);
+      Assert (Status = OK and then Flow.Items.Last_Index = 3, "cursive layout" & Flow.Items.Last_Index'Image);
+      declare
+         Unit : constant Float := S.Doc.Info (Flow.Items (1).Node).Style.Size / 1000.0;
+         function Near (A, B : Float) return Boolean is (abs (A - B) < 0.01);
+      begin
+         Assert (Flow.Items (1).First = 4 and then Flow.Items (3).First = 0, "right to left");
+         Assert (Near (Flow.Items (1).Advance, 500.0 * Unit) and then Near (Flow.Items (2).Advance, 500.0 * Unit)
+                 and then Near (Flow.Items (3).Advance, 600.0 * Unit),
+                 "entry meets exit" & Flow.Items (1).Advance'Image & Flow.Items (3).Advance'Image);
+         Assert (Near (Flow.Items (1).Rise, 0.0) and then Near (Flow.Items (2).Rise, -100.0 * Unit)
+                 and then Near (Flow.Items (3).Rise, -200.0 * Unit),
+                 "earlier letters lower along the chain" & Flow.Items (2).Rise'Image & Flow.Items (3).Rise'Image);
+         Assert (Near (Flow.Rows (1).Width, 1600.0 * Unit), "measured as placed" & Flow.Rows (1).Width'Image);
+      end;
+   end;
    --  A Han character DejaVu Sans lacks is drawn from a host fallback font,
    --  when the host has one that maps it.
    if Font.Can_Draw (16#4E2D#) then

@@ -51,9 +51,12 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   ligature features under its arab record). Each Indic syllable, and each Arabic grapheme or
   ligature, is one cluster for wrapping and selection; its glyphs are drawn by index from
   that face, zero-width glyphs on the GPOS anchor of the glyph before them, and right to left
-  in a right-to-left run. Not shaped: complex scripts in a publisher face, Sinhala, Syriac,
-  the scripts that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and others);
-  contextual GPOS and cursive attachment are not applied.
+  in a right-to-left run. Arabic letters the face joins through GPOS 'curs' meet at their exit
+  and entry anchors: the later letter takes the distance between them as its advance, and the
+  lookup's RightToLeft flag says which letter rises or falls to meet the other, along the
+  chain; marks move with their base. Not shaped: complex scripts in a publisher face, Sinhala,
+  Syriac, the scripts that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and
+  others); contextual GPOS is not applied.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are
