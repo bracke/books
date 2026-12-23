@@ -74,7 +74,7 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   comes from the host's Korean face (Droid Sans Fallback, Nanum Gothic or Un Dotum on Linux,
   Apple SD Gothic Neo, Malgun Gothic); Old Hangul draws only in one that has its jamo, such
   as Malgun Gothic, not in Droid Sans Fallback. Not shaped: Thai and Lao beyond the face's
-  default features, and the Hangul tone marks are not moved to their syllable's start.
+  default features. A Hangul tone mark moves before its syllable, where it is written.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are
