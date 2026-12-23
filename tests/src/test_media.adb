@@ -1,3 +1,4 @@
+with Ada.Containers;
 with CryptoLib.Hashes;
 with Interfaces; use type Interfaces.Unsigned_8;
 with Ada.Directories;
@@ -6,6 +7,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Reader;
+with Books.Media;
 with Books.Files;
 with Books.Embedded;
 with Books.Rendering; use Books.Rendering;
@@ -14,6 +16,7 @@ with Fixtures;
 with Imagelib.Encoding;
 with Guikit.Utf8;
 with Guikit.Draw;
+with Guikit.Shared_Bytes;
 with Guikit.Vulkan;
 with Textrender;
 with Textrender.Fonts;
@@ -599,6 +602,69 @@ begin
                                         "properties='rendition:layout-reflowable'", Viewport));
       Books.Reader.Open (S, File, Font, 300, 200);
       Assert (S.Status = OK and then not S.Doc.Fixed and then S.Flow.Pages > 1, "a reflowable page reflows");
+   end;
+   --  Any other inline SVG is drawn as an image of its own: shapes, text
+   --  and the publication's images it draws, embedded; nothing from
+   --  outside the publication.
+   declare
+      use type Ada.Containers.Count_Type;
+      OPF : constant String := Ada.Strings.Fixed.Insert
+        (Fixtures.OPF, Start, "<item id='pic' href='image' media-type='image/png'/>");
+      function Drawing (Inside : String; Size : String := "width='40' height='20'") return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before</p><svg xmlns='http://www.w3.org/2000/svg' "
+         & "xmlns:xlink='http://www.w3.org/1999/xlink' " & Size & ">" & Inside & "</svg><p>after</p></body></html>");
+      function Alpha (P : Books.Media.Picture; X, Y : Natural) return Natural is
+        (Natural (Guikit.Shared_Bytes.Element (P.Pixels, (Y * P.Width + X) * 4 + 4)));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.01);
+      function Red (P : Books.Media.Picture; X, Y : Natural) return Natural is
+        (Natural (Guikit.Shared_Bytes.Element (P.Pixels, (Y * P.Width + X) * 4 + 1)));
+   begin
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+        Drawing ("<rect width='40' height='20' fill='#ff0000'/>"), Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status = OK and then S.Doc.Pictures.Length = 1, "a drawn inline SVG" & S.Doc.Pictures.Length'Image);
+      declare
+         P : constant Books.Media.Picture := S.Doc.Pictures.First_Element;
+      begin
+         Assert (P.Width = 2 * P.Height and then Alpha (P, P.Width / 2, P.Height / 2) = 255
+                 and then Red (P, P.Width / 2, P.Height / 2) = 255, "its shapes" & P.Width'Image & P.Height'Image);
+      end;
+      Assert (Near (S.Flow.Rows (2).Width, 40.0) and then Near (S.Flow.Rows (2).Height, 20.0)
+              and then Index (S.Doc.Visible, "after") /= 0, "sized by its width and height");
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Drawing
+        ("<image width='160' height='80' xlink:href='image'/><text x='100' y='60' font-size='20'>Hi</text>",
+         "width='160' height='80' viewBox='0 0 160 80'"), Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Doc.Pictures.Length = 1, "an image and text drawn together");
+      declare
+         P : constant Books.Media.Picture := S.Doc.Pictures.First_Element;
+      begin
+         Assert (Alpha (P, 0, 0) = 255 and then Alpha (P, P.Width / 4, P.Height / 4) = 0,
+                 "the publication's image, embedded" & Alpha (P, 0, 0)'Image);
+      end;
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Drawing
+        ("<text x='0' y='30' font-size='30' fill='#ff0000'>WWWW</text>",
+         "width='160' height='40' viewBox='0 0 160 40'"), Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      declare
+         P : constant Books.Media.Picture := S.Doc.Pictures.First_Element;
+         Inked : Natural := 0;
+      begin
+         for Y in 0 .. P.Height - 1 loop
+            for X in 0 .. P.Width - 1 loop
+               if Alpha (P, X, Y) > 128 then
+                  Inked := Inked + 1;
+               end if;
+            end loop;
+         end loop;
+         Assert (Inked > 50, "its text" & Inked'Image);
+      end;
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Drawing
+        ("<image width='160' height='80' xlink:href='http://example.org/x.png'/><text x='100' y='60'>Hi</text>",
+         "width='160' height='80' viewBox='0 0 160 80'"), Picture => PNG));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Doc.Pictures.Length = 1 and then Alpha (S.Doc.Pictures.First_Element, 0, 0) = 0,
+              "nothing from outside the publication");
    end;
    Ada.Directories.Delete_File (File);
 end Test_Media;

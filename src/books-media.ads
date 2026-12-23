@@ -16,4 +16,6 @@ package Books.Media is
    procedure Decode
      (Book : in out Containers.Source; Path : String; Stop : Jobs.Cancellation; Result : out Picture;
       Status : out Errors.Code);
+   --  Decode an image held in memory, at most 8 MiB of it.
+   procedure Decode_Data (Bytes : String; Stop : Jobs.Cancellation; Result : out Picture; Status : out Errors.Code);
 end Books.Media;

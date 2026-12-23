@@ -14,21 +14,32 @@ package body Books.Media is
      (Book : in out Containers.Source; Path : String; Stop : Jobs.Cancellation; Result : out Picture;
       Status : out Errors.Code)
    is
-      Bounds : constant Imagelib.Limits := (16_384, 8_388_608, 8_388_608);
       Data : constant Containers.Resource := Containers.Read (Book, Path, Stop, 8_388_608);
+   begin
+      Result := (others => <>);
+      Status := Data.Status;
+      if Status = OK then
+         Decode_Data (To_String (Data.Data), Stop, Result, Status);
+      end if;
+   end Decode;
+
+   procedure Decode_Data (Bytes : String; Stop : Jobs.Cancellation; Result : out Picture; Status : out Errors.Code)
+   is
+      Bounds : constant Imagelib.Limits := (16_384, 8_388_608, 8_388_608);
       Raw : Buffer;
       Source : Imagelib.Image;
       Outcome : Imagelib.Outcome;
       Pixels : Guikit.Shared_Bytes.Byte_Vectors.Vector;
    begin
       Result := (others => <>);
-      Status := Data.Status;
-      if Status /= OK then
+      Status := OK;
+      if Bytes'Length > 8_388_608 then
+         Status := Too_Large;
          return;
       end if;
-      Raw := new Imagelib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Length (Data.Data)));
+      Raw := new Imagelib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Bytes'Length));
       for I in Raw'Range loop
-         Raw (I) := Character'Pos (Element (Data.Data, Positive (I)));
+         Raw (I) := Character'Pos (Bytes (Bytes'First + Integer (I) - 1));
       end loop;
       --  The bytes decide the format, whatever the manifest declares.
       if Imagelib.Detect (Raw.all) = Imagelib.Unknown then
@@ -57,5 +68,5 @@ package body Books.Media is
       when Storage_Error | Constraint_Error =>
          Free (Raw);
          Status := Too_Large;
-   end Decode;
+   end Decode_Data;
 end Books.Media;

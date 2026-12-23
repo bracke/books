@@ -8,6 +8,8 @@ package body Books.Documents is
    use Books.Errors, Books.Styles;
    use type Types.Publication_ID;
    HTML : constant String := "http://www.w3.org/1999/xhtml";
+   --  Books' own attributes on elements it rewrites.
+   Inline_URI : constant String := "urn:books:inline";
    EPUB : constant String := "http://www.idpf.org/2007/ops";
 
    function Anchor (Doc : Chapter; Fragment : String) return Natural is
@@ -573,40 +575,49 @@ package body Books.Documents is
             case N.Kind is
                when Text_Node => Emit (To_String (E.Content), N.Style.Spaces);
                when Image =>
-                  if N.Reference.Valid then
-                     Pending := ASCII.LF;
-                     Flush;
-                     N.First := Position;
-                     if Load_Images and then Attempts < 16 and then Image_Bytes < 12 * 1024 * 1024 then
-                        Attempts := Attempts + 1;
-                        if (for some M of P.Manifest =>
-                              M.Path = N.Reference.Path and then Publications.Is_Image (To_String (M.Media_Type)))
-                        then
-                           declare
-                              Picture : Media.Picture;
-                              Code : Errors.Code;
-                           begin
-                              Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code);
-                              if Code = OK then
-                                 Image_Bytes := Image_Bytes + Picture.Width * Picture.Height * 4;
-                                 Result.Pictures.Insert (I, Picture);
-                              elsif Code in Stopped | Source_Changed then
-                                 Status := Code;
-                                 return;
-                              else
-                                 Result.Unsupported := Result.Unsupported + 1;
-                              end if;
-                           end;
+                  declare
+                     --  An inline SVG drawing (Inline_Images).
+                     Drawn : constant String := XML.Get (E, "svg", Inline_URI);
+                  begin
+                     if N.Reference.Valid then
+                        Pending := ASCII.LF;
+                        Flush;
+                        N.First := Position;
+                        if Load_Images and then Attempts < 16 and then Image_Bytes < 12 * 1024 * 1024 then
+                           Attempts := Attempts + 1;
+                           if Drawn /= "" or else (for some M of P.Manifest =>
+                                 M.Path = N.Reference.Path and then Publications.Is_Image (To_String (M.Media_Type)))
+                           then
+                              declare
+                                 Picture : Media.Picture;
+                                 Code : Errors.Code;
+                              begin
+                                 if Drawn /= "" then
+                                    Media.Decode_Data (Drawn, Stop, Picture, Code);
+                                 else
+                                    Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code);
+                                 end if;
+                                 if Code = OK then
+                                    Image_Bytes := Image_Bytes + Picture.Width * Picture.Height * 4;
+                                    Result.Pictures.Insert (I, Picture);
+                                 elsif Code in Stopped | Source_Changed then
+                                    Status := Code;
+                                    return;
+                                 else
+                                    Result.Unsupported := Result.Unsupported + 1;
+                                 end if;
+                              end;
+                           end if;
                         end if;
                      end if;
-                  end if;
-                  Emit (XML.Get (E, "alt"), Collapse);
-                  if N.Reference.Valid then
-                     if Position = N.First then
-                        Append (Result.Visible, Character'Val (239) & Character'Val (191) & Character'Val (188));
+                     Emit (XML.Get (E, "alt"), Collapse);
+                     if N.Reference.Valid then
+                        if Position = N.First then
+                           Append (Result.Visible, Character'Val (239) & Character'Val (191) & Character'Val (188));
+                        end if;
+                        Pending := ASCII.LF;
                      end if;
-                     Pending := ASCII.LF;
-                  end if;
+                  end;
                when Line_Break | Rule =>
                   Pending := ASCII.NUL;
                   Append (Result.Visible, ASCII.LF);
@@ -836,20 +847,141 @@ package body Books.Documents is
          end loop;
       end Load_Faces;
 
-      --  An inline SVG drawing an image, as fixed pages and covers wrap
-      --  their artwork, is shown as that image: the svg element becomes an
-      --  img of the first image's href, sized by the svg's width and height.
-      --  Books draws no other SVG content inline.
+      --  An inline svg element is shown as an image, sized by its width and
+      --  height (100% wide without one). One that only draws an image, as
+      --  fixed pages and covers wrap their artwork, becomes an img of that
+      --  image; any other is written out as an SVG document of its own, the
+      --  publication's images it draws embedded as data URIs (nothing from
+      --  outside it), and drawn by Imagelib (Inline_URI's svg attribute).
       procedure Inline_Images is
          SVG : constant String := "http://www.w3.org/2000/svg";
          Link : constant String := "http://www.w3.org/1999/xlink";
+         XML_NS : constant String := "http://www.w3.org/XML/1998/namespace";
+         Max_Drawing : constant := 8_388_608;
+         Too_Big : exception;
 
          function Field (E : XML.Element; Name : String; URI : String := "") return String is
            (XML.Get (E, Name, URI));
 
+         function Href (E : XML.Element) return String is
+           (if Field (E, "href", Link) /= "" then Field (E, "href", Link) else Field (E, "href"));
+
          --  A length attribute as CSS: a bare number in px.
          function Length (Value : String) return String is
            (if Value /= "" and then (for all C of Value => C in '0' .. '9' | '.') then Value & "px" else Value);
+
+         function Base64 (Data : String) return String is
+            Alphabet : constant String := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            Result : String (1 .. (Data'Length + 2) / 3 * 4);
+            Last : Natural := 0;
+            I : Natural := Data'First;
+         begin
+            while I <= Data'Last loop
+               declare
+                  Count : constant Positive := Natural'Min (3, Data'Last - I + 1);
+                  B0 : constant Natural := Character'Pos (Data (I));
+                  B1 : constant Natural := (if Count > 1 then Character'Pos (Data (I + 1)) else 0);
+                  B2 : constant Natural := (if Count > 2 then Character'Pos (Data (I + 2)) else 0);
+                  Word : constant Natural := B0 * 65_536 + B1 * 256 + B2;
+               begin
+                  Result (Last + 1) := Alphabet (Word / 262_144 + 1);
+                  Result (Last + 2) := Alphabet (Word / 4_096 mod 64 + 1);
+                  Result (Last + 3) := (if Count > 1 then Alphabet (Word / 64 mod 64 + 1) else '=');
+                  Result (Last + 4) := (if Count > 2 then Alphabet (Word mod 64 + 1) else '=');
+                  Last := Last + 4;
+               end;
+               I := I + 3;
+            end loop;
+            return Result (1 .. Last);
+         end Base64;
+
+         function Escape (Value : String) return String is
+            Out_Text : Unbounded_String;
+         begin
+            for C of Value loop
+               case C is
+                  when '&' => Append (Out_Text, "&amp;");
+                  when '<' => Append (Out_Text, "&lt;");
+                  when '>' => Append (Out_Text, "&gt;");
+                  when '"' => Append (Out_Text, "&quot;");
+                  when others => Append (Out_Text, C);
+               end case;
+            end loop;
+            return To_String (Out_Text);
+         end Escape;
+
+         --  A publication image an SVG image draws, as a data URI; a data URI
+         --  as it is; nothing for any other reference.
+         function Embedded (Reference : String) return String is
+         begin
+            if Reference'Length > 5 and then Ada.Characters.Handling.To_Lower
+              (Reference (Reference'First .. Reference'First + 4)) = "data:"
+            then
+               return Reference;
+            end if;
+            declare
+               Target : constant URIs.Target := URIs.Resolve (To_String (Result.Path), Reference);
+            begin
+               if Target.Valid then
+                  for M of P.Manifest loop
+                     if M.Path = Target.Path and then Publications.Is_Image (To_String (M.Media_Type)) then
+                        declare
+                           Data : constant Containers.Resource :=
+                             Containers.Read (Book, To_String (Target.Path), Stop, 4_194_304);
+                        begin
+                           if Data.Status = OK then
+                              return "data:" & To_String (M.Media_Type) & ";base64," & Base64 (To_String (Data.Data));
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+               end if;
+            end;
+            return "";
+         end Embedded;
+
+         --  Element K and its subtree as SVG markup.
+         procedure Write (K : Positive; Into : in out Unbounded_String; Root : Boolean) is
+            E : XML.Element renames Result.Tree (K);
+            Name : constant String := To_String (E.Name);
+         begin
+            if Length (Into) > Max_Drawing then
+               raise Too_Big;
+            elsif E.Is_Text then
+               Append (Into, Escape (To_String (E.Content)));
+               return;
+            end if;
+            Append (Into, "<" & Name);
+            if Root then
+               Append (Into, " xmlns=""" & SVG & """ xmlns:xlink=""" & Link & """");
+            elsif E.URI /= SVG then
+               Append (Into, " xmlns=""" & Escape (To_String (E.URI)) & """");
+            end if;
+            for F of E.Fields loop
+               declare
+                  Key : constant String := To_String (F.Name);
+                  Value : constant String :=
+                    (if E.URI = SVG and then Name = "image" and then Key = "href"
+                       and then F.URI in Null_Unbounded_String | To_Unbounded_String (Link)
+                     then Embedded (To_String (F.Value)) else To_String (F.Value));
+               begin
+                  if F.URI = "" then
+                     Append (Into, " " & Key & "=""" & Escape (Value) & """");
+                  elsif F.URI = Link then
+                     Append (Into, " xlink:" & Key & "=""" & Escape (Value) & """");
+                  elsif F.URI = XML_NS then
+                     Append (Into, " xml:" & Key & "=""" & Escape (Value) & """");
+                  end if;
+               end;
+            end loop;
+            Append (Into, ">");
+            for J in K + 1 .. Natural'Max (K, E.Last) loop
+               if Result.Tree (J).Parent = K then
+                  Write (J, Into, False);
+               end if;
+            end loop;
+            Append (Into, "</" & Name & ">");
+         end Write;
       begin
          for I in 1 .. Result.Tree.Last_Index loop
             declare
@@ -858,40 +990,58 @@ package body Books.Documents is
                if not E.Is_Text and then E.URI = SVG and then E.Name = "svg"
                  and then (E.Parent = 0 or else Result.Tree (E.Parent).URI /= SVG)
                then
-                  for J in I + 1 .. Natural'Max (I, E.Last) loop
-                     declare
-                        Item : XML.Element renames Result.Tree (J);
-                        Ref : constant String :=
-                          (if Field (Item, "href", Link) /= "" then Field (Item, "href", Link)
-                           else Field (Item, "href"));
-                     begin
-                        if not Item.Is_Text and then Item.URI = SVG and then Item.Name = "image" and then Ref /= "" then
-                           declare
-                              Size : constant String :=
-                                (if Field (E, "width") /= "" then "width:" & Length (Field (E, "width")) & ";" else "")
-                                & (if Field (E, "height") /= "" then "height:" & Length (Field (E, "height")) & ";"
-                                   else "");
-                              Kept : XML.Attributes.Vector;
-                           begin
-                              for F of E.Fields loop
-                                 if F.URI = "" and then To_String (F.Name) in "id" | "class" | "lang" then
-                                    Kept.Append (F);
-                                 end if;
-                              end loop;
-                              Kept.Append (XML.Attribute'(To_Unbounded_String ("src"), Null_Unbounded_String,
-                                                          To_Unbounded_String (Ref)));
-                              Kept.Append (XML.Attribute'(To_Unbounded_String ("alt"), Null_Unbounded_String,
-                                                          Null_Unbounded_String));
-                              Kept.Append (XML.Attribute'(To_Unbounded_String ("style"), Null_Unbounded_String,
-                                                          To_Unbounded_String (Size & Field (E, "style"))));
-                              E.Name := To_Unbounded_String ("img");
-                              E.URI := To_Unbounded_String (HTML);
-                              E.Fields := Kept;
-                           end;
-                           exit;
+                  declare
+                     Images, Other_Items : Natural := 0;
+                     Only : Natural := 0;
+                     Drawing : Unbounded_String;
+                     Size : constant String :=
+                       (if Field (E, "width") /= "" then "width:" & Length (Field (E, "width")) & ";"
+                        else "width:100%;")
+                       & (if Field (E, "height") /= "" then "height:" & Length (Field (E, "height")) & ";" else "");
+                     Kept : XML.Attributes.Vector;
+                  begin
+                     for J in I + 1 .. Natural'Max (I, E.Last) loop
+                        declare
+                           Item : XML.Element renames Result.Tree (J);
+                        begin
+                           if Item.Is_Text then
+                              null;
+                           elsif Item.URI = SVG and then Item.Name = "image" and then Href (Item) /= "" then
+                              Images := Images + 1;
+                              Only := J;
+                           elsif not (Item.URI = SVG and then To_String (Item.Name) in "title" | "desc" | "metadata")
+                           then
+                              Other_Items := Other_Items + 1;
+                           end if;
+                        end;
+                     end loop;
+                     for F of E.Fields loop
+                        if F.URI = "" and then To_String (F.Name) in "id" | "class" | "lang" then
+                           Kept.Append (F);
                         end if;
-                     end;
-                  end loop;
+                     end loop;
+                     if Images = 1 and then Other_Items = 0 then
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("src"), Null_Unbounded_String,
+                                                    To_Unbounded_String (Href (Result.Tree (Only)))));
+                     else
+                        begin
+                           Write (I, Drawing, True);
+                        exception
+                           when Too_Big => Drawing := Null_Unbounded_String;
+                        end;
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("src"), Null_Unbounded_String,
+                                                    To_Unbounded_String ("#")));
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("svg"), To_Unbounded_String (Inline_URI),
+                                                    Drawing));
+                     end if;
+                     Kept.Append (XML.Attribute'(To_Unbounded_String ("alt"), Null_Unbounded_String,
+                                                 Null_Unbounded_String));
+                     Kept.Append (XML.Attribute'(To_Unbounded_String ("style"), Null_Unbounded_String,
+                                                 To_Unbounded_String (Size & Field (E, "style"))));
+                     E.Name := To_Unbounded_String ("img");
+                     E.URI := To_Unbounded_String (HTML);
+                     E.Fields := Kept;
+                  end;
                end if;
             end;
          end loop;
