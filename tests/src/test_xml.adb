@@ -60,6 +60,46 @@ begin
    Check ("");
    Check ("<x>&lt;&gt;&quot;&apos;&#x6a;</x>", OK);
    Assert (Tree (1).Content = "<>""'j", "escaped text");
+   --  A document declaring an XHTML 1.0 or 1.1 DTD may use its named
+   --  entities, in text and attributes; without that DTD they stay undefined.
+   declare
+      function U (Points : Wide_Wide_String) return String is (Wide_Wide_Strings.Encode (Points));
+      Body_Text : constant String :=
+        "<html><p title='a&eacute;'>A&nbsp;&ndash;&Omega;&thetasym;&AElig;&zwnj;</p></html>";
+      function C (Point : Natural) return Wide_Wide_Character is (Wide_Wide_Character'Val (Point));
+      function Text_Of return String is
+      begin
+         for E of Tree loop
+            if E.Is_Text then
+               return To_String (E.Content);
+            end if;
+         end loop;
+         return "";
+      end Text_Of;
+   begin
+      Parse (Legacy & ">" & Body_Text, Stop, Tree, Status, Mixed => True);
+      Assert (Status = OK
+              and then Text_Of
+                = "A" & U ([C (16#A0#), C (16#2013#), C (16#3A9#), C (16#3D1#), C (16#C6#), C (16#200C#)])
+              and then Get (Tree (2), "title") = "a" & U ([1 => C (16#E9#)]),
+              "XHTML 1.1 named entities");
+      Parse ("<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Transitional//EN' "
+             & "'http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd'><html>&hellip;</html>",
+             Stop, Tree, Status, Mixed => True);
+      Assert (Status = OK and then Text_Of = U ([1 => C (16#2026#)]),
+              "XHTML 1.0 Transitional");
+      Parse ("<!DOCTYPE html PUBLIC '-//W3C//DTD XHTML 1.0 Strict//EN' "
+             & "'http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd'><html>&copy;</html>",
+             Stop, Tree, Status, Mixed => True);
+      Assert (Status = OK, "XHTML 1.0 Strict");
+      Parse (Legacy & "><html>&NBSP;</html>", Stop, Tree, Status, Mixed => True);
+      Assert (Status = Invalid_XML, "entity names are case-sensitive");
+      Parse (Legacy & "><html>&bogus;</html>", Stop, Tree, Status, Mixed => True);
+      Assert (Status = Invalid_XML, "a name the DTD does not define");
+      Parse ("<!DOCTYPE html><html>&nbsp;</html>", Stop, Tree, Status, Mixed => True);
+      Assert (Status = Invalid_XML, "no DTD, no named entities");
+      Check ("<x>&nbsp;</x>");
+   end;
    Check ("  <x xmlns:a='urn:a' xmlns:b='urn:b' xml:lang='fr'/>  ", OK);
    Assert (Get (Tree (1), "lang", "http://www.w3.org/XML/1998/namespace") = "fr", "xml namespace");
    Check ("<a:b:c/>");

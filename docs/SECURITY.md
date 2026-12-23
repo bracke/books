@@ -47,8 +47,10 @@ Books.Media accepts PNG, JPEG, GIF and SVG bytes from local manifest entries. It
 input at 8 MiB, source dimensions at 16,384 per side and area at 8,388,608 pixels.
 The output has a 768 pixel side limit. Chapter loading stops requesting images after
 16 attempts or after reaching 12 MiB of decoded buffers. The last buffer may cross
-that threshold. No external font or stylesheet location is fetched. The XHTML 1.1 and NCX 2005-1
-public and system identifiers must match literal text. Neither can authorize DTD loading.
+that threshold. No external font or stylesheet location is fetched. The XHTML 1.1, XHTML 1.0
+Strict and Transitional, and NCX 2005-1 public and system identifiers must match literal text.
+None can authorize DTD loading: the XHTML DTDs' named character entities come from a fixed
+built-in table, and a document cannot declare entities of its own.
 
 User state is sensitive. See [storage](STORAGE.md) for private files, recovery and
 export behavior. Export refuses .epub paths, links and the active publication. The

@@ -2,6 +2,8 @@ with Ada.Strings.Fixed;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Books.Limits;
 
+with Books.XML.Entities;
+
 package body Books.XML is
    use Ada.Strings.Unbounded, Ada.Strings.UTF_Encoding;
    package UTF renames Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
@@ -54,7 +56,9 @@ package body Books.XML is
       return UTF.Encode (Value);
    end Convert;
 
-   function Entity (Name : String) return String is
+   --  XHTML: the document declares an XHTML 1.0 or 1.1 DTD, whose named
+   --  character entities it may use.
+   function Entity (Name : String; XHTML : Boolean := False) return String is
       Value : Natural := 0;
       I : Positive := Name'First + 1;
       Base : Positive := 10;
@@ -70,6 +74,8 @@ package body Books.XML is
          return """";
       elsif Name = "apos" then
          return "'";
+      elsif XHTML and then Name'Length > 0 and then Name (Name'First) /= '#' and then Entities.Lookup (Name) /= 0 then
+         return UTF.Encode ([1 => Wide_Wide_Character'Val (Entities.Lookup (Name))]);
       elsif Name'Length < 2 or else Name (Name'First) /= '#' then
          raise Invalid;
       end if;
@@ -101,6 +107,8 @@ package body Books.XML is
       Bindings : Attributes.Vector;
       Marks : array (Names'Range) of Natural;
       Declared_Root : Text;
+      --  The document declares an XHTML DTD, so its named entities are defined.
+      XHTML_DTD : Boolean := False;
 
       function At_Token (Token : String) return Boolean is
         (P + Token'Length - 1 <= S'Last and then S (P .. P + Token'Length - 1) = Token);
@@ -142,6 +150,36 @@ package body Books.XML is
             Take (Expected);
             Take (String'(1 => Mark));
          end Literal;
+
+         --  The public and system identifiers of XHTML 1.1, or of XHTML 1.0
+         --  Strict or Transitional, which EPUB 2 books often declare instead.
+         procedure Public_XHTML is
+            Start : constant Positive := P;
+            type Pair is record
+               Public_ID, System_ID : access constant String;
+            end record;
+            XHTML_11 : aliased constant String := "-//W3C//DTD XHTML 1.1//EN";
+            XHTML_11_DTD : aliased constant String := "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd";
+            Strict : aliased constant String := "-//W3C//DTD XHTML 1.0 Strict//EN";
+            Strict_DTD : aliased constant String := "http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd";
+            Transitional : aliased constant String := "-//W3C//DTD XHTML 1.0 Transitional//EN";
+            Transitional_DTD : aliased constant String := "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd";
+            Known : constant array (1 .. 3) of Pair :=
+              [(XHTML_11'Access, XHTML_11_DTD'Access), (Strict'Access, Strict_DTD'Access),
+               (Transitional'Access, Transitional_DTD'Access)];
+         begin
+            for Identifiers of Known loop
+               P := Start;
+               begin
+                  Literal (Identifiers.Public_ID.all);
+                  Literal (Identifiers.System_ID.all);
+                  return;
+               exception
+                  when Invalid => null;
+               end;
+            end loop;
+            raise Invalid;
+         end Public_XHTML;
       begin
          Take ("<!DOCTYPE");
          Separator;
@@ -152,8 +190,8 @@ package body Books.XML is
                Skip;
                if At_Token ("PUBLIC") then
                   Take ("PUBLIC");
-                  Literal ("-//W3C//DTD XHTML 1.1//EN");
-                  Literal ("http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd");
+                  Public_XHTML;
+                  XHTML_DTD := True;
                end if;
             end if;
          else
@@ -204,7 +242,7 @@ package body Books.XML is
                   P := P + 1;
                end loop;
                Take (";");
-               Append (Result, Entity (S (Start .. P - 2)));
+               Append (Result, Entity (S (Start .. P - 2), XHTML_DTD));
             elsif S (P) = '<' or else (Delimiter = '<' and then At_Token ("]]>")) then
                raise Invalid;
             else
