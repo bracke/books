@@ -11,6 +11,8 @@ on:
 # release gates: the development checks, coverage, proof, release builds, the
 # staged Linux package and a live smoke on Xvfb with Mesa's software Vulkan.
 # The screen-reader and desktop-association gates need a person and are not run.
+# The macOS and Windows jobs build Books and its tests natively and run the
+# suite and the windowless smokes; they package nothing and open no window.
 
 jobs:
   linux:
@@ -81,3 +83,160 @@ jobs:
         working-directory: books
         timeout-minutes: 5
         run: xvfb-run -a obj/package/books-0.1.0-dev-linux/bin/books --live-smoke tests/fixtures/basic.epub
+
+  macos:
+    name: macOS build (${{ matrix.platform }})
+    # As Archive's CI: macos-latest is Apple silicon, where no gnat_native
+    # 15.2.1 exists, so that job's checkouts pin 15.3.1; macos-15-intel is
+    # x86_64 on 15.2.1. Both build and run the suite without a window.
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            toolchain: gnat_native=15.3.1 gprbuild
+            platform: macos-arm64
+          - os: macos-15-intel
+            toolchain: gnat_native=15.2.1 gprbuild
+            platform: macos-x86_64
+    steps:
+      - name: Check out books
+        uses: actions/checkout@v7
+        with: { path: books }
+      - name: Check out archive (ZIP sources used by archive_zip.gpr)
+        uses: actions/checkout@v7
+        with: { repository: bracke/archive, path: archive }
+      - name: Check out sibling crates (transitive pin closure)
+        uses: bracke/project_tools/.github/actions/checkout-ada-siblings@main
+        with:
+          root: books
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6
+        with:
+          toolchain: ${{ matrix.toolchain }}
+      - name: Pin the Apple silicon toolchain in this checkout
+        if: matrix.os == 'macos-latest'
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        run: |
+          set -euo pipefail
+          find . -name alire.toml -not -path "*/alire/*" -print0 |
+            xargs -0 grep -l 'gnat_native = "=15.2.1"' |
+            while read -r manifest; do
+              sed -i '' 's/gnat_native = "=15.2.1"/gnat_native = "=15.3.1"/' "$manifest"
+              echo "pinned 15.3.1 in $manifest"
+            done
+      - name: Link against the selected Xcode's SDK
+        shell: bash
+        run: echo "SDKROOT=$(xcrun --sdk macosx --show-sdk-path)" >> "$GITHUB_ENV"
+      - name: Raise Alire solver timeout so slow runners get a complete solution
+        shell: bash
+        run: alr settings --global --set solver.timeout 600
+      - name: Install system libraries (macOS)
+        run: |
+          export HOMEBREW_NO_AUTO_UPDATE=1
+          brew unlink openssl@1.1 || true
+          if [ -L /usr/local/bin/openssl ] &&
+             [[ "$(readlink /usr/local/bin/openssl)" == *openssl@1.1* ]]; then
+            unlink /usr/local/bin/openssl
+          fi
+          # MoltenVK provides the Vulkan loader; openssl@3 is httpclient's TLS
+          # bridge, which i18n's pre-build data download links.
+          brew install vulkan-headers vulkan-loader molten-vk glfw openssl@3
+          echo "LIBRARY_PATH=$(brew --prefix)/lib:$(brew --prefix openssl@3)/lib" >> "$GITHUB_ENV"
+      - name: Build books
+        working-directory: books
+        run: alr --non-interactive build
+      - name: Build and run the suite
+        working-directory: books/tests
+        env:
+          I18N_DATA_DIR: ${{ github.workspace }}/i18n/share/i18n
+        run: |
+          alr --non-interactive build
+          ./bin/books_tests
+      - name: Windowless smokes
+        working-directory: books
+        env:
+          I18N_DATA_DIR: ${{ github.workspace }}/i18n/share/i18n
+        run: |
+          ./bin/books --version
+          ./bin/books --headless-smoke
+          ./bin/books --check tests/fixtures/basic.epub
+
+  windows:
+    name: Windows build
+    runs-on: windows-latest
+    steps:
+      - name: Check out books
+        uses: actions/checkout@v7
+        with: { path: books }
+      - name: Check out archive (ZIP sources used by archive_zip.gpr)
+        uses: actions/checkout@v7
+        with: { repository: bracke/archive, path: archive }
+      - name: Check out sibling crates (transitive pin closure)
+        uses: bracke/project_tools/.github/actions/checkout-ada-siblings@main
+        with:
+          root: books
+      - name: Set up Alire
+        uses: alire-project/setup-alire@v6
+        with:
+          toolchain: gnat_native=15.2.1 gprbuild
+      - name: Raise Alire solver timeout so slow runners get a complete solution
+        shell: bash
+        run: alr settings --global --set solver.timeout 600
+      - name: Install system libraries (Windows)
+        shell: bash
+        run: |
+          # As Archive's CI: Alire's gnat_native is mingw-w64, so the import
+          # libraries come from the runner's MSYS2, glfw alone from UCRT64.
+          pacman() { /c/msys64/usr/bin/pacman "$@"; }
+          pacman-key() { /c/msys64/usr/bin/pacman-key "$@"; }
+          pacman-key --init || true
+          pacman-key --populate msys2 || true
+          packages="mingw-w64-x86_64-vulkan-loader
+                    mingw-w64-ucrt-x86_64-glfw
+                    mingw-w64-x86_64-openssl"
+          sync() {
+            pacman -Sy --noconfirm --needed --disable-download-timeout "$@" $packages
+          }
+          synced=""
+          for attempt in 1 2 3; do
+            if sync; then synced=yes; break; fi
+            echo "::warning::pacman sync attempt ${attempt} failed"
+            sleep 15
+          done
+          if [ -z "$synced" ]; then
+            echo "::warning::signed pacman sync failed; retrying without signature checks"
+            sed 's/^SigLevel.*/SigLevel = Never/' /c/msys64/etc/pacman.conf \
+              > /c/msys64/tmp/pacman-nosig.conf
+            for attempt in 1 2 3; do
+              if sync --config C:/msys64/tmp/pacman-nosig.conf; then synced=yes; break; fi
+              echo "::warning::unsigned pacman sync attempt ${attempt} failed"
+              sleep 15
+            done
+          fi
+          [ -n "$synced" ] || { echo "::error::could not install the MSYS2 packages"; exit 1; }
+          echo "CPATH=C:/msys64/mingw64/include" >> "$GITHUB_ENV"
+          echo "LIBRARY_PATH=C:/msys64/mingw64/lib;C:/msys64/ucrt64/lib" >> "$GITHUB_ENV"
+          echo "C:\msys64\ucrt64\bin" >> "$GITHUB_PATH"
+          echo "C:\msys64\mingw64\bin" >> "$GITHUB_PATH"
+      - name: Build books
+        working-directory: books
+        run: alr --non-interactive build
+      - name: Build and run the suite
+        working-directory: books/tests
+        shell: bash
+        run: |
+          export I18N_DATA_DIR="$(cygpath -m "$GITHUB_WORKSPACE")/i18n/share/i18n"
+          alr --non-interactive build
+          ./bin/books_tests.exe
+      - name: Windowless smokes
+        working-directory: books
+        shell: bash
+        run: |
+          export I18N_DATA_DIR="$(cygpath -m "$GITHUB_WORKSPACE")/i18n/share/i18n"
+          ./bin/books.exe --version
+          ./bin/books.exe --headless-smoke
+          ./bin/books.exe --check tests/fixtures/basic.epub

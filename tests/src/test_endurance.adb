@@ -23,8 +23,11 @@ procedure Test_Endurance (Font : in out Textrender.Renderer) is
       D.Search (Path, "", [others => True], Visit'Access);
       return Result;
    end Count;
-   Handles : constant Natural := Count ("/proc/self/fd");
-   Tasks : constant Natural := Count ("/proc/self/task");
+   --  Only Linux lists a process's descriptors and tasks as files, so the
+   --  counts are compared there; the sessions run on every host.
+   Listed : constant Boolean := D.Exists ("/proc/self/fd") and then D.Exists ("/proc/self/task");
+   Handles : constant Natural := (if Listed then Count ("/proc/self/fd") else 0);
+   Tasks : constant Natural := (if Listed then Count ("/proc/self/task") else 0);
    use type Books.Limits.Size;
    Before : constant Books.Limits.Size := Books.Budgets.Used (Books.Budgets.Layouts);
    Data : Unbounded_String;
@@ -71,6 +74,8 @@ begin
    end;
    D.Delete_File (File);
    Assert (Books.Budgets.Used (Books.Budgets.Layouts) = Before, "no retained layout leak");
-   Assert (Count ("/proc/self/fd") = Handles, "descriptor count after repeated sessions");
-   Assert (Count ("/proc/self/task") = Tasks, "task count after repeated sessions");
+   if Listed then
+      Assert (Count ("/proc/self/fd") = Handles, "descriptor count after repeated sessions");
+      Assert (Count ("/proc/self/task") = Tasks, "task count after repeated sessions");
+   end if;
 end Test_Endurance;
