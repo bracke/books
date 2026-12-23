@@ -784,6 +784,45 @@ begin
       Assert (Bottom > 0 and then Around = 4 * Bottom, "border sides drawn" & Bottom'Image & Around'Image);
       Assert (Bottom_Y = None_Y and then abs (All_Y - (None_Y + 4.0)) < 0.01, "a top border moves the first row");
    end;
+   --  A heading avoids a page break after it: at a page height where it
+   --  would end a page with break-after:auto, it moves to the next page
+   --  with its paragraph; break-before:avoid keeps a paragraph with the one
+   --  before it, and a heading that would not fit with its paragraph on one
+   --  page stays where it is.
+   declare
+      function Pages_Of (Heading_Style, Next_Style : String; Height : Positive; Head, Next : out Positive)
+                         return Boolean is
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>one</p><p>two</p><p>three</p>"
+           & "<h2 style='" & Heading_Style & "'>Head</h2><p style='" & Next_Style & "'>body text</p></body></html>"));
+         Open (S, File, Font, 250, Height);
+         if S.Status /= OK or else S.Flow.Rows.Last_Index /= 5 then
+            return False;
+         end if;
+         Head := S.Flow.Rows (4).Page;
+         Next := S.Flow.Rows (5).Page;
+         return True;
+      end Pages_Of;
+      Head, Next : Positive;
+      Found : Natural := 0;
+   begin
+      --  Tall enough for the heading and its paragraph together.
+      for Height in 100 .. 400 loop
+         if Pages_Of ("break-after:auto", "", Height, Head, Next) and then Head < Next
+           and then S.Flow.Rows (4).Y > 0.0
+         then
+            Found := Height;
+            exit;
+         end if;
+      end loop;
+      Assert (Found > 0, "a height where the heading ends a page");
+      Assert (Pages_Of ("", "", Found, Head, Next) and then Head = Next and then S.Flow.Rows (4).Y = 0.0
+              and then S.Flow.Rows (3).Page < Head, "heading kept with its paragraph");
+      Assert (Pages_Of ("break-after:auto", "break-before:avoid", Found, Head, Next) and then Head = Next,
+              "break-before:avoid");
+      Assert (Pages_Of ("", "", 80, Head, Next) and then Head < Next, "a heading too tall to keep stays");
+   end;
    --  Columns sized by content: a short column stays narrow beside a long
    --  one, a cell's CSS width widens its column, and a row whose words
    --  cannot fit the columns falls back to wrapping as text.

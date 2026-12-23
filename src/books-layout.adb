@@ -263,6 +263,11 @@ package body Books.Layout is
          Y : Float := 0.0;
          Page : Positive := 1;
       end record;
+      --  The previous text block's first row, 0 after anything else, and
+      --  whether a page break after it is avoided.
+      Previous_First : Natural := 0;
+      Previous_Avoid : Boolean := False;
+      Previous_Gap : Float := 0.0;
       Max_Depth : constant := 64;
       Open : array (1 .. Max_Depth) of Open_Box;
       Open_Count : Natural := 0;
@@ -1044,6 +1049,61 @@ package body Books.Layout is
 
          --  Move only whole measured lines. Their logical spans and horizontal
          --  hit regions stay intact. Oversized blocks still make forward progress.
+         --  A page break avoided between the previous block and this one: when
+         --  this block starts the page after the one the previous ends on,
+         --  the previous moves to that page too, if it and this block's first
+         --  page fit there. The margin between them is kept.
+         procedure Keep_With_Previous is
+            Final : constant Positive := Result.Rows.Last_Index;
+            P : constant Natural := Previous_First;
+            Moved, Shift, Total : Float;
+            Page : Positive;
+         begin
+            if not (Previous_Avoid or else Item.Avoid_Before) or else P = 0 or else P >= Initial_Row
+              or else Initial_Row > Final
+              or else Result.Rows (Initial_Row).Page /= Result.Rows (Initial_Row - 1).Page + 1
+              or else Result.Rows (P).Page /= Result.Rows (Initial_Row - 1).Page or else Result.Rows (P).Y <= 0.0
+            then
+               return;
+            end if;
+            Moved := Result.Rows (Initial_Row - 1).Y + Result.Rows (Initial_Row - 1).Height - Result.Rows (P).Y;
+            Total := Moved + Float'Max (Previous_Gap, Item.Margin.Top);
+            for I in Initial_Row .. Final loop
+               exit when Result.Rows (I).Page /= Result.Rows (Initial_Row).Page;
+               Total := Total + Result.Rows (I).Height;
+            end loop;
+            if Total > H then
+               return;
+            end if;
+            Shift := Result.Rows (P).Y;
+            Page := Result.Rows (P).Page + 1;
+            for I in P .. Initial_Row - 1 loop
+               declare
+                  Row : Line renames Result.Rows (I);
+               begin
+                  Row.Page := Page;
+                  Row.Baseline := Row.Baseline - Shift;
+                  Row.Y := Row.Y - Shift;
+               end;
+            end loop;
+            Result.Pages := Page;
+            Top := Moved + Float'Max (Previous_Gap, Item.Margin.Top);
+            for I in Initial_Row .. Final loop
+               declare
+                  Row : Line renames Result.Rows (I);
+               begin
+                  if Top > 0.0 and then Top + Row.Height > H then
+                     Top := 0.0;
+                     Result.Pages := Result.Pages + 1;
+                  end if;
+                  Row.Page := Result.Pages;
+                  Row.Baseline := Top + (Row.Baseline - Row.Y);
+                  Row.Y := Top;
+                  Top := Top + Row.Height;
+               end;
+            end loop;
+         end Keep_With_Previous;
+
          procedure Balance is
             Final : constant Positive := Result.Rows.Last_Index;
             First_Page : constant Positive := Result.Rows (Initial_Row).Page;
@@ -1418,10 +1478,14 @@ package body Books.Layout is
             end if;
          end loop;
          Balance;
+         Keep_With_Previous;
          while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
             Leave;
          end loop;
          New_Page := Item.Break_After;
+         Previous_First := Initial_Row;
+         Previous_Avoid := Item.Avoid_After;
+         Previous_Gap := Item.Margin.Bottom;
       end Paragraph;
 
       procedure Illustration (Start, Last : Positive) is
@@ -1434,6 +1498,7 @@ package body Books.Layout is
          DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
          N : constant Positive := Result.Items.Last_Index + 1;
       begin
+         Previous_First := 0;
          Flush;
          if Top > 0.0 and then (New_Page or else Top + DY > H) then
             Top := 0.0;

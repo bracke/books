@@ -86,6 +86,8 @@ package body Books.Styles is
       Result.Padding := (others => 0.0);
       Result.Break_After := False;
       Result.Break_Before := False;
+      Result.Avoid_Before := False;
+      Result.Avoid_After := False;
       Result.Avoid_Split := False;
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
@@ -114,6 +116,7 @@ package body Books.Styles is
          Result.Size := Float'Min (256.0, Parent.Size * (2.1 - Float (Character'Pos (Tag (2)) - 48) * 0.18));
          Result.Margin.Bottom := Result.Size * 0.45;
          Result.Avoid_Split := True;
+         Result.Avoid_After := True;
       elsif Tag in "ul" | "ol" then
          Result.Marker := (if Tag = "ol" then Decimal else Disc);
       elsif Tag in "b" | "strong" | "th" then

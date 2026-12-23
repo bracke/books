@@ -39,6 +39,8 @@ package Books.Styles is
       Lines : Sides := [others => False];
       Border_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
+      --  break-before and break-after: avoid.
+      Avoid_Before, Avoid_After : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

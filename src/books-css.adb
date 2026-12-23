@@ -494,8 +494,12 @@ package body Books.CSS is
                when Flow => C.Flow := Source.Flow;
                when Width => C.Width := Source.Width;
                when Height => C.Height := Source.Height;
-               when Page_Before => C.Break_Before := Source.Break_Before;
-               when Page_After => C.Break_After := Source.Break_After;
+               when Page_Before =>
+                  C.Break_Before := Source.Break_Before;
+                  C.Avoid_Before := Source.Avoid_Before;
+               when Page_After =>
+                  C.Break_After := Source.Break_After;
+                  C.Avoid_After := Source.Avoid_After;
                when Inside => C.Avoid_Split := Source.Avoid_Split;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
@@ -588,8 +592,24 @@ package body Books.CSS is
          when Padding_R => C.Padding.Right := Length_Value;
          when Padding_B => C.Padding.Bottom := Length_Value;
          when Padding_L => C.Padding.Left := Length_Value;
-         when Page_Before => C.Break_Before := S in "always" | "page";
-         when Page_After => C.Break_After := S in "always" | "page";
+         when Page_Before | Page_After =>
+            declare
+               Forced : constant Boolean := S in "always" | "page" | "left" | "right" | "recto" | "verso";
+               Avoided : constant Boolean := S in "avoid" | "avoid-page";
+            begin
+               if not (Forced or else Avoided or else S in "auto" | "column" | "avoid-column" | "region"
+                                                        | "avoid-region")
+               then
+                  raise Invalid;
+               end if;
+               if K = Page_Before then
+                  C.Break_Before := Forced;
+                  C.Avoid_Before := Avoided;
+               else
+                  C.Break_After := Forced;
+                  C.Avoid_After := Avoided;
+               end if;
+            end;
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
          when List_Style =>
             if S'Length >= 2 and then S (S'First) in '"' | ''' then
