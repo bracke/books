@@ -9,10 +9,10 @@ The Linux desktop uses Guikit, GLFW and Vulkan. Live presentation still needs ve
 
 Use Alire with GNAT Native 15.2.1. Place this project next to archive, cryptolib, zlib, i18n and
 messages, textrender, shaping, guikit, a11ykit, humanize, hostkit, imagelib, giflib, jpeglib, jsonlib and tomllib. Install GLFW and Vulkan
-development libraries. The tools also need project_tools, at 40b5fea or later for the macOS document types. The test crate uses
+development libraries. The tools also need project_tools, at fd59b48 or later for the macOS packages. The test crate uses
 AUnit 26. Alire needs writable build directories for its dependencies.
 
-Books needs Archive at 9fe1a19 or later, Zlib at c6cee13 or later, Shaping at d0dc203 or later, Textrender at 3f6ccd7 or later and Guikit at 54b3165 or later.
+Books needs Archive at 9fe1a19 or later, Zlib at c6cee13 or later, Shaping at 9b61e42 or later, Textrender at 3f6ccd7 or later and Guikit at 4d658b2 or later.
 
 ```
 alr -n update
@@ -85,5 +85,5 @@ across a rename. Exports contain book metadata, quotes and notes. See [storage](
 Local illustrations have alt-text fallback. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
-book's own fonts included. Hangul jamo shaping and platform accessibility remain incomplete.
+book's own fonts included, Korean among them. Platform accessibility remains incomplete.
 See [release checks](docs/RELEASE.md) for staging and known blockers.

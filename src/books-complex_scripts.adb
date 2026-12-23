@@ -1,5 +1,6 @@
 with Guikit.Bidi;
 with Shaping.Arabic;
+with Shaping.Hangul;
 with Shaping.Results;
 with Shaping.USE_Engine;
 
@@ -28,6 +29,8 @@ package body Books.Complex_Scripts is
          return Shaping.Scripts.Unknown_Script;
       elsif Shaping.Arabic.Is_Arabic (Shaping.Code_Point (Point)) then
          return Shaping.Scripts.Arabic_Script;
+      elsif Shaping.Hangul.Is_Hangul (Shaping.Code_Point (Point)) then
+         return Shaping.Scripts.Hangul_Script;
       elsif Shaping.Indic.Supports (Shaping.Indic.Script_Of (Shaping.Code_Point (Point))) then
          return Shaping.Indic.Script_Of (Shaping.Code_Point (Point));
       end if;
@@ -39,7 +42,7 @@ package body Books.Complex_Scripts is
    end Script_Of;
 
    function Continues (Point : Natural) return Boolean is
-     (Point in 16#200C# | 16#200D# | 16#300# .. 16#36F# | 16#FE00# .. 16#FE0F# | 16#25CC#
+     (Point in 16#200C# | 16#200D# | 16#300# .. 16#36F# | 16#FE00# .. 16#FE0F# | 16#25CC# | 16#302E# | 16#302F#
       or else (Point < 16#110000# and then Shaping.USE_Engine.Continues (Shaping.Code_Point (Point))));
 
    function Right_To_Left (Script : Shaping.Scripts.Script_ID; First : Shaping.Code_Point) return Boolean is
@@ -69,6 +72,8 @@ package body Books.Complex_Scripts is
             end loop;
             return True;
          end;
+      elsif Script = Shaping.Scripts.Hangul_Script then
+         return Shaping.Results.Is_Success (Shaping.Hangul.Shape (Font, Text, Glyphs, Total));
       elsif Is_USE (Script) then
          return Shaping.Results.Is_Success (Shaping.USE_Engine.Shape (Font, Text, Tag_Of (Script), Glyphs, Total));
       else
@@ -93,6 +98,9 @@ package body Books.Complex_Scripts is
          return Shaping.Results.Is_Success
            (Shaping.Positioning.Position (Font, Shaping.Arabic.Script_Tag (Text), Backward,
                                          Shaping.Positioning.Zeroed_Last, Placed, Positioned));
+      elsif Script = Shaping.Scripts.Hangul_Script then
+         return Shaping.Results.Is_Success
+           (Shaping.Positioning.Position (Font, "hang", Backward, Shaping.Positioning.Kept, Placed, Positioned));
       elsif Is_USE (Script) then
          return Shaping.Results.Is_Success
            (Shaping.Positioning.Position (Font, (if Tag_Of (Script) = "mym2" then "mym2mymr" else Tag_Of (Script)),

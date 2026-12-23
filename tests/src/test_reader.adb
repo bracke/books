@@ -482,6 +482,32 @@ begin
       Draw (S'Access, V, Font, Batch);
       Assert (Batch.Glyph_Vertex_Count > 0, "fallback glyph drawn");
    end if;
+   --  Decomposed Korean, a leading and a vowel jamo as macOS writes them, is
+   --  composed into the syllable of the font that draws Hangul: one glyph,
+   --  one cluster of both jamo, the glyph of the precomposed syllable.
+   if Font.Can_Draw (16#AC00#) and then Font.Font_Index_For (16#AC00#) > 0
+     and then Font.Font_Index_For (16#1100#) = Font.Font_Index_For (16#AC00#)
+   then
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#1100#)
+        & Guikit.Utf8.Encode (16#1161#) & " " & Guikit.Utf8.Encode (16#AC00#) & "</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index >= 2, "Korean laid out" & S.Status'Image);
+      declare
+         Syllable : Books.Layout.Glyph renames S.Flow.Items (1);
+         Precomposed : Books.Layout.Glyph renames S.Flow.Items (S.Flow.Items.Last_Index);
+      begin
+         Assert (Syllable.Font_Index = Font.Font_Index_For (16#AC00#)
+                 and then Syllable.Glyph_Index = Font.Glyph_Index_For (16#AC00#)
+                 and then Syllable.First = 0 and then Syllable.Limit = 6,
+                 "jamo composed into their syllable" & Syllable.Glyph_Index'Image & Syllable.Limit'Image);
+         Assert (Precomposed.Glyph_Index = Syllable.Glyph_Index and then Precomposed.Advance > 1.0
+                 and then abs (Precomposed.Advance - Syllable.Advance) < 0.01,
+                 "the same glyph as the precomposed syllable" & Precomposed.Glyph_Index'Image);
+      end;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Batch.Glyph_Vertex_Count > 0, "Korean drawn");
+   end if;
    --  Devanagari from a host fallback font is shaped in that font: the vowel
    --  sign i is written after ka and drawn before it, one cluster of both.
    if Font.Can_Draw (16#915#) and then Font.Font_Index_For (16#915#) > 0 then

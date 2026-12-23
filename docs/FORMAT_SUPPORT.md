@@ -68,8 +68,13 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   cursive, mark-to-base, mark-to-ligature on the component the mark followed, mark-to-mark,
   contextual and chained contextual lookups), drawn by index from that face, and right to left
   in a right-to-left run. A publisher face's bytes are kept for this when its text has such
-  runs, and its glyphs are drawn only when all of them were rasterized. Not shaped: Hangul
-  jamo composition and Thai and Lao beyond the face's default features.
+  runs, and its glyphs are drawn only when all of them were rasterized. Korean is shaped
+  with Shaping.Hangul: decomposed jamo, as macOS writes them, compose into the face's
+  syllable, and Old Hangul jamo form theirs through the face's ljmo, vjmo and tjmo. Korean
+  comes from the host's Korean face (Droid Sans Fallback, Nanum Gothic or Un Dotum on Linux,
+  Apple SD Gothic Neo, Malgun Gothic); Old Hangul draws only in one that has its jamo, such
+  as Malgun Gothic, not in Droid Sans Fallback. Not shaped: Thai and Lao beyond the face's
+  default features, and the Hangul tone marks are not moved to their syllable's start.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are

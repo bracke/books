@@ -6,7 +6,7 @@ with Shaping.Scripts;
 
 --  Which shaper of the shaping library a complex-script run takes, and the
 --  run shaped and positioned with it: Arabic (with Syriac, N'Ko and
---  Mandaic), the Indic scripts with Sinhala, and the scripts of
+--  Mandaic), Hangul, the Indic scripts with Sinhala, and the scripts of
 --  Shaping.USE_Engine, among them Tibetan, Khmer, Myanmar and the scripts
 --  of Indonesia. A USE script's ID carries its OpenType tag.
 package Books.Complex_Scripts is
