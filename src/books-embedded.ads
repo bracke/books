@@ -8,12 +8,23 @@ with Shaping;
 with Textrender;
 
 package Books.Embedded is
+   type Code_Range is record
+      First, Last : Natural := 0;
+   end record;
+   Max_Ranges : constant := 256;
+   type Code_Ranges is array (1 .. Max_Ranges) of Code_Range;
    type Descriptor is record
       Family, Path : Ada.Strings.Unbounded.Unbounded_String;
       --  The weights the face covers, one unless it is variable.
       Weight, Heaviest : Positive := 400;
       Italic : Boolean := False;
+      --  Its unicode-range; none covers every codepoint.
+      Ranges : Code_Ranges;
+      Range_Count : Natural := 0;
    end record;
+   function Covers (Face : Descriptor; Point : Natural) return Boolean is
+     (Face.Range_Count = 0
+      or else (for some K in 1 .. Face.Range_Count => Point in Face.Ranges (K).First .. Face.Ranges (K).Last));
    package Faces is new Ada.Containers.Vectors (Positive, Descriptor);
    package Buffers is new Ada.Containers.Indefinite_Holders
      (Textrender.Alpha_Buffer, Textrender."=");

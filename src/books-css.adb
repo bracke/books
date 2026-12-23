@@ -1902,6 +1902,64 @@ package body Books.CSS is
             return False;
       end Supports;
 
+      --  unicode-range: U+hex, U+hex-hex and U+hex with ? wildcards, comma
+      --  separated. An invalid list, or one of more than Max_Ranges ranges,
+      --  leaves the face covering every codepoint.
+      procedure Unicode_Range (V : String; Face : in out Embedded.Descriptor) is
+         A : Positive := V'First;
+         B : Positive;
+         function Hex (S : String) return Natural is
+           (if S'Length in 1 .. 6 and then (for all C of S => C in '0' .. '9' | 'a' .. 'f')
+            then Natural'Value ("16#" & S & "#") else raise Invalid);
+      begin
+         while A <= V'Last loop
+            B := Find (V, A, ",");
+            declare
+               Item : constant String := Trim (V (A .. B - 1));
+               Dash : constant Natural := Fixed.Index (Item, "-");
+               First, Last : Natural;
+            begin
+               if Item'Length < 3 or else Item (Item'First .. Item'First + 1) /= "u+"
+                 or else Face.Range_Count = Embedded.Max_Ranges
+               then
+                  raise Invalid;
+               end if;
+               if Dash /= 0 then
+                  First := Hex (Item (Item'First + 2 .. Dash - 1));
+                  Last := Hex (Item (Dash + 1 .. Item'Last));
+               elsif Fixed.Index (Item, "?") /= 0 then
+                  declare
+                     Digits_Of : constant String := Item (Item'First + 2 .. Item'Last);
+                     Mark : constant Positive := Fixed.Index (Digits_Of, "?");
+                  begin
+                     if Digits_Of'Length > 6
+                       or else (for some C of Digits_Of (Mark .. Digits_Of'Last) => C /= '?')
+                     then
+                        raise Invalid;
+                     end if;
+                     First := (if Mark = Digits_Of'First then 0 else Hex (Digits_Of (Digits_Of'First .. Mark - 1)))
+                       * 16 ** (Digits_Of'Last - Mark + 1);
+                     Last := First + 16 ** (Digits_Of'Last - Mark + 1) - 1;
+                  end;
+               else
+                  First := Hex (Item (Item'First + 2 .. Item'Last));
+                  Last := First;
+               end if;
+               Last := Natural'Min (Last, 16#10FFFF#);
+               if First > Last then
+                  raise Invalid;
+               end if;
+               Face.Range_Count := Face.Range_Count + 1;
+               Face.Ranges (Face.Range_Count) := (First, Last);
+            end;
+            A := B + 1;
+         end loop;
+      exception
+         when Invalid | Constraint_Error =>
+            Face.Range_Count := 0;
+            Warn;
+      end Unicode_Range;
+
       procedure Font_Face (S, Base : String) is
          Face : Embedded.Descriptor;
          I : Positive := S'First;
@@ -1937,6 +1995,9 @@ package body Books.CSS is
                      end;
                   elsif Name = "font-style" then
                      Face.Italic := Lower (V) /= "normal";
+                  elsif Name = "unicode-range" then
+                     Face.Range_Count := 0;
+                     Unicode_Range (Lower (V), Face);
                   elsif Name = "src" then
                      --  The first url() source whose format Books reads; local()
                      --  names a host font, never used.

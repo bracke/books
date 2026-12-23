@@ -158,6 +158,23 @@ package body Books.Documents is
       --  ::before as an element's first child and ::after as its last, each
       --  holding its text, and ::first-letter around the first letter (with
       --  any punctuation before it) of the element's first text.
+      --  Each element's last descendant, from the parents.
+      procedure Recompute_Last is
+      begin
+         for J in 1 .. Result.Tree.Last_Index loop
+            Result.Tree (J).Last := J;
+         end loop;
+         for J in reverse 2 .. Result.Tree.Last_Index loop
+            declare
+               P : constant Natural := Result.Tree (J).Parent;
+            begin
+               if P /= 0 then
+                  Result.Tree (P).Last := Natural'Max (Result.Tree (P).Last, Result.Tree (J).Last);
+               end if;
+            end;
+         end loop;
+      end Recompute_Last;
+
       procedure Insert_Generated (Generated : Styles.Pseudo_Boxes.Vector) is
          Old_Tree : constant XML.Elements.Vector := Result.Tree;
          Old_Sheet : constant Styles.Table.Vector := Sheet;
@@ -296,19 +313,7 @@ package body Books.Documents is
                G := G + 1;
             end loop;
          end loop;
-         --  Each element's last descendant, from the parents.
-         for J in 1 .. Result.Tree.Last_Index loop
-            Result.Tree (J).Last := J;
-         end loop;
-         for J in reverse 2 .. Result.Tree.Last_Index loop
-            declare
-               P : constant Natural := Result.Tree (J).Parent;
-            begin
-               if P /= 0 then
-                  Result.Tree (P).Last := Natural'Max (Result.Tree (P).Last, Result.Tree (J).Last);
-               end if;
-            end;
-         end loop;
+         Recompute_Last;
       end Insert_Generated;
 
       procedure Visit (I : Positive) is
@@ -515,7 +520,7 @@ package body Books.Documents is
       --  wanted style, and of those the nearest weight. A generic family ends
       --  the search with the reader's font. Book faces are never slanted, so
       --  a family without the style is passed over.
-      function Select_Face (Style : Styles.Computed) return Natural is
+      function Select_Face (Style : Styles.Computed; Point : Natural := 0) return Natural is
          List : constant String := To_String (Style.Family);
          Want : constant Positive := Style.Weight;
          --  How far a face is from Want: CSS's order, smaller first.
@@ -551,6 +556,7 @@ package body Books.Documents is
                end if;
                for I in 1 .. Faces.Last_Index loop
                   if Faces (I).Family = Family and then Faces (I).Italic = Style.Italic
+                    and then (Point = 0 or else Embedded.Covers (Faces (I), Point))
                     and then (Best = 0 or else Rank (Faces (I)) <= Rank (Faces (Best)))
                   then
                      Best := I;
@@ -565,13 +571,108 @@ package body Books.Documents is
          return 0;
       end Select_Face;
 
+      --  Text nodes whose style names a family with unicode-range faces,
+      --  split where the face Select_Face gives their characters changes,
+      --  so each node draws with one face. White space and controls stay
+      --  with the run they are in.
+      procedure Split_By_Range is
+         Old_Tree : constant XML.Elements.Vector := Result.Tree;
+         Old_Sheet : constant Styles.Table.Vector := Sheet;
+         New_Index : array (0 .. Old_Tree.Last_Index) of Natural := [others => 0];
+         --  Whether a family in List has a face with ranges.
+         function Ranged (List : String) return Boolean is
+            Start : Positive := List'First;
+            Stop_At : Natural;
+         begin
+            while Start <= List'Last loop
+               Stop_At := Ada.Strings.Fixed.Index (List, ",", Start);
+               if Stop_At = 0 then
+                  Stop_At := List'Last + 1;
+               end if;
+               if (for some F of Faces => F.Range_Count > 0
+                     and then To_String (F.Family) = Ada.Characters.Handling.To_Lower (List (Start .. Stop_At - 1)))
+               then
+                  return True;
+               end if;
+               Start := Stop_At + 1;
+            end loop;
+            return False;
+         end Ranged;
+      begin
+         if not (for some F of Faces => F.Range_Count > 0) then
+            return;
+         end if;
+         Result.Tree.Clear;
+         Sheet.Clear;
+         for K in 1 .. Old_Tree.Last_Index loop
+            declare
+               E : XML.Element := Old_Tree (K);
+            begin
+               E.Parent := New_Index (E.Parent);
+               if E.Is_Text and then Ranged (To_String (Old_Sheet (K).Family)) then
+                  declare
+                     Text : constant String := To_String (E.Content);
+                     Run_Start : Positive := Text'First;
+                     Run_Face : Integer := -1;
+                     I : Positive := Text'First;
+                     Next : Positive;
+                     C : Natural;
+                  begin
+                     while I <= Text'Last loop
+                        Next := I;
+                        Guikit.Utf8.Decode_Next_Codepoint (Text, Next, C);
+                        if C > 32 then
+                           declare
+                              F : constant Natural := Select_Face (Old_Sheet (K), C);
+                           begin
+                              if Run_Face = -1 then
+                                 Run_Face := F;
+                              elsif F /= Run_Face then
+                                 E.Content := To_Unbounded_String (Text (Run_Start .. I - 1));
+                                 Result.Tree.Append (E);
+                                 Sheet.Append (Old_Sheet (K));
+                                 Run_Start := I;
+                                 Run_Face := F;
+                              end if;
+                           end;
+                        end if;
+                        I := Next;
+                     end loop;
+                     E.Content := To_Unbounded_String (Text (Run_Start .. Text'Last));
+                  end;
+               end if;
+               Result.Tree.Append (E);
+               Sheet.Append (Old_Sheet (K));
+               New_Index (K) := Result.Tree.Last_Index;
+            end;
+         end loop;
+         Recompute_Last;
+      end Split_By_Range;
+
       procedure Load_Faces is
          Samples : array (1 .. Faces.Last_Index) of Unbounded_String;
+         --  The first codepoint of S that is not white space, 0 if none.
+         function First_Point (S : String) return Natural is
+            I : Positive := S'First;
+            Next : Positive;
+            C : Natural;
+         begin
+            while I <= S'Last loop
+               Next := I;
+               Guikit.Utf8.Decode_Next_Codepoint (S, Next, C);
+               if C > 32 then
+                  return C;
+               end if;
+               I := Next;
+            end loop;
+            return 0;
+         end First_Point;
       begin
          for N of Result.Info loop
             if N.Kind = Text_Node and then N.Limit > N.First and then not N.Suppressed then
                declare
-                  I : constant Natural := Select_Face (N.Style);
+                  I : constant Natural :=
+                    Select_Face (N.Style, First_Point (Slice (Result.Visible, N.First + 1, N.Limit)));
                begin
                   if I /= 0 then
                      N.Face := I;
@@ -658,6 +759,7 @@ package body Books.Documents is
             return;
          end if;
          Insert_Generated (Generated);
+         Split_By_Range;
       end;
       for I in 1 .. Result.Tree.Last_Index loop
          if Stop.Requested then

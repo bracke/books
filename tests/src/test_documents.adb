@@ -230,6 +230,27 @@ begin
               and then Item ("f14").Style.Weight = 700 and then Item ("f15").Style.Weight = 400,
               "size keywords, bolder and lighter" & Item ("f13").Style.Size'Image);
    end;
+   --  unicode-range: a text splits where its characters' faces change, a
+   --  character no face of a family covers goes to the next family, and an
+   --  invalid range list covers everything.
+   Read (Prefix & "<head><style>@font-face{font-family:R;src:url(r1.ttf);unicode-range:U+0041-005A, U+3??}"
+         & "@font-face{font-family:R;src:url(r2.ttf);unicode-range:u+61}"
+         & "@font-face{font-family:Q;src:url(q.ttf);unicode-range:U+zz}"
+         & "@font-face{font-family:S;src:url(s.ttf)}</style></head><body>"
+         & "<p id='u1' style='font-family:R, S'>AB ab</p><p id='u2' style='font-family:R'>"
+         & Guikit.Utf8.Encode (16#3A9#) & "</p><p id='u3' style='font-family:Q'>x</p></body></html>");
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>), Load_Images => True);
+   declare
+      function At_Node (ID : String; K : Positive) return Node is (Doc.Info.Element (Anchor (Doc, ID) + K));
+      function Text (N : Node) return String is (Slice (Doc.Visible, N.First + 1, N.Limit));
+   begin
+      Assert (Status = OK and then Ada.Strings.Fixed.Index (To_String (Doc.Visible), "AB ab") /= 0, "text kept");
+      --  A collapsed space opens the text after it.
+      Assert (At_Node ("u1", 1).Face = 1 and then Text (At_Node ("u1", 1)) = "AB"
+              and then At_Node ("u1", 2).Face = 2 and then Text (At_Node ("u1", 2)) = " a"
+              and then At_Node ("u1", 3).Face = 4 and then Text (At_Node ("u1", 3)) = "b", "split by range");
+      Assert (At_Node ("u2", 1).Face = 1 and then At_Node ("u3", 1).Face = 3, "wildcards and an invalid list");
+   end;
    --  Borders side by side: a style that draws, a width, one color.
    Read (Prefix & "<body><p id='b1' style='border:1px dashed red;border-left:none'>1</p>"
          & "<p id='b2' style='border-width:2px 4px;border-style:solid none'>2</p>"
