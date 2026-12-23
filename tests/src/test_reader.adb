@@ -682,8 +682,8 @@ begin
      & "<table><tr><th>A</th><th>B</th></tr><tr><td>wide</td><td>D</td></tr></table></body></html>"));
    Open (S, File, Font, 250, 320);
    Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4 and then S.Flow.Rows (1).X > 32.0, "list inset");
-   Assert (S.Flow.Items (S.Flow.Rows (3).End_Glyph).X = 125.0
-           and then S.Flow.Items (S.Flow.Rows (4).End_Glyph).X = 125.0, "aligned table cells");
+   Assert (S.Flow.Items (S.Flow.Rows (3).End_Glyph).X = S.Flow.Items (S.Flow.Rows (4).End_Glyph).X
+           and then S.Flow.Items (S.Flow.Rows (4).End_Glyph).X > 125.0, "aligned table cells, the wider first");
    Draw (S'Access, V, Font, Batch);
    Assert (Batch.Glyph_Vertex_Count > 0, "decorated table and list");
    --  Nested boxes: a box's top margin collapses with the margin before it,
@@ -784,6 +784,34 @@ begin
       Assert (Bottom > 0 and then Around = 4 * Bottom, "border sides drawn" & Bottom'Image & Around'Image);
       Assert (Bottom_Y = None_Y and then abs (All_Y - (None_Y + 4.0)) < 0.01, "a top border moves the first row");
    end;
+   --  Columns sized by content: a short column stays narrow beside a long
+   --  one, a cell's CSS width widens its column, and a row whose words
+   --  cannot fit the columns falls back to wrapping as text.
+   declare
+      function Second_Column (Cells : String) return Float is
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><table><tr>" & Cells & "</tr></table></body></html>"));
+         Open (S, File, Font, 300, 320);
+         for G of S.Flow.Items loop
+            if G.Codepoint = Character'Pos ('Q') then
+               return G.X;
+            end if;
+         end loop;
+         return -1.0;
+      end Second_Column;
+      Narrow : constant Float := Second_Column ("<td>a</td><td>Qbc def ghi jkl</td>");
+      Wide : constant Float := Second_Column ("<td style='width:200px'>a</td><td>Qb</td>");
+      Equal : constant Float := Second_Column ("<td>abc</td><td>Qbc</td>");
+   begin
+      Assert (Narrow > 0.0 and then Narrow < 100.0 and then Wide >= 200.0 and then abs (Equal - 150.0) < 20.0,
+              "content-sized columns" & Narrow'Image & Wide'Image & Equal'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><table><tr><td>a</td><td>"
+        & "Qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq</td></tr></table></body></html>"));
+      Open (S, File, Font, 120, 320);
+      Assert (S.Flow.Rows.Last_Index > 1, "an unfitting row wraps as text");
+   end;
    --  Spanning cells: a rowspan covers its column in the next row, whose
    --  cells move past it, and a cell spanning every column fits text wider
    --  than one column.
@@ -808,7 +836,7 @@ begin
               and then S.Doc.Info (Glyph_Of ('b').Node).Span = 2
               and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Span = 3, "cells placed past the rowspan");
       Assert (Glyph_Of ('a').X = 0.0 and then Glyph_Of ('d').X = Column
-              and then abs (Glyph_Of ('e').X - 2.0 * Column) < 0.01, "spanned columns aligned");
+              and then Glyph_Of ('e').X > Column + 20.0, "spanned columns aligned");
       Assert (S.Flow.Items (S.Flow.Rows (3).Start_Glyph).X = 0.0
               and then S.Flow.Rows (3).Width > Column * 1.2, "a cell spanning every column fits wide text");
    end;

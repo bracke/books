@@ -1,4 +1,5 @@
 with Ada.Containers;
+with Ada.Containers.Ordered_Maps;
 with Books.Files;
 with Hostkit.Resources;
 with Books.Complex_Scripts;
@@ -574,6 +575,143 @@ package body Books.Layout is
          end loop;
       end Measure;
 
+      --  Table columns sized by their content, as CSS's automatic table
+      --  layout does: each column's widest line (max) and widest word (min),
+      --  a cell's CSS width as both, and spanning cells widening the columns
+      --  they span. The columns share the row's width, Space: in proportion
+      --  to max when every max fits, else from min towards max; Valid is
+      --  false when not even the min widths fit.
+      Cell_Gap : constant Float := 6.0;
+      Grid_Columns : constant := 32;
+      type Column_Starts is array (1 .. Grid_Columns + 1) of Float;
+      type Grid is record
+         Space : Float := -1.0;
+         Valid : Boolean := False;
+         Starts : Column_Starts := [others => 0.0];
+      end record;
+      package Grids is new Ada.Containers.Ordered_Maps (Positive, Grid);
+      Table_Grids : Grids.Map;
+
+      function Grid_Of (Table : Positive; Space : Float) return Grid is
+         Count : constant Natural := Natural'Min (Grid_Columns, Doc.Info (Table).Children);
+         type Widths is array (1 .. Grid_Columns) of Float;
+         Most, Least : Widths := [others => 0.0];
+         Result : Grid := (Space => Space, others => <>);
+         --  The cell holding node K, or 0.
+         function Cell_Of (K : Positive) return Natural is
+            P : Natural := K;
+         begin
+            while P /= 0 and then Doc.Info (P).Kind /= Documents.Cell loop
+               P := Doc.Tree (P).Parent;
+            end loop;
+            return P;
+         end Cell_Of;
+         type Extent is record
+            Line, Word : Float := 0.0;
+         end record;
+         package Extents is new Ada.Containers.Ordered_Maps (Positive, Extent);
+         Cells : Extents.Map;
+         procedure Widen (Into : in out Widths; First, Span : Positive; Need : Float) is
+            Have : Float := 0.0;
+            Last : constant Positive := Positive'Min (Count, First + Span - 1);
+         begin
+            for C in First .. Last loop
+               Have := Have + Into (C);
+            end loop;
+            if Need > Have then
+               for C in First .. Last loop
+                  Into (C) := Into (C) + (Need - Have) / Float (Last - First + 1);
+               end loop;
+            end if;
+         end Widen;
+      begin
+         if Count < 2 then
+            return Result;
+         end if;
+         --  The table's nodes follow it in document order, up to the first
+         --  whose parent comes before it.
+         for K in Table + 1 .. Doc.Info.Last_Index loop
+            exit when Doc.Tree (K).Parent < Table;
+            declare
+               N : Documents.Node renames Doc.Info (K);
+            begin
+               if N.Kind = Documents.Text_Node and then N.Table_Node = Table and then N.Column in 1 .. Count
+                 and then N.Limit > N.First
+               then
+                  declare
+                     Cell : constant Natural := Cell_Of (K);
+                     E : Extent := (if Cell /= 0 and then Cells.Contains (Cell) then Cells (Cell) else (0.0, 0.0));
+                     Line_Width, Word_Width, Step : Float := 0.0;
+                     Tail : Natural;
+                     Word_Start : Positive := N.First + 1;
+                  begin
+                     Measure (N.First + 1, N.Limit + 1, K, Line_Width, Tail);
+                     for P in N.First + 1 .. N.Limit + 1 loop
+                        if P > N.Limit or else Text (P) = ' ' then
+                           if P > Word_Start then
+                              Measure (Word_Start, P, K, Step, Tail);
+                              Word_Width := Float'Max (Word_Width, Step);
+                           end if;
+                           Word_Start := P + 1;
+                        end if;
+                     end loop;
+                     E := (E.Line + Line_Width, Float'Max (E.Word, Word_Width));
+                     if Cell /= 0 then
+                        Cells.Include (Cell, E);
+                     end if;
+                  end;
+               end if;
+            end;
+         end loop;
+         --  Cells by span: single columns first, then the spanning cells.
+         for Pass in Boolean loop
+            for Position in Cells.Iterate loop
+               declare
+                  Cell : constant Positive := Extents.Key (Position);
+                  E : constant Extent := Extents.Element (Position);
+                  N : Documents.Node renames Doc.Info (Cell);
+                  Span : constant Positive := Positive'Max (1, N.Span);
+                  Declared : constant Float := N.Style.Width;
+               begin
+                  if N.Column in 1 .. Count and then (Span > 1) = Pass then
+                     Widen (Most, N.Column, Span, Float'Max (E.Line, Declared) + Cell_Gap);
+                     Widen (Least, N.Column, Span, Float'Max (E.Word, Declared) + Cell_Gap);
+                  end if;
+               end;
+            end loop;
+         end loop;
+         declare
+            Sum_Most, Sum_Least : Float := 0.0;
+            Size : Widths;
+         begin
+            for C in 1 .. Count loop
+               Most (C) := Float'Max (Most (C), Least (C));
+               if Most (C) = 0.0 then
+                  Most (C) := Cell_Gap;
+                  Least (C) := Cell_Gap;
+               end if;
+               Sum_Most := Sum_Most + Most (C);
+               Sum_Least := Sum_Least + Least (C);
+            end loop;
+            if Sum_Least > Space then
+               return Result;
+            end if;
+            for C in 1 .. Count loop
+               Size (C) :=
+                 (if Sum_Most <= Space then Most (C) * Space / Sum_Most
+                  elsif Sum_Most > Sum_Least
+                  then Least (C) + (Space - Sum_Least) * (Most (C) - Least (C)) / (Sum_Most - Sum_Least)
+                  else Least (C));
+               Result.Starts (C + 1) := Result.Starts (C) + Size (C);
+            end loop;
+            for C in Count + 2 .. Result.Starts'Last loop
+               Result.Starts (C) := Result.Starts (Count + 1);
+            end loop;
+            Result.Valid := True;
+         end;
+         return Result;
+      end Grid_Of;
+
       procedure Paragraph (Start, Last : Positive; LF : Boolean) is
          Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
          Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
@@ -585,6 +723,8 @@ package body Books.Layout is
          Block : Natural;
          Item : Computed;
          Column_Size : Float := 0.0;
+         --  The row's columns, valid when Column_Size > 0.0.
+         Starts : Column_Starts := [others => 0.0];
          Initial_Row : constant Positive := Result.Rows.Last_Index + 1;
 
          --  Compact same-node runs of letters of one script in place. A font
@@ -873,15 +1013,29 @@ package body Books.Layout is
             then
                return;
             end if;
-            Column_Size := (W - Item.Margin.Left - Item.Margin.Right - Item.Padding.Left - Item.Padding.Right)
-              / Float (Doc.Info (Table).Children);
+            declare
+               Space : constant Float := W - Item.Margin.Left - Item.Margin.Right - Item.Padding.Left
+                 - Item.Padding.Right;
+            begin
+               if not Table_Grids.Contains (Table) or else Table_Grids (Table).Space /= Space then
+                  Table_Grids.Include (Table, Grid_Of (Table, Space));
+               end if;
+               if not Table_Grids (Table).Valid then
+                  return;
+               end if;
+               Starts := Table_Grids (Table).Starts;
+               Column_Size := 1.0;
+            end;
             for Part of Points loop
                if Doc.Info (Part.Node).Column /= Column then
                   Column := Doc.Info (Part.Node).Column;
                   Used := 0.0;
                end if;
                Used := Used + Part.Advance;
-               if Column = 0 or else Used + 6.0 > Column_Size * Float (Doc.Info (Part.Node).Span) then
+               if Column not in 1 .. Grid_Columns
+                 or else Used + Cell_Gap > Starts (Natural'Min (Grid_Columns + 1, Column + Doc.Info (Part.Node).Span))
+                                            - Starts (Column)
+               then
                   Column_Size := 0.0;
                   return;
                end if;
@@ -999,7 +1153,7 @@ package body Books.Layout is
                Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
                if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
                   Column := Doc.Info (Part.Node).Column;
-                  Cursor := Float (Column - 1) * Column_Size;
+                  Cursor := Starts (Column);
                end if;
                for K in Part.Shaped_First .. Part.Shaped_First + Part.Shaped_Count - 1 loop
                   declare
@@ -1045,7 +1199,7 @@ package body Books.Layout is
                end if;
                if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
                   Column := Doc.Info (Part.Node).Column;
-                  Cursor := Float (Column - 1) * Column_Size;
+                  Cursor := Starts (Column);
                   Previous := 0;
                   if C = 32 then
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0));
