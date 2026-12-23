@@ -7,6 +7,7 @@ with Shaping.Features;
 with Shaping.Fonts;
 with Shaping.Arabic;
 with Shaping.Indic;
+with Shaping.Positioning;
 with Shaping.Results;
 with Shaping.Scripts;
 with Shaping.Shape_Results;
@@ -41,11 +42,12 @@ package body Books.Layout is
       Shaped_First, Shaped_Count, Font_Index : Natural := 0;
    end record;
    package Clusters is new Ada.Containers.Vectors (Positive, Cluster);
-   --  A shaped glyph, what to add to its advance, and how far it is raised,
-   --  in layout units: cursive attachment joins glyphs this way.
+   --  A shaped glyph as the font's GPOS places it, in layout units: drawn at
+   --  the pen plus (DX, DY), y up, then the pen moves by Advance. A cluster's
+   --  glyphs are stored in drawing order, left to right.
    type Shaped_Glyph is record
       ID : Natural := 0;
-      Adjust, Rise : Float := 0.0;
+      Advance, DX, DY : Float := 0.0;
    end record;
    package Glyph_Lists is new Ada.Containers.Vectors (Positive, Shaped_Glyph);
    Overflow, Missing_Font, Cancel : exception;
@@ -591,73 +593,20 @@ package body Books.Layout is
 
             --  Shape clusters A .. B, one Indic script or Arabic in font Source
             --  of the chain, into one cluster per syllable (Indic) or per
-            --  grapheme or ligature (Arabic, in logical order); unshaped when
-            --  that font cannot be read or shaping fails. The empty glyphs
-            --  shapers keep for joiners are dropped.
-            --  Cursive attachment of Arabic glyphs in logical order: a letter's
-            --  exit anchor meets the next letter's entry anchor, marks skipped.
-            --  The next letter, drawn to the left, takes the distance between
-            --  the anchors as its advance; the lookup's flag says which of the
-            --  two rises to meet the other, along the chain.
-            Adjust, Rise : array (1 .. 3 * Shaping.Indic.Max_Text + 16) of Float;
-            procedure Join (Glyphs : Shaping.Indic.Shaped_Glyph_Array; Node : Positive; Source : Natural) is
-               Scale : constant Float := Doc.Info (Node).Style.Size / Float (Raster_Size);
-               Link : array (Glyphs'Range) of Float := [others => 0.0];  --  Rise of the earlier over the later.
-               Linked, Backward : array (Glyphs'Range) of Boolean := [others => False];
-               Last : Natural := 0;  --  The previous letter that takes space.
-            begin
-               for Q in Glyphs'Range loop
-                  if Advance (0, Node, Natural (Glyphs (Q).ID), Source) > 0.0 then
-                     if Last /= 0 then
-                        declare
-                           Found, Flag : Boolean;
-                           EX, EY, NX, NY : Float;
-                        begin
-                           Font.Cursive (Natural (Glyphs (Last).ID), Natural (Glyphs (Q).ID), Found, EX, EY, NX, NY,
-                                         Flag, Source);
-                           if Found then
-                              Adjust (Q) := (NX - EX) * Scale - Advance (0, Node, Natural (Glyphs (Q).ID), Source);
-                              Link (Q) := (NY - EY) * Scale;
-                              Linked (Q) := True;
-                              Backward (Q) := Flag;
-                           end if;
-                        end;
-                     end if;
-                     Last := Q;
-                  end if;
-               end loop;
-               --  Without the flag the later letter moves: forward along the chain.
-               Last := 0;
-               for Q in Glyphs'Range loop
-                  if Linked (Q) and then not Backward (Q) and then Last /= 0 then
-                     Rise (Q) := Rise (Last) - Link (Q);
-                  end if;
-                  if Linked (Q) or else Advance (0, Node, Natural (Glyphs (Q).ID), Source) > 0.0 then
-                     Last := Q;
-                  end if;
-               end loop;
-               --  With it the earlier letter moves: back from the end of the chain.
-               declare
-                  Later : Natural := 0;
-               begin
-                  for Q in reverse Glyphs'Range loop
-                     if Advance (0, Node, Natural (Glyphs (Q).ID), Source) > 0.0 then
-                        if Later /= 0 and then Linked (Later) and then Backward (Later) then
-                           Rise (Q) := Rise (Later) + Link (Later);
-                        end if;
-                        Later := Q;
-                     end if;
-                  end loop;
-               end;
-            end Join;
-
+            --  grapheme or ligature (Arabic, in logical order), and place the
+            --  glyphs with the font's GPOS; unshaped when that font cannot be
+            --  read or shaping fails. The empty glyphs shapers keep for joiners
+            --  are dropped.
             procedure Shape_Indic (A, B : Positive; Script : Shaping.Scripts.Script_ID; Source : Natural) is
                Face : constant Indic_Face := Indic_Font (Font.Font_Path (Source));
                Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
                Owner : array (1 .. Shaping.Indic.Max_Text) of Positive;
                Count, Total : Natural := 0;
                Glyphs : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
+               Placed : Shaping.Positioning.Positioned_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
                Good : Boolean := Face.Valid and then Font.Glyph_Index_For (First_Of (Points (A))) /= 0;
+               Backward : constant Boolean := Script = Shaping.Scripts.Arabic_Script;
+               Units : Natural := 0;
             begin
                for J in A .. B loop
                   declare
@@ -690,6 +639,23 @@ package body Books.Layout is
                   Good := Good and then Count > 0 and then Shaping.Results.Is_Success
                     (Shaping.Indic.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total));
                end if;
+               --  Positions in design units; without GPOS, the hmtx advances.
+               if Good then
+                  declare
+                     Positioned : Boolean;
+                  begin
+                     for K in 1 .. Total loop
+                        Placed (K).ID := Glyphs (K).ID;
+                     end loop;
+                     Good := Shaping.Results.Is_Success (Shaping.Fonts.Units_Per_Em (Face.Font, Units))
+                       and then Units > 0
+                       and then Shaping.Results.Is_Success
+                         (Shaping.Positioning.Position
+                            (Face.Font, (if Backward then Shaping.Arabic.Script_Tag (Scalars (1 .. Count))
+                                         else Shaping.Indic.Script_Tags (Script)),
+                             Backward, Backward, Placed (1 .. Total), Positioned));
+                  end;
+               end if;
                if Good then
                   declare
                      Kept : Natural := 0;
@@ -698,6 +664,7 @@ package body Books.Layout is
                         if Glyphs (K).ID /= 0 or else Scalars (Glyphs (K).Cluster) not in 16#200C# | 16#200D# then
                            Kept := Kept + 1;
                            Glyphs (Kept) := Glyphs (K);
+                           Placed (Kept) := Placed (K);
                         end if;
                      end loop;
                      Total := Kept;
@@ -715,11 +682,6 @@ package body Books.Layout is
                      Emit (Points.Element (J));
                   end loop;
                   return;
-               end if;
-               Adjust := [others => 0.0];
-               Rise := [others => 0.0];
-               if Script = Shaping.Scripts.Arabic_Script then
-                  Join (Glyphs (1 .. Total), Points (A).Node, Source);
                end if;
                declare
                   K : Positive := 1;
@@ -743,10 +705,21 @@ package body Books.Layout is
                         Part.Shaped_First := Shaped.Last_Index + 1;
                         Part.Shaped_Count := L - K + 1;
                         Part.Advance := 0.0;
-                        for G in K .. L loop
-                           Shaped.Append (Shaped_Glyph'(Natural (Glyphs (G).ID), Adjust (G), Rise (G)));
-                           Part.Advance := Part.Advance + Advance (0, Part.Node, Natural (Glyphs (G).ID), Source)
-                             + Adjust (G);
+                        --  A right-to-left cluster's glyphs are drawn last first.
+                        for J in K .. L loop
+                           declare
+                              G : constant Positive := (if Backward then K + L - J else J);
+                              Scale : constant Float := Doc.Info (Part.Node).Style.Size / Float (Units);
+                              --  Raises Missing_Font when the chain cannot load the glyph.
+                              Unused : constant Float := Advance (0, Part.Node, Natural (Glyphs (G).ID), Source);
+                              pragma Unreferenced (Unused);
+                           begin
+                              Shaped.Append (Shaped_Glyph'(Natural (Glyphs (G).ID),
+                                                           Float (Placed (G).X_Advance) * Scale,
+                                                           Float (Placed (G).X_Offset) * Scale,
+                                                           Float (Placed (G).Y_Offset) * Scale));
+                              Part.Advance := Part.Advance + Float (Placed (G).X_Advance) * Scale;
+                           end;
                         end loop;
                         Emit (Part);
                      end;
@@ -982,54 +955,32 @@ package body Books.Layout is
                end if;
             end Shift;
 
-            --  An Indic syllable's shaped glyphs: spacing glyphs side by side,
-            --  marks where the font's GPOS attaches them to the spacing glyph
-            --  before them, else at the pen as the font draws them.
+            --  A shaped cluster's glyphs, each at the pen plus its offset.
             procedure Add_Shaped (J : Positive) is
                Part : Cluster renames Points (J);
                Style : Computed renames Doc.Info (Part.Node).Style;
                Scale : constant Float := Style.Size / Float (Raster_Size);
                Pos : Integer := Part.First + 1;
                C : Natural;
-               On_X, On_Rise : Float := 0.0;
-               On_Glyph : Natural := 0;
-               Backward : Boolean;
             begin
                Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
-               --  A mark in a right-to-left run without an anchor stands at its base's origin.
-               Backward := Shaping.Arabic.Is_Arabic (Shaping.Code_Point (C));
                if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
                   Column := Doc.Info (Part.Node).Column;
                   Cursor := Float (Column - 1) * Column_Size;
                end if;
                for K in Part.Shaped_First .. Part.Shaped_First + Part.Shaped_Count - 1 loop
                   declare
-                     ID : constant Natural := Shaped (K).ID;
-                     Natural_Step : constant Float := Advance (0, Part.Node, ID, Part.Font_Index);
-                     Step : constant Float := Natural_Step + Shaped (K).Adjust;
-                     Found : Boolean := False;
-                     DX, DY : Float := 0.0;
+                     G : Shaped_Glyph renames Shaped (K);
+                     --  Loads the glyph's font metrics into Up and Down.
+                     Unused : constant Float := Advance (0, Part.Node, G.ID, Part.Font_Index);
+                     pragma Unreferenced (Unused);
                   begin
-                     if Natural_Step = 0.0 and then On_Glyph /= 0 then
-                        Font.Mark_Offset (On_Glyph, ID, Textrender.Mark_To_Base, Found, DX, DY, Part.Font_Index);
+                     if G.Advance > 0.0 then
+                        Spacing := Result.Items.Last_Index + 1;
                      end if;
-                     if Found then
-                        Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, On_X + DX * Scale, 0.0, ID,
-                                                    On_Rise + DY * Scale, Part.Font_Index));
-                     elsif Natural_Step = 0.0 and then Backward and then On_Glyph /= 0 then
-                        Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, On_X, 0.0, ID, On_Rise,
-                                                    Part.Font_Index));
-                     else
-                        if Natural_Step > 0.0 then
-                           On_Glyph := ID;
-                           On_X := Cursor;
-                           On_Rise := Shaped (K).Rise;
-                           Spacing := Result.Items.Last_Index + 1;
-                        end if;
-                        Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, Step, ID,
-                                                    Shaped (K).Rise, Part.Font_Index));
-                        Cursor := Cursor + Step;
-                     end if;
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor + G.DX, G.Advance, G.ID,
+                                                 G.DY, Part.Font_Index));
+                     Cursor := Cursor + G.Advance;
                   end;
                end loop;
                Ascent := Float'Max (Ascent, Up * Scale - Style.Baseline);
