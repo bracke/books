@@ -484,7 +484,9 @@ begin
    end if;
    --  Decomposed Korean, a leading and a vowel jamo as macOS writes them, is
    --  composed into the syllable of the font that draws Hangul: one glyph,
-   --  one cluster of both jamo, the glyph of the precomposed syllable.
+   --  one cluster of both jamo, the glyph of the precomposed syllable;
+   --  shaped by the font, or, where Books cannot shape with it (a font
+   --  larger than it reads for shaping), as the precomposed codepoint.
    if Font.Can_Draw (16#AC00#) and then Font.Font_Index_For (16#AC00#) > 0
      and then Font.Font_Index_For (16#1100#) = Font.Font_Index_For (16#AC00#)
    then
@@ -497,9 +499,11 @@ begin
          Syllable : Books.Layout.Glyph renames S.Flow.Items (1);
          Precomposed : Books.Layout.Glyph renames S.Flow.Items (S.Flow.Items.Last_Index);
       begin
-         Assert (Syllable.Font_Index = Font.Font_Index_For (16#AC00#)
-                 and then Syllable.Glyph_Index = Font.Glyph_Index_For (16#AC00#)
-                 and then Syllable.First = 0 and then Syllable.Limit = 6,
+         Assert (((Syllable.Font_Index = Font.Font_Index_For (16#AC00#)
+                   and then Syllable.Glyph_Index = Font.Glyph_Index_For (16#AC00#))
+                  or else (Syllable.Glyph_Index = 0 and then Syllable.Codepoint = 16#AC00#))
+                 and then Syllable.First = 0 and then Syllable.Limit = 6
+                 and then S.Flow.Items (2).First >= 6,
                  "jamo composed into their syllable" & Syllable.Glyph_Index'Image & Syllable.Limit'Image);
          Assert (Precomposed.Glyph_Index = Syllable.Glyph_Index and then Precomposed.Advance > 1.0
                  and then abs (Precomposed.Advance - Syllable.Advance) < 0.01,

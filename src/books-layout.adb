@@ -1124,9 +1124,39 @@ package body Books.Layout is
          return Result;
       end Displayed;
 
+      --  The precomposed syllable of a cluster Text (A .. B - 1) that is a
+      --  modern leading and vowel jamo, and a trailing one or none, or an LV
+      --  syllable and a trailing jamo; 0 for any other. Unshaped clusters are
+      --  drawn as it, as the shaper composes them where it can.
+      function Composed_Hangul (A, B : Positive) return Natural is
+         Pos : Integer := A;
+         Points : array (1 .. 3) of Natural := [others => 0];
+         Count : Natural := 0;
+      begin
+         while Pos < B loop
+            if Count = 3 then
+               return 0;
+            end if;
+            Count := Count + 1;
+            Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, Points (Count));
+         end loop;
+         if Count in 2 .. 3 and then Points (1) in 16#1100# .. 16#1112# and then Points (2) in 16#1161# .. 16#1175#
+           and then (Count = 2 or else Points (3) in 16#11A8# .. 16#11C2#)
+         then
+            return 16#AC00# + ((Points (1) - 16#1100#) * 21 + Points (2) - 16#1161#) * 28
+              + (if Count = 3 then Points (3) - 16#11A7# else 0);
+         elsif Count = 2 and then Points (1) in 16#AC00# .. 16#D7A3# and then (Points (1) - 16#AC00#) mod 28 = 0
+           and then Points (2) in 16#11A8# .. 16#11C2#
+         then
+            return Points (1) + Points (2) - 16#11A7#;
+         end if;
+         return 0;
+      end Composed_Hangul;
+
       --  A grapheme cluster's advance: its codepoints' less the marks the
       --  font attaches, and its last spacing codepoint.
       procedure Measure (A, B : Positive; N : Positive; Step : out Float; Tail : out Natural) is
+         Syllable : constant Natural := Composed_Hangul (A, B);
          Pos : Integer := A;
          C, Base, Previous : Natural := 0;
          Is_Mark, Found : Boolean := False;
@@ -1135,6 +1165,11 @@ package body Books.Layout is
       begin
          Step := 0.0;
          Tail := 0;
+         if Syllable /= 0 then
+            Step := Displayed (Syllable, N, A).Step;
+            Tail := Syllable;
+            return;
+         end if;
          while Pos < B loop
             At_Byte := Pos;
             Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
@@ -1939,6 +1974,8 @@ package body Books.Layout is
                   begin
                      if Points (J).Shaped_Count > 0 then
                         Add_Shaped (J);
+                     elsif Composed_Hangul (Points (J).First + 1, Points (J).Limit + 1) /= 0 then
+                        Add (Composed_Hangul (Points (J).First + 1, Points (J).Limit + 1), J);
                      else
                         while Pos <= Points (J).Limit loop
                            Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
