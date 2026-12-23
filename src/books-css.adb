@@ -70,7 +70,7 @@ package body Books.CSS is
       Fold : Boolean := False;
       --  An+B of the nth pseudo-classes.
       A, B : Integer := 0;
-      --  Arguments of :not and :is, a range of Lists.
+      --  Arguments of :not and :is, complex selectors: a range of Lists.
       First, Last : Natural := 0;
    end record;
    package Simples is new Ada.Containers.Vectors (Positive, Simple);
@@ -78,12 +78,13 @@ package body Books.CSS is
       First, Last : Natural := 0;
    end record;
    package Compounds is new Ada.Containers.Vectors (Positive, Compound_Range);
-   package Indexes is new Ada.Containers.Vectors (Positive, Positive);
    type Compound is record
       Index : Positive;
       Relation : Character;
    end record;
    package Parts is new Ada.Containers.Vectors (Positive, Compound);
+   --  Selectors as compounds and the combinators between them.
+   package Chains is new Ada.Containers.Vectors (Positive, Parts.Vector, Parts."=");
    type Prefix is record
       Name, URI : Unbounded_String;
    end record;
@@ -781,7 +782,7 @@ package body Books.CSS is
       Previous, Position, Siblings, Type_Position, Type_Siblings : Counts := [others => 0];
       Pool : Simples.Vector;
       Pieces : Compounds.Vector;
-      Lists : Indexes.Vector;
+      Lists : Chains.Vector;
       Spaces_Of : Prefixes.Vector;
       Budget : Natural := 4_000_000;
       Bytes_Left : Natural := Max_Sheet;
@@ -1072,6 +1073,8 @@ package body Books.CSS is
          raise Invalid;
       end Namespace_Of;
 
+      function Chain_Of (S : String; Depth : Natural; Weight : out Natural) return Parts.Vector;
+
       --  Parse a compound selector into Pool and Pieces; return its piece.
       function Compound_Of (S : String; Depth : Natural; Weight : out Natural) return Positive is
          Local : Simples.Vector;
@@ -1183,7 +1186,7 @@ package body Books.CSS is
                   Start : Positive := Text'First;
                   Stop_At : Positive;
                   Inner, Most : Natural := 0;
-                  Chosen : Indexes.Vector;
+                  Chosen : Chains.Vector;
                begin
                   if Text = "" then
                      raise Invalid;
@@ -1193,11 +1196,10 @@ package body Books.CSS is
                      declare
                         Part : constant String := Trim (Text (Start .. Stop_At - 1));
                      begin
-                        --  Only compounds: a combinator is not supported here.
-                        if Part = "" or else Find (Part, Part'First, " >+~" & ASCII.HT) <= Part'Last then
+                        if Part = "" then
                            raise Invalid;
                         end if;
-                        Chosen.Append (Compound_Of (Part, Depth + 1, Inner));
+                        Chosen.Append (Chain_Of (Part, Depth + 1, Inner));
                         Most := Natural'Max (Most, Inner);
                      end;
                      Start := Stop_At + 1;
@@ -1299,24 +1301,22 @@ package body Books.CSS is
          return Pieces.Last_Index;
       end Compound_Of;
 
-      procedure Selector (S : String) is
-         R : Rule;
+      --  A complex selector: compounds and the combinators before them.
+      function Chain_Of (S : String; Depth : Natural; Weight : out Natural) return Parts.Vector is
+         Result : Parts.Vector;
          I : Positive := S'First;
          J : Positive;
          Op : Character := ' ';
-         Weight : Natural;
+         Piece_Weight : Natural;
       begin
-         if S'Length not in 1 .. 256 or else Selectors.Last_Index >= 2_048 then
-            raise Invalid;
-         end if;
-         R.Block := Data.Last_Index;
+         Weight := 0;
          while I <= S'Last loop
             J := Find (S, I, " >+~" & ASCII.LF & ASCII.HT & ASCII.CR);
-            if J = I or else R.Chain.Last_Index = 16 then
+            if J = I or else Result.Last_Index = 16 then
                raise Invalid;
             end if;
-            R.Chain.Append (Compound'(Compound_Of (S (I .. J - 1), 0, Weight), Op));
-            R.Specificity := R.Specificity + Weight;
+            Result.Append (Compound'(Compound_Of (S (I .. J - 1), Depth, Piece_Weight), Op));
+            Weight := Weight + Piece_Weight;
             I := J;
             Op := ' ';
             while I <= S'Last and then S (I) in Space loop
@@ -1333,6 +1333,17 @@ package body Books.CSS is
                end if;
             end if;
          end loop;
+         return Result;
+      end Chain_Of;
+
+      procedure Selector (S : String) is
+         R : Rule;
+      begin
+         if S'Length not in 1 .. 256 or else Selectors.Last_Index >= 2_048 then
+            raise Invalid;
+         end if;
+         R.Block := Data.Last_Index;
+         R.Chain := Chain_Of (S, 0, R.Specificity);
          Selectors.Append (R);
       exception
          when Invalid => Warn;
@@ -1362,6 +1373,7 @@ package body Books.CSS is
                               and then Have (Have'First .. Have'First + Want'Length) = Want & "-"));
 
       function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean;
+      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural) return Boolean;
 
       function Holds (E : XML.Element; I : Positive; Item : Simple) return Boolean is
          Child : constant Boolean := E.Parent /= 0;
@@ -1409,7 +1421,8 @@ package body Books.CSS is
                end loop;
                return False;
             when Not_Sel | Is_Sel =>
-               return (for some L in Item.First .. Item.Last => Match (E, I, Lists (L))) = (Item.Kind = Is_Sel);
+               return (for some L in Item.First .. Item.Last => Matches (Lists (L), Lists (L).Last_Index, I))
+                 = (Item.Kind = Is_Sel);
             when Pseudo_Sel =>
                case Item.Pseudo is
                   when First_Child => return Child and then Position (I) = 1;
@@ -1436,11 +1449,11 @@ package body Books.CSS is
       function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean is
         (for all K in Pieces (Piece).First .. Pieces (Piece).Last => Holds (E, I, Pool (K)));
 
-      function Matches (R : Rule; Part : Positive; I : Natural) return Boolean is
-         Op : constant Character := R.Chain (Part).Relation;
+      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural) return Boolean is
+         Op : constant Character := Chain (Part).Relation;
          J : Natural := I;
       begin
-         if I = 0 or else not Match (Tree (I), I, R.Chain (Part).Index) then
+         if I = 0 or else not Match (Tree (I), I, Chain (Part).Index) then
             return False;
          elsif Part = 1 then
             return True;
@@ -1448,7 +1461,7 @@ package body Books.CSS is
          loop
             J := (if Op in '+' | '~' then Previous (J) else Tree (J).Parent);
             exit when J = 0;
-            if Matches (R, Part - 1, J) then
+            if Matches (Chain, Part - 1, J) then
                return True;
             end if;
             exit when Op in '>' | '+';
@@ -1981,7 +1994,7 @@ package body Books.CSS is
          C := Defaults (E, Parent);
          if Options.Publisher and then not E.Is_Text then
             for R of Selectors loop
-               if Matches (R, R.Chain.Last_Index, I) then
+               if Matches (R.Chain, R.Chain.Last_Index, I) then
                   Select_List (Data (R.Block), R.Specificity);
                end if;
             end loop;

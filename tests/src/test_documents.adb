@@ -248,6 +248,17 @@ begin
            and then Item ("b8").Style.Border = (2.0, 2.0, 2.0, 2.0), "invalid shorthands, no style, no percentages");
    Assert (Item ("b9").Style.Kinds = [Dotted, Double, Dotted, Double] and then Item ("b9").Style.Inks (Left) = "green"
            and then Item ("b9").Style.Inks (Bottom) = "blue", "styles and colors per side");
+   --  Complex selectors as arguments: combinators inside :is, :not and :where.
+   Read (Prefix & "<head><style>p:is(section > p) {width:40px} p:not(div p) {height:41px}"
+         & ":where(ul li + li) {margin-top:42px} li:not(li ~ li) {margin-bottom:43px} p:is(> p) {width:1px}"
+         & "</style></head><body><section><p id='x1'>1</p></section><div><p id='x2'>2</p></div>"
+         & "<ul><li id='x3'>3</li><li id='x4'>4</li></ul></body></html>");
+   Assert (Item ("x1").Style.Width = 40.0 and then Item ("x2").Style.Width = 0.0
+           and then Item ("x1").Style.Height = 41.0 and then Item ("x2").Style.Height = 0.0,
+           "combinators in :is and :not");
+   Assert (Item ("x4").Style.Margin.Top = 42.0 and then Item ("x3").Style.Margin.Top = 0.0
+           and then Item ("x3").Style.Margin.Bottom = 43.0 and then Item ("x4").Style.Margin.Bottom = 0.0,
+           "sibling combinators in :where and :not");
    --  List counters: start, value and reversed, counter-reset, -increment
    --  and -set of list-item, and the markers each style shows.
    Read (Prefix & "<body><ol start='3'><li id='c1'>a</li><li id='c2' value='10'>b</li><li id='c3'>c</li></ol>"
