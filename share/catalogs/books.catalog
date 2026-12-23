@@ -1,5 +1,5 @@
 default_locale = en
-en.help = Usage: books [FILE...] | --check FILE... | --headless-gui [FILE] | --live-smoke | --headless-smoke | --version | --help
+en.help = Usage: books [FILE[#epubcfi(...)]...] | --check FILE... | --headless-gui [FILE] | --live-smoke | --headless-smoke | --version | --help
 en.scope = Reads local reflowable EPUB files. Press Ctrl+O to enter a path.
 en.status.ok = Container and package checks passed.
 en.error.read = Cannot read the file.
@@ -18,7 +18,7 @@ en.error.mimetype = Invalid EPUB mimetype entry.
 en.error.uri = Invalid internal link.
 en.error.save = Could not save reading state.
 en.error.layout = Could not lay out the document.
-de.help = Aufruf: books [DATEI...] | --check DATEI... | --headless-gui [DATEI] | --live-smoke | --headless-smoke | --version | --help
+de.help = Aufruf: books [DATEI[#epubcfi(...)]...] | --check DATEI... | --headless-gui [DATEI] | --live-smoke | --headless-smoke | --version | --help
 de.scope = Öffnet lokale EPUB-Dateien mit fließendem Text. Strg+O zur Pfadeingabe.
 de.status.ok = Container- und Paketprüfung bestanden.
 de.error.read = Datei nicht lesbar.

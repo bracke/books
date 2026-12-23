@@ -16,6 +16,7 @@ with Hostkit.Process;
 with Books.URIs;
 with Books.Chooser;
 with Ada.Calendar;
+with Ada.Strings.Fixed;
 with Ada.Directories;
 with I18N.Segmentation;
 with Books.Types;
@@ -407,6 +408,11 @@ package body Books.Desktop is
                         end if;
                         Settings.Remember (V.Preferences, To_String (Finished.Path));
                      end if;
+                     --  The CFI it was opened at, over where it was left.
+                     if Finished.Status = OK and then Length (Finished.Open_At) > 0 then
+                        Reader.Go_To_CFI (Finished.all, Font, To_String (Finished.Open_At));
+                        Finished.Open_At := Null_Unbounded_String;
+                     end if;
                      Finished := null;
                      if Win /= null then
                         Win.Dirty := True;
@@ -421,6 +427,7 @@ package body Books.Desktop is
             if Tabs (I).Loading then
                Work := new Reader.Session;
                Work.Path := Tabs (I).Path;
+               Work.Open_At := Tabs (I).Open_At;
                Work.Options.Width := Width (V);
                Work.Options.Base_Size := V.Preferences.Base_Size;
                Work.Options.Publisher := V.Preferences.Publisher;
@@ -507,12 +514,24 @@ package body Books.Desktop is
          end if;
       end Reflow_If_Needed;
 
-      procedure Add (Path : String; Allow_Duplicate : Boolean := False) is
+      --  A book's path, or its path and an EPUB CFI to open it at
+      --  ("book.epub#epubcfi(/6/4!/4/2/1:3)"), unless a file has that name.
+      procedure Add (Given : String; Allow_Duplicate : Boolean := False) is
+         Mark : constant Natural := Ada.Strings.Fixed.Index (Given, "#epubcfi(", Ada.Strings.Backward);
+         Split : constant Boolean := Mark > Given'First and then not Ada.Directories.Exists (Given);
+         Path : constant String := (if Split then Given (Given'First .. Mark - 1) else Given);
+         At_CFI : constant String := (if Split then Given (Mark + 1 .. Given'Last) else "");
       begin
          for I in 1 .. V.Count loop
             if not Allow_Duplicate and then Tabs (I).Path = Path then
                V.Current := I;
                V.Panel := False;
+               if At_CFI /= "" and then not Active.Loading then
+                  Reader.Go_To_CFI (Active.all, Font, At_CFI, Defer => True);
+                  Pump;
+               elsif At_CFI /= "" then
+                  Active.Open_At := To_Unbounded_String (At_CFI);
+               end if;
                return;
             end if;
          end loop;
@@ -526,6 +545,7 @@ package body Books.Desktop is
             Active.Request := Serial;
             Active.Loading := True;
             Active.Path := To_Unbounded_String (Path);
+            Active.Open_At := To_Unbounded_String (At_CFI);
             Pump;
          elsif Active /= null then
             Active.Notice := Too_Large;
@@ -1798,9 +1818,14 @@ package body Books.Desktop is
                Pump (Wait => True);
             end loop;
             Render;
-            if Active.Status /= OK or else Batch.Glyph_Vertex_Count = 0 then
+            if Active.Status /= OK or else Batch.Glyph_Vertex_Count = 0
+              or else (Ada.Strings.Fixed.Index (Ada.Command_Line.Argument (I), "#epubcfi(") /= 0
+                       and then Active.Notice /= OK)
+            then
                declare
-                  Error : constant Code := (if Active.Status /= OK then Active.Status else Layout_Error);
+                  Error : constant Code :=
+                    (if Active.Status /= OK then Active.Status elsif Batch.Glyph_Vertex_Count = 0 then Layout_Error
+                     else Active.Notice);
                begin
                   Cleanup;
                   return Error;

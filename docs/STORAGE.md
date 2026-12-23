@@ -19,8 +19,9 @@ headless frame rendering leave user settings alone.
   text leaves them in place; an anchor saved without a text offset resolves against the
   drawn text as before. Context repair requires an unambiguous match. Each anchor also
   keeps its EPUB CFI in its chapter (the path after "!"), which exports give in full; it
-  is filled in for an anchor saved without one when its chapter is read. Anchors resolve
-  by their context, not their CFI. A changed digest selects independent state.
+  is filled in for an anchor saved without one when its chapter is read. Where an anchor's
+  context no longer fits at its offset, its CFI is tried first and taken where the context
+  fits there; this tells apart places where the context occurs more than once. A changed digest selects independent state.
 - Position changes wait one second. Annotation changes commit promptly. A dedicated Ada task serializes
   writes, syncs private temporary files beside the target, renames and requests directory
   sync. A last valid snapshot goes to .bak. A reset updates both copies. Recovery can move

@@ -241,7 +241,8 @@ package body Books.CFI is
    function Point (P : Publications.Publication; Spine : Types.Occurrence_ID; Local : String) return String is
      ("epubcfi(" & Package_Steps (P, Spine) & Local & ")");
 
-   --  A path's tokens: each step ("/N" and its assertion) and offset (":N" and its).
+   --  A path's tokens: each step ("/N" and its assertion), character offset
+   --  (":N" and its), temporal ("~T") and spatial ("@X:Y") offset.
    package Token_Lists is new Ada.Containers.Vectors (Positive, Unbounded_String);
    function Tokens (Path : String) return Token_Lists.Vector is
       Result : Token_Lists.Vector;
@@ -254,7 +255,10 @@ package body Books.CFI is
             Append (Current, Path (I .. I + 1));
             I := I + 1;
          else
-            if Depth = 0 and then Path (I) in '/' | ':' | '!' and then Length (Current) > 0 then
+            if Depth = 0 and then Length (Current) > 0
+              and then (Path (I) in '/' | '!' | '~' | '@'
+                        or else (Path (I) = ':' and then Element (Current, 1) /= '@'))
+            then
                Result.Append (Current);
                Current := Null_Unbounded_String;
             end if;
@@ -326,17 +330,21 @@ package body Books.CFI is
       return To_String (Result);
    end Start_Path;
 
+   type Step_Kind is (Path_Step, Character_Offset, Media_Offset);
    type Step is record
+      Kind : Step_Kind := Path_Step;
       Index : Natural := 0;
-      ID : Unbounded_String;
-      Is_Offset : Boolean := False;
+      ID : Unbounded_String;  --  A path step's ID assertion.
+      --  A character offset's text location assertion, the text before and
+      --  after it, and its side bias (s=b: with what comes before).
+      Before_Text, After_Text : Unbounded_String;
+      Side_Before : Boolean := False;
    end record;
    package Steps is new Ada.Containers.Vectors (Positive, Step);
    Malformed : exception;
 
-   --  The steps of a token list, assertions unescaped; an assertion's
-   --  parameters (;s=b) and text are dropped, and so are temporal and
-   --  spatial offsets.
+   --  The steps of a token list, assertions unescaped. Temporal and spatial
+   --  offsets, which name a time or point in media, are Media_Offset.
    function Parse (List : Token_Lists.Vector; From, To : Positive) return Steps.Vector is
       Result : Steps.Vector;
    begin
@@ -346,32 +354,66 @@ package body Books.CFI is
             S : Step;
             I : Positive := Token'First + 1;
          begin
-            if Token (Token'First) not in '/' | ':' then
-               raise Malformed;
-            end if;
-            S.Is_Offset := Token (Token'First) = ':';
-            while I <= Token'Last and then Token (I) in '0' .. '9' loop
-               S.Index := S.Index * 10 + Character'Pos (Token (I)) - Character'Pos ('0');
-               if S.Index > 100_000_000 then
+            case Token (Token'First) is
+               when '/' => S.Kind := Path_Step;
+               when ':' => S.Kind := Character_Offset;
+               when '~' | '@' => S.Kind := Media_Offset;
+               when others => raise Malformed;
+            end case;
+            if S.Kind = Media_Offset then
+               if Token'Length = 1 or else (for some C of Token (Token'First + 1 .. Token'Last) =>
+                                              C not in '0' .. '9' | '.' | ':')
+               then
                   raise Malformed;
                end if;
-               I := I + 1;
-            end loop;
-            if I = Token'First + 1 then
-               raise Malformed;
-            end if;
-            if I <= Token'Last and then Token (I) = '[' then
-               I := I + 1;
-               while I <= Token'Last and then Token (I) not in ']' | ',' | ';' loop
-                  if Token (I) = '^' and then I < Token'Last then
-                     I := I + 1;
+            else
+               while I <= Token'Last and then Token (I) in '0' .. '9' loop
+                  S.Index := S.Index * 10 + Character'Pos (Token (I)) - Character'Pos ('0');
+                  if S.Index > 100_000_000 then
+                     raise Malformed;
                   end if;
-                  Append (S.ID, Token (I));
                   I := I + 1;
                end loop;
-            end if;
-            if S.Is_Offset then
-               S.ID := Null_Unbounded_String;
+               if I = Token'First + 1 then
+                  raise Malformed;
+               end if;
+               if I <= Token'Last and then Token (I) = '[' then
+                  declare
+                     --  The assertion's fields: its value (an ID, or the text
+                     --  before and after an offset), then its parameters.
+                     Field : Natural := 1;
+                     Parameters : Unbounded_String;
+                  begin
+                     I := I + 1;
+                     while I <= Token'Last and then Token (I) /= ']' loop
+                        if Token (I) = '^' and then I < Token'Last then
+                           I := I + 1;
+                           case Field is
+                              when 1 => Append (S.ID, Token (I));
+                              when 2 => Append (S.After_Text, Token (I));
+                              when others => Append (Parameters, Token (I));
+                           end case;
+                        elsif Token (I) = ';' then
+                           Field := 3;
+                           Append (Parameters, ';');
+                        elsif Token (I) = ',' and then Field = 1 then
+                           Field := 2;
+                        else
+                           case Field is
+                              when 1 => Append (S.ID, Token (I));
+                              when 2 => Append (S.After_Text, Token (I));
+                              when others => Append (Parameters, Token (I));
+                           end case;
+                        end if;
+                        I := I + 1;
+                     end loop;
+                     S.Side_Before := Index (Parameters, ";s=b") /= 0;
+                  end;
+               end if;
+               if S.Kind = Character_Offset then
+                  S.Before_Text := S.ID;
+                  S.ID := Null_Unbounded_String;
+               end if;
             end if;
             Result.Append (S);
          end;
@@ -401,7 +443,8 @@ package body Books.CFI is
             Path : constant Steps.Vector := Parse (List, 1, 2);
             Idref : constant String := To_String (Path (2).ID);
          begin
-            if Path (1).Index /= P.Spine_Step or else Path (1).Is_Offset or else Path (2).Is_Offset then
+            if Path (1).Index /= P.Spine_Step or else Path (1).Kind /= Path_Step or else Path (2).Kind /= Path_Step
+            then
                return 0;
             end if;
             for C of P.Spine loop
@@ -420,6 +463,24 @@ package body Books.CFI is
    exception
       when Malformed | Constraint_Error => return 0;
    end Occurrence;
+
+   --  Whether a text location assertion holds at Byte (zero-based) in Text.
+   function Fits (Text : String; Byte : Natural; Before, After : String) return Boolean is
+     (Byte >= Before'Length and then Text'Length - Byte >= After'Length
+      and then Text (Text'First + Byte - Before'Length .. Text'First + Byte - 1) = Before
+      and then Text (Text'First + Byte .. Text'First + Byte + After'Length - 1) = After);
+
+   --  Where Before & After occurs once in Text, the byte between them; -1
+   --  where it occurs never or more than once.
+   function Unique (Text, Before, After : String) return Integer is
+      Pattern : constant String := Before & After;
+      I : constant Natural := (if Pattern = "" then 0 else Ada.Strings.Fixed.Index (Text, Pattern));
+   begin
+      if I = 0 or else Ada.Strings.Fixed.Index (Text (I + 1 .. Text'Last), Pattern) /= 0 then
+         return -1;
+      end if;
+      return I - Text'First + Before'Length;
+   end Unique;
 
    function Resolve (Doc : Documents.Chapter; Fragment : String) return Integer is
    begin
@@ -440,83 +501,142 @@ package body Books.CFI is
          end if;
          declare
             Path : constant Steps.Vector := Parse (List, From, List.Last_Index);
+            Last_Step, Offset_Step : Natural := 0;
             Current : Positive := 1;
-            K : Positive := 1;
-         begin
-            while K <= Path.Last_Index loop
-               declare
-                  S : Step renames Path (K);
-               begin
-                  exit when S.Is_Offset;
-                  if Length (S.ID) > 0 and then S.Index mod 2 = 0
-                    and then Documents.Anchor (Doc, To_String (S.ID)) /= 0
-                  then
-                     Current := Documents.Anchor (Doc, To_String (S.ID));
-                  elsif S.Index >= 2 and then S.Index mod 2 = 0 then
-                     declare
-                        Count : Natural := 0;
-                        Next : Natural := 0;
-                     begin
-                        for C of Children (Doc, Current) loop
-                           if not Doc.Tree (C).Is_Text then
-                              Count := Count + 1;
-                              if Count = S.Index / 2 then
-                                 Next := C;
-                                 exit;
-                              end if;
-                           end if;
-                        end loop;
-                        if Next = 0 then
-                           return -1;
-                        end if;
-                        Current := Next;
-                     end;
-                  elsif S.Index mod 2 = 1 and then K = Path.Last_Index - (if Path.Last_Element.Is_Offset then 1 else 0)
-                  then
-                     --  Text: the chunk after the (Index - 1) / 2th element.
-                     declare
-                        Wanted : constant Natural := (if K < Path.Last_Index then Path (K + 1).Index else 0);
-                        Elements, Seen : Natural := 0;
-                        Last_Text : Natural := 0;
-                        Edge : Natural := Doc.Info (Current).First;
-                     begin
-                        for C of Children (Doc, Current) loop
-                           if not Doc.Tree (C).Is_Text then
-                              Elements := Elements + 1;
-                              exit when Elements > S.Index / 2;
-                              Edge := Doc.Info (C).Limit;
-                           elsif Elements = S.Index / 2 then
-                              declare
-                                 Content : constant String := To_String (Doc.Tree (C).Content);
-                                 Here : constant Natural := Units (Content);
-                                 Result : Natural;
-                              begin
-                                 Last_Text := C;
-                                 --  At the end of one text, the next one's start.
-                                 if Wanted < Seen + Here then
-                                    Walk (Doc, C, 0, Bytes (Content, Wanted - Seen), False, Result);
-                                    return Natural'Min (Result, Length (Doc.Visible));
+
+            --  Byte (zero-based) of the DOM text of Chunk's text nodes, in
+            --  Visible: at the end of one, the next one's start, unless
+            --  Earlier (side bias s=b).
+            function Land (Chunk : Indices.Vector; Byte : Natural; Earlier : Boolean) return Natural is
+               Seen : Natural := 0;
+               Result : Natural;
+            begin
+               for N in 1 .. Chunk.Last_Index loop
+                  declare
+                     Size : constant Natural := Length (Doc.Tree (Chunk (N)).Content);
+                  begin
+                     if Byte < Seen + Size or else (Byte = Seen + Size and then (N = Chunk.Last_Index or else Earlier))
+                     then
+                        Walk (Doc, Chunk (N), 0, Byte - Seen, False, Result);
+                        return Natural'Min (Result, Length (Doc.Visible));
+                     end if;
+                     Seen := Seen + Size;
+                  end;
+               end loop;
+               return Natural'Min (Doc.Info (Chunk.Last_Element).Limit, Length (Doc.Visible));
+            end Land;
+
+            --  The steps' place: -1 where they name nothing.
+            function By_Steps return Integer is
+            begin
+               for K in 1 .. Last_Step loop
+                  declare
+                     S : Step renames Path (K);
+                  begin
+                     if Length (S.ID) > 0 and then S.Index mod 2 = 0
+                       and then Documents.Anchor (Doc, To_String (S.ID)) /= 0
+                     then
+                        Current := Documents.Anchor (Doc, To_String (S.ID));
+                     elsif S.Index >= 2 and then S.Index mod 2 = 0 then
+                        declare
+                           Count : Natural := 0;
+                           Next : Natural := 0;
+                        begin
+                           for C of Children (Doc, Current) loop
+                              if not Doc.Tree (C).Is_Text then
+                                 Count := Count + 1;
+                                 if Count = S.Index / 2 then
+                                    Next := C;
+                                    exit;
                                  end if;
-                                 Seen := Seen + Here;
-                              end;
+                              end if;
+                           end loop;
+                           if Next = 0 then
+                              return -1;
                            end if;
-                        end loop;
-                        if Elements < S.Index / 2 then
-                           return -1;  --  Fewer elements than the step counts.
-                        elsif Last_Text /= 0 then
-                           --  Its end, or past the end of the text.
-                           return (if Wanted = Seen then Natural'Min (Doc.Info (Last_Text).Limit, Length (Doc.Visible))
-                                   else -1);
-                        end if;
-                        return Natural'Min (Edge, Length (Doc.Visible));
-                     end;
-                  else
-                     return -1;
+                           Current := Next;
+                        end;
+                     elsif S.Index mod 2 = 1 and then K = Last_Step then
+                        --  Text: the chunk after the (Index - 1) / 2th element.
+                        declare
+                           Chunk : Indices.Vector;
+                           Texts : Unbounded_String;
+                           Elements : Natural := 0;
+                           Edge : Natural := Doc.Info (Current).First;
+                           O : constant Step := (if Offset_Step = 0 then (others => <>) else Path (Offset_Step));
+                        begin
+                           for C of Children (Doc, Current) loop
+                              if not Doc.Tree (C).Is_Text then
+                                 Elements := Elements + 1;
+                                 exit when Elements > S.Index / 2;
+                                 Edge := Doc.Info (C).Limit;
+                              elsif Elements = S.Index / 2 then
+                                 Chunk.Append (C);
+                                 Append (Texts, Doc.Tree (C).Content);
+                              end if;
+                           end loop;
+                           if Elements < S.Index / 2 then
+                              return -1;  --  Fewer elements than the step counts.
+                           elsif Chunk.Is_Empty then
+                              return Natural'Min (Edge, Length (Doc.Visible));
+                           end if;
+                           declare
+                              Text : constant String := To_String (Texts);
+                              Before : constant String := To_String (O.Before_Text);
+                              After : constant String := To_String (O.After_Text);
+                              Byte : Integer := (if Units (Text) < O.Index then -1 else Bytes (Text, O.Index));
+                           begin
+                              --  Where the text assertion fails, the one place
+                              --  in the text it holds.
+                              if (Before /= "" or else After /= "")
+                                and then (Byte < 0 or else not Fits (Text, Byte, Before, After))
+                                and then Unique (Text, Before, After) >= 0
+                              then
+                                 Byte := Unique (Text, Before, After);
+                              end if;
+                              return (if Byte < 0 then -1 else Land (Chunk, Byte, O.Side_Before));
+                           end;
+                        end;
+                     else
+                        return -1;
+                     end if;
+                  end;
+               end loop;
+               return Natural'Min (Doc.Info (Current).First, Length (Doc.Visible));
+            end By_Steps;
+
+            Result : Integer;
+         begin
+            for K in 1 .. Path.Last_Index loop
+               if Path (K).Kind = Path_Step then
+                  if Offset_Step /= 0 then
+                     raise Malformed;  --  A step after an offset.
+                  end if;
+                  Last_Step := K;
+               elsif Path (K).Kind = Character_Offset and then Offset_Step = 0 then
+                  Offset_Step := K;
+               end if;
+            end loop;
+            if Last_Step = 0 then
+               return -1;
+            end if;
+            Result := By_Steps;
+            --  Where the steps name nothing, the one place in the chapter's
+            --  own text its text assertion holds.
+            if Result < 0 and then Offset_Step /= 0
+              and then Length (Path (Offset_Step).Before_Text & Path (Offset_Step).After_Text) > 0
+            then
+               declare
+                  Own : constant String := To_String (Documents.Own_Text (Doc, 0, Length (Doc.Visible)));
+                  At_Text : constant Integer :=
+                    Unique (Own, To_String (Path (Offset_Step).Before_Text), To_String (Path (Offset_Step).After_Text));
+               begin
+                  if At_Text >= 0 then
+                     Result := Documents.From_Own (Doc, At_Text);
                   end if;
                end;
-               K := K + 1;
-            end loop;
-            return Natural'Min (Doc.Info (Current).First, Length (Doc.Visible));
+            end if;
+            return Result;
          end;
       end;
    exception

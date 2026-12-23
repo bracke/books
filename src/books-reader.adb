@@ -441,6 +441,18 @@ package body Books.Reader is
       end if;
    end Follow;
 
+   procedure Go_To_CFI (S : in out Session; Font : in out Textrender.Renderer; Value : String;
+                        Defer : Boolean := False) is
+      Occurrence : constant Natural := CFI.Occurrence (S.Pub, Value);
+   begin
+      if Occurrence = 0 then
+         S.Notice := Invalid_URI;
+      else
+         Go (S, Font, (Target => (Types.Occurrence_ID (Occurrence), 0), Fragment => To_Unbounded_String (Value),
+                       Remember => True, others => <>), Defer);
+      end if;
+   end Go_To_CFI;
+
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0) is
       Ignored : Unbounded_String;
    begin

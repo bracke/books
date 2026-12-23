@@ -18,6 +18,7 @@ Books needs Archive at 9fe1a19 or later, Zlib at c6cee13 or later, Shaping at f8
 alr -n update
 alr -n build
 bin/books tests/fixtures/basic.epub
+bin/books 'tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)'
 bin/books --headless-gui tests/fixtures/basic.epub
 bin/books --check tests/fixtures/basic.epub
 bin/books --check /path/to/first.epub /path/to/second.epub
@@ -29,7 +30,9 @@ tools/bin/check_coverage
 
 The check prints one result per input in argument order, continues after an error and exits
 with status 1 if any input failed. Use `--help` for usage and `--headless-smoke` to check the
-bundled English and German catalogues. No book is copied, modified or registered. There is no library.
+bundled English and German catalogues. A book's path may carry an EPUB CFI after `#` to open it
+there instead of where it was left, unless a file has that whole name. No book is copied, modified or
+registered. There is no library.
 
 The check covers the ZIP index, EPUB mimetype, container.xml, package metadata, manifest
 references, fallback chains and reading order. Chapter contents are read lazily. Passing

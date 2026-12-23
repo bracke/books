@@ -13,6 +13,9 @@ begin
         Arguments ([Argument ("--headless-gui"), Argument ("tests/fixtures/basic.epub")]));
    Run ("commands", ".", "./bin/books",
         Arguments ([Argument ("--headless-smoke"), Argument ("tests/fixtures/basic.epub")]));
+   Run ("open at a CFI", ".", "./bin/books",
+        Arguments ([Argument ("--headless-gui"),
+                    Argument ("tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)")]));
    if Project_Tools.Files.Read_Raw_File ("tests/fixtures/basic.epub") /= Fixtures.Build then
       raise Program_Error with "stale fixture";
    end if;

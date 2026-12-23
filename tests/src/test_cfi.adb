@@ -6,6 +6,7 @@ with Books.CFI;
 with Books.Documents;
 with Books.Errors; use Books.Errors;
 with Books.Layout;
+with Books.Locations;
 with Books.Navigation;
 with Books.Reader;
 with Books.Types;
@@ -89,6 +90,25 @@ begin
    Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/40/1:0)") = -1, "no such element");
    Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/x)") = -1 and then Books.CFI.Resolve (S.Doc, "epubcfi()") = -1
            and then Books.CFI.Resolve (S.Doc, "#top") = -1, "malformed");
+   --  Text location assertions: kept where they hold, else the one place in
+   --  the text, or in the chapter where the steps name nothing.
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4/2/1:2[tw,o])") = At_Text ("two", 2), "a text assertion that holds");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4/3:4[,thr])") = At_Text ("thr"), "repaired in its text");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4/3:99[,thr])") = At_Text ("thr"), "past its text, repaired");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/40/1:0[,odd])") = At_Text ("odd"), "steps that fit nothing");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/40/1:0[,nowhere])") = -1, "an assertion found nowhere");
+   --  Side bias where a text ends: the drop cap's letter and the rest of its word.
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/8/1:1)") = At_Text ("orem"), "after, by default");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/8/1:1[;s=b])") = At_Text ("orem") - 1, "s=b: with what is before");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/8/1:1[L,orem;s=b])") = At_Text ("orem") - 1,
+           "with a text assertion");
+   --  Temporal and spatial offsets name a time or a point in media: the element.
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/2[top]~23.5)") = Node_Of ("h1").First, "a temporal offset");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4@50:50)") = Node_Of ("p").First, "a spatial offset");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4~1@50:50)") = Node_Of ("p").First, "both");
+   Assert (Books.CFI.Resolve (S.Doc, "epubcfi(/4/4@x)") = -1
+           and then Books.CFI.Resolve (S.Doc, "epubcfi(/4/4:2/1)") = -1,
+           "malformed offsets");
    --  Ranges: their start, and written with what they share as the parent.
    declare
       Span : constant String := Books.CFI.Span (S.Pub, 1, Local (At_Text ("two")),
@@ -138,6 +158,36 @@ begin
       Books.Reader.Follow (S, Font, Entry_Link);
       Assert (S.Notice = OK and then S.Page = Books.Layout.Page_At (S.Flow, At_Text ("two", 1)),
               "and followed" & S.Page'Image);
+   end;
+   --  Going to a CFI.
+   Books.Reader.Go_To_Page (S, Font, 1);
+   Books.Reader.Go_To_CFI (S, Font, Books.CFI.Point (S.Pub, 1, "/4/6/1:2"));
+   Assert (S.Notice = OK and then S.Page = Books.Layout.Page_At (S.Flow, At_Text ("x")), "go to a CFI" & S.Page'Image);
+   Books.Reader.Go_To_CFI (S, Font, "epubcfi(/6/2[c]!/4/40)");
+   Assert (S.Notice = Invalid_URI and then S.Page = Books.Layout.Page_At (S.Flow, At_Text ("x")), "nowhere");
+   Books.Reader.Go_To_CFI (S, Font, Books.CFI.Point (S.Pub, 1, "/4/6/1:2"));
+   Assert (S.Notice = OK, "again");
+   Books.Reader.Go_To_CFI (S, Font, "epubcfi(/6/9!/4)");
+   Assert (S.Notice = Invalid_URI, "no such chapter");
+   --  A location whose context fits twice: its CFI tells which.
+   declare
+      Same : constant String := "the same long sentence, written twice in this chapter, word for word, here.";
+      A : Books.Locations.Anchor;
+      Second : Natural;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>t</title></head><body><p>" & Same & "</p><p>"
+        & Same & "</p></body></html>"));
+      Books.Reader.Open (S, File, Font, 600, 60);
+      Second := Index (S.Doc.Visible, Same, Index (S.Doc.Visible, Same) + 1) - 1 + 40;
+      A := Books.Locations.Capture (S.Doc, Second);
+      Assert (Books.Locations.Resolve (S.Doc, A) = Second, "where it was");
+      A.Text_Offset := A.Text_Offset + 1;
+      Assert (Books.Locations.Resolve (S.Doc, A) = Second, "moved, by its CFI");
+      A.Local_CFI := To_Unbounded_String ("/4/2/1:0");
+      Assert (Books.Locations.Resolve (S.Doc, A) = -1, "not where its CFI's context does not fit");
+      A.Local_CFI := Null_Unbounded_String;
+      Assert (Books.Locations.Resolve (S.Doc, A) = -1, "without a CFI, ambiguous");
    end;
    --  Later itemrefs' steps and idrefs, the first's repeated.
    declare

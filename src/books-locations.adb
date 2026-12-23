@@ -72,16 +72,30 @@ package body Books.Locations is
       --  Found, an offset in Text, in Visible.
       function In_Visible (Found : Natural) return Integer is
         (if Own then Documents.From_Own (Doc, Found, Value.Side) else Found);
+
+      --  Whether the context is quoted at At_Offset in Text.
+      function Fits (At_Offset : Natural) return Boolean is
+        (At_Offset in Left .. Text'Length - Length (Value.Suffix)
+         and then Text (At_Offset - Left + 1 .. At_Offset + Length (Value.Suffix)) = Context
+         and then (At_Offset = Text'Length or else Character'Pos (Text (Text'First + At_Offset)) not in 128 .. 191));
    begin
       if Value.Spine /= Doc.Occurrence or else Value.Path /= Doc.Path then
          return -1;
       elsif Context = "" then
          return (if Text = "" and then Offset = 0 then In_Visible (0) else -1);
-      elsif Offset in Left .. Text'Length - Length (Value.Suffix)
-        and then Text (Offset - Left + 1 .. Offset + Length (Value.Suffix)) = Context
-        and then (Offset = Text'Length or else Character'Pos (Text (Text'First + Offset)) not in 128 .. 191)
-      then
+      elsif Fits (Offset) then
          return In_Visible (Offset);
+      end if;
+      --  Moved: where its CFI, which goes by the document's structure, still
+      --  finds its context (the one of several places the context fits).
+      if Length (Value.Local_CFI) > 0 then
+         declare
+            Found : constant Integer := CFI.Resolve (Doc, "epubcfi(" & To_String (Value.Local_CFI) & ")");
+         begin
+            if Found >= 0 and then Fits ((if Own then Documents.To_Own (Doc, Found) else Found)) then
+               return Found;
+            end if;
+         end;
       end if;
       I := Ada.Strings.Fixed.Index (Text, Context);
       if I = 0 or else Ada.Strings.Fixed.Index (Text (I + 1 .. Text'Last), Context) /= 0 then

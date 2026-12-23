@@ -99,6 +99,8 @@ package Books.Reader is
       Status : Errors.Code := Errors.OK;
       Notice : Errors.Code := Errors.OK;
       Path : Ada.Strings.Unbounded.Unbounded_String;
+      --  An EPUB CFI to go to once the book is open (given with its path).
+      Open_At : Ada.Strings.Unbounded.Unbounded_String;
       Match, Match_End : Natural := 0;
       Selection_Start, Selection_End : Natural := 0;
       Extending_Left : Boolean := False;
@@ -193,6 +195,10 @@ package Books.Reader is
                       Defer : Boolean := False);
    procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;
                      Defer : Boolean := False);
+   --  Go to an EPUB CFI of the book ("epubcfi(/6/4[ch1]!/4/10/3:12)"), its
+   --  start for a range; Notice is Invalid_URI where it names no place.
+   procedure Go_To_CFI (S : in out Session; Font : in out Textrender.Renderer; Value : String;
+                        Defer : Boolean := False);
    --  Forget the book's marks and history and go to the start of its first
    --  linear chapter, which the history does not record. Defer as for Follow.
    procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False);
