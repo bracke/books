@@ -24,6 +24,7 @@ with Books.Rendering; use Books.Rendering;
 with Glfw.Input.Keys;
 with Glfw.Input.Mouse;
 with Glfw.Windows.Clipboard;
+with Glfw.Open_Requests;
 with Glfw.Windows.Drop.Paths;
 with Glfw.Windows.Full_Screen;
 with Glfw.Windows.Content_Scale;
@@ -593,11 +594,18 @@ package body Books.Desktop is
          end if;
       end Cleanup;
 
+      --  Files dropped on the window, and those the desktop asked Books to
+      --  open (on macOS Finder's open-document event, Glfw.Open_Requests),
+      --  each in a tab as if chosen.
       procedure Drain_Drops is
+         Asked : constant Glfw.Open_Requests.Path_Vectors.Vector := Glfw.Open_Requests.Take (Tabs'Last + 1);
       begin
-         if not Win.Drops.Pending.Is_Empty then
+         if not Win.Drops.Pending.Is_Empty or else not Asked.Is_Empty then
             V.Input := Reading;
             for Path of Win.Drops.Pending loop
+               Add (Path);
+            end loop;
+            for Path of Asked loop
                Add (Path);
             end loop;
             Win.Drops.Pending.Clear;
@@ -1680,6 +1688,25 @@ package body Books.Desktop is
          if Active /= Original then
             return False;
          end if;
+         declare
+            Before    : constant Natural := V.Count;
+            Was       : constant Positive := V.Current;
+            Requested : constant String := To_String (Scratch) & "/requested.epub";
+         begin
+            Glfw.Open_Requests.Add (Requested);
+            Drain_Drops;
+            if V.Count /= Before + 1 or else To_String (Active.Path) /= Requested then
+               return False;
+            end if;
+            while Active.Loading loop
+               Pump (Wait => True);
+            end loop;
+            Close;
+            if V.Count /= Before then
+               return False;
+            end if;
+            V.Current := Was;
+         end;
          Add (To_String (Original.Path), Allow_Duplicate => True);
          Render;
          Close;
@@ -1780,7 +1807,13 @@ package body Books.Desktop is
          Cleanup;
          return (if Success and then not V.Save_Failed then OK else Layout_Error);
       end if;
-      Glfw.Init;
+      declare
+         --  On macOS the files Finder opens Books with arrive as an event,
+         --  during Glfw.Init for the one it is launched with.
+         Receiving : constant Boolean := Glfw.Open_Requests.Install with Unreferenced;
+      begin
+         Glfw.Init;
+      end;
       Started := True;
       GPU.Configure_Window_Hints (Resizable => True, Visible => True);
       Win := new Window;

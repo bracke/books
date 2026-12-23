@@ -261,7 +261,13 @@ begin
          Write_Bytes (Mac_Icon, Imagelib.Encoding.Mac_Icon (Drawing));
          Stage_Mac_Program (Root);
          Run ("staged version", Root, Root & "/bin/books", Arguments ([Argument ("--version")]));
-         Packaging.Build_Mac_Disk_Image (App, Root, Version, Output, Platform => Platform);
+         --  Finder offers Books for EPUB books, never as their default, and
+         --  hands it each one as an open-document event (Glfw.Open_Requests).
+         Packaging.Build_Mac_Disk_Image
+           (App, Root, Version, Output, Platform => Platform,
+            Documents => [1 => (Name => +"EPUB book", Content_Type => +"org.idpf.epub-container",
+                                Conforms_To => +"public.zip-archive", Extension => +"epub",
+                                MIME_Type => +"application/epub+zip")]);
       end if;
    end;
 exception

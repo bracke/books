@@ -71,9 +71,12 @@ Books to the start menu and offers it for .epub files under "Open with" without
 taking the default from another reader. VERSION defaults to alire.toml's. Neither
 package is signed by a developer identity: Gatekeeper and SmartScreen warn.
 
-The .dmg declares no document types: Finder hands a file to an app as an Apple
-Event, which GLFW does not pass on, so Books would be listed for .epub files and
-then open none. That needs guikit to take the event first.
+The .dmg offers Books for EPUB books (org.idpf.epub-container) as a viewer,
+never as their default. Finder hands such a file to an app as an open-document
+event, not an argument; GLFW does not pass that on, so Glfw.Open_Requests
+(guikit 54b3165) takes it, and Books opens each path in a tab as it does a
+dropped file. The headless smoke checks that path; the event itself is checked
+by guikit's macOS CI.
 
 ## Open qualifications
 
