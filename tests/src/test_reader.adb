@@ -830,6 +830,19 @@ begin
       Assert (Drawn = "ABC D'EF" and then S.Doc.Visible = "abc d'ef", "uppercase drawn, text kept " & Drawn);
       Lay ("text-transform:capitalize", "abc d'ef-gh");
       Assert (Drawn = "Abc D'ef-Gh", "capitalize " & Drawn);
+      --  Full case mapping: ß to SS, the fi ligature titlecased to Fi, and
+      --  capital sigma lowercased to its final form at a word's end.
+      Lay ("text-transform:uppercase", "stra" & Guikit.Utf8.Encode (16#DF#) & "e");
+      Assert (Drawn = "STRASSE" and then S.Flow.Items (5).First = S.Flow.Items (6).First
+              and then S.Flow.Items (6).X > S.Flow.Items (5).X, "uppercase expands " & Drawn);
+      Lay ("text-transform:capitalize", Guikit.Utf8.Encode (16#FB01#) & "ne");
+      Assert (Drawn = "Fine", "titlecase ligature " & Drawn);
+      Lay ("text-transform:lowercase", Guikit.Utf8.Encode (16#3A3#) & Guikit.Utf8.Encode (16#391#)
+           & Guikit.Utf8.Encode (16#3A3#) & " x");
+      Assert (S.Flow.Items (1).Codepoint = 16#3C3# and then S.Flow.Items (2).Codepoint = 16#3B1#
+              and then S.Flow.Items (3).Codepoint = 16#3C2#, "final sigma");
+      Lay ("font-variant:small-caps", Guikit.Utf8.Encode (16#DF#));
+      Assert (Drawn = "SS" and then S.Flow.Items (2).Scale < 1.0, "a small capital expands");
       Lay ("font-variant:small-caps", "Ab");
       Assert (Drawn = "AB" and then S.Flow.Items (1).Scale = 1.0 and then S.Flow.Items (2).Scale < 1.0
               and then S.Flow.Items (2).Advance < S.Flow.Items (1).Advance, "small caps");

@@ -71,10 +71,14 @@ package Books.Styles is
    --  the marker's style with a full stop, Marker_Text, or nothing.
    function Caption (C : Computed; Value : Integer) return String;
 
-   --  The codepoint drawn for C, its text's codepoint, after text-transform
-   --  and small caps; Word_Start when C begins a word. Scale is the drawn
-   --  size relative to the text's, below 1 for a small capital.
-   procedure Shown (C : Computed; Point : Natural; Word_Start : Boolean; Drawn : out Natural; Scale : out Float);
+   --  The codepoints drawn for Point, a codepoint of the text, after
+   --  text-transform and small caps: Count of them, more than one where
+   --  Unicode's full case mapping expands it (ß to SS). Word_Start when it
+   --  begins a word. Scale is the drawn size relative to the text's, below
+   --  1 for a small capital.
+   type Drawn_Points is array (1 .. 3) of Natural;
+   procedure Shown (C : Computed; Point : Natural; Word_Start : Boolean; Drawn : out Drawn_Points;
+                    Count : out Positive; Scale : out Float);
    --  Whether any of them changes C's drawing.
    function Transforms (C : Computed) return Boolean is
      (C.Transform /= No_Transform or else C.Caps /= Normal_Caps or else C.Letter_Spacing /= 0.0

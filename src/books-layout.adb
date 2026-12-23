@@ -556,13 +556,17 @@ package body Books.Layout is
       --  What is drawn for codepoint C at byte Pos of node N: text-transform
       --  and small caps change the codepoint and its size, letter- and
       --  word-spacing its advance.
+      type Advances is array (1 .. 3) of Float;
       type Display_Of is record
-         Drawn : Natural;
+         Drawn : Styles.Drawn_Points;
+         Count : Positive;
          Step, Scale : Float;
+         --  Each drawn codepoint's advance.
+         Steps : Advances;
       end record;
       function Displayed (C : Natural; N : Positive; Pos : Positive; Index : Natural := 0) return Display_Of is
          Style : Computed renames Doc.Info (N).Style;
-         Result : Display_Of := (C, 0.0, 1.0);
+         Result : Display_Of := ([C, 0, 0], 1, 0.0, 1.0, [others => 0.0]);
          Word_Start : constant Boolean :=
            Pos = 1 or else Pos > Text'Last + 1
            or else (Text (Pos - 1) < Character'Val (128)
@@ -571,11 +575,26 @@ package body Books.Layout is
       begin
          if not Styles.Transforms (Style) then
             Result.Step := Advance (C, N, Index);
+            Result.Steps (1) := Result.Step;
             return Result;
          end if;
-         Styles.Shown (Style, C, Word_Start, Result.Drawn, Result.Scale);
-         Result.Step := Advance (Result.Drawn, N, Index) * Result.Scale;
+         Styles.Shown (Style, C, Word_Start, Result.Drawn, Result.Count, Result.Scale);
+         --  Greek capital sigma lowercases to the final form at a word's end.
+         if Style.Transform = Styles.Lowercase and then C = 16#3A3# and then not Word_Start
+           and then (Pos + 2 > Text'Last
+                     or else (Text (Pos + 2) < Character'Val (128)
+                              and then not Ada.Characters.Handling.Is_Alphanumeric (Text (Pos + 2))))
+         then
+            Result.Drawn (1) := 16#3C2#;
+         end if;
+         for K in 1 .. Result.Count loop
+            Result.Steps (K) := Advance (Result.Drawn (K), N, (if Result.Count = 1 then Index else 0))
+              * Result.Scale;
+            Result.Step := Result.Step + Result.Steps (K);
+         end loop;
          if Result.Step > 0.0 or else C = 32 then
+            Result.Steps (Result.Count) := Result.Steps (Result.Count) + Style.Letter_Spacing
+              + (if C = 32 then Style.Word_Spacing else 0.0);
             Result.Step := Result.Step + Style.Letter_Spacing + (if C = 32 then Style.Word_Spacing else 0.0);
          end if;
          return Result;
@@ -1314,8 +1333,18 @@ package body Books.Layout is
                Ascent := Float'Max (Ascent, Up * Style.Size / Float (Raster_Size) - Style.Baseline);
                Descent := Float'Max (Descent, -Down * Style.Size / Float (Raster_Size) + Style.Baseline);
                Leading := Float'Max (Leading, Style.Leading * Style.Size);
-               Result.Items.Append (Glyph'(Shown_As.Drawn, Part.Node, Part.First, Part.Limit, Cursor, Step,
-                                           Part.Glyph_Index, 0.0, 0, Shown_As.Scale));
+               declare
+                  At_X : Float := Cursor;
+               begin
+                  --  One glyph per drawn codepoint, all of the same text.
+                  for K in 1 .. Shown_As.Count loop
+                     Result.Items.Append (Glyph'(Shown_As.Drawn (K), Part.Node, Part.First, Part.Limit, At_X,
+                                                 Shown_As.Steps (K),
+                                                 (if Shown_As.Count = 1 then Part.Glyph_Index else 0), 0.0, 0,
+                                                 Shown_As.Scale));
+                     At_X := At_X + Shown_As.Steps (K);
+                  end loop;
+               end;
                Cursor := Cursor + Step;
             end Add;
          begin
