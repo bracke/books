@@ -20,7 +20,7 @@ V1 includes:
 - Full-book search, selection/copy, bookmarks, coloured highlights, notes, Markdown and JSON export, reading-position and preference restoration.
 - Accessible UI and reading content, localization, Linux/Windows/macOS packaging.
 
-Not in V1: DRM, two-page fixed-layout spreads, JavaScript, media overlays, audio/video, TTS, online services, OPDS, synchronization, format conversion, editing, plug-ins, AI, complete HTML/CSS browser compatibility. Detect incompatible content explicitly. Fixed-layout pages are shown one at a time, each scaled to fit the page area; V1 must not claim full reading-system conformance. The supported subset and deviations must be documented.
+Not in V1: DRM, JavaScript, media overlays, audio/video, TTS, online services, OPDS, synchronization, format conversion, editing, plug-ins, AI, complete HTML/CSS browser compatibility. Detect incompatible content explicitly. Fixed-layout pages are shown one at a time, each scaled to fit the page area; V1 must not claim full reading-system conformance. The supported subset and deviations must be documented.
 
 Do not modify original book files, including ZIP metadata. Do not copy entire books to app storage. No network access for document resources; no telemetry. External hyperlinks may open only as an explicit user-confirmed host action using permitted schemes.
 
