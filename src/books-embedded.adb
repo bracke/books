@@ -1,9 +1,9 @@
+with Books.Complex_Scripts;
 with Books.Limits;
 with Ada.Streams;
 with Ada.Containers.Ordered_Sets;
 with Ada.Unchecked_Deallocation;
 with Guikit.Utf8;
-with Shaping.Arabic;
 with Shaping.Faces;
 with Shaping.Fonts;
 with Shaping.Indic;
@@ -27,12 +27,12 @@ package body Books.Embedded is
    procedure Free is new Ada.Unchecked_Deallocation (Shaping.Byte_Array, Shaping_Bytes);
    package IDs is new Ada.Containers.Ordered_Sets (Natural);
 
-   function Script_Of (Point : Natural) return Shaping.Scripts.Script_ID is
-     (if Shaping.Arabic.Is_Arabic (Shaping.Code_Point (Point)) then Shaping.Scripts.Arabic_Script
-      else Shaping.Indic.Script_Of (Shaping.Code_Point (Point)));
+   function Script_Of (Point : Natural) return Shaping.Scripts.Script_ID renames Complex_Scripts.Script_Of;
 
    function Complex (Point : Natural) return Boolean is
-     (Point < 16#110000# and then Shaping.Scripts."/=" (Script_Of (Point), Shaping.Scripts.Unknown_Script));
+     (Shaping.Scripts."/=" (Script_Of (Point), Shaping.Scripts.Unknown_Script));
+
+   function Continues (Point : Natural) return Boolean renames Complex_Scripts.Continues;
 
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
                   Output : in out Sheet; Valid : out Boolean) is
@@ -104,34 +104,21 @@ package body Books.Embedded is
          Face_Value : Shaping.Faces.Face;
          Shaper : Shaping.Fonts.Font;
          Used : IDs.Set;
-         Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
+         Scalars : Shaping.Code_Point_Array (1 .. Complex_Scripts.Max_Text);
          Count : Natural := 0;
          Kind : Shaping.Scripts.Script_ID := Shaping.Scripts.Unknown_Script;
          J : Integer := Text'First;
          C : Natural;
          procedure Flush;
          procedure Flush is
-            use type Shaping.Scripts.Script_ID;
             Glyphs_Out : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
             Total : Natural := 0;
             Good : Boolean;
          begin
             if Count = 0 then
                return;
-            elsif Kind = Shaping.Scripts.Arabic_Script then
-               declare
-                  Logical : Shaping.Arabic.Shaped_Glyph_Array (1 .. Shaping.Arabic.Max_Text);
-               begin
-                  Good := Shaping.Results.Is_Success (Shaping.Arabic.Shape (Shaper, Scalars (1 .. Count), Logical,
-                                                                           Total));
-                  for K in 1 .. (if Good then Total else 0) loop
-                     Glyphs_Out (K).ID := Logical (K).ID;
-                  end loop;
-               end;
-            else
-               Good := Shaping.Results.Is_Success
-                 (Shaping.Indic.Shape (Shaper, Scalars (1 .. Count), Kind, Glyphs_Out, Total));
             end if;
+            Good := Complex_Scripts.Shape (Shaper, Scalars (1 .. Count), Kind, Glyphs_Out, Total);
             for K in 1 .. (if Good then Total else 0) loop
                if Natural (Glyphs_Out (K).ID) /= 0 and then Natural (Used.Length) < 4_096 then
                   Used.Include (Natural (Glyphs_Out (K).ID));
@@ -159,9 +146,7 @@ package body Books.Embedded is
             if Count > 0 and then (Count = Scalars'Last or else not (Continues (C) or else Script_Of (C) = Kind)) then
                Flush;
             end if;
-            if Count > 0 or else (Complex (C) and then (Script_Of (C) = Shaping.Scripts.Arabic_Script
-                                                        or else Shaping.Indic.Supports (Script_Of (C))))
-            then
+            if Count > 0 or else Complex (C) then
                if Count = 0 then
                   Kind := Script_Of (C);
                end if;

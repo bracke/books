@@ -58,13 +58,13 @@ package Books.Embedded is
    --  The font index of a glyph shaped with its node's own face, kept in Shaped.
    Book_Font : constant Natural := Natural'Last;
    --  Whether a codepoint begins or continues a run shaped with a book font:
-   --  an Indic or Arabic letter, or a joiner or combining mark inside one.
+   --  a letter of a complex script (Books.Complex_Scripts), or a joiner or
+   --  combining mark inside one.
    function Complex (Point : Natural) return Boolean;
-   function Continues (Point : Natural) return Boolean is
-     (Point in 16#200C# | 16#200D# | 16#300# .. 16#36F# | 16#FE00# .. 16#FE0F# | 16#25CC#);
+   function Continues (Point : Natural) return Boolean;
    --  Add the requested characters to the chapter atlas, and the kerning and
    --  mark attachment between neighbours in Text. Where Text, its nodes'
-   --  text separated by line feeds, has Indic or Arabic runs the font
+   --  text separated by line feeds, has complex-script runs the font
    --  shapes, the face's bytes are kept and the glyphs shaping gives those
    --  runs are added too. The font is released before returning. Missing
    --  entries use the application's regular renderer.

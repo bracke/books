@@ -25,8 +25,10 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   unencrypted TTF or OTF face. Missing glyphs revert to the reader font.
 - The reader font is the bundled DejaVu Sans. A codepoint it lacks is drawn from the host's
   fallback chain as Guikit lists it (monospace and proportional symbol faces, CJK, broad
-  international faces, Hebrew, Arabic, the Noto Sans faces of the Indic scripts and Windows'
-  Nirmala UI), at most 48 MiB of font files. Layout and drawing resolve each
+  international faces, Hebrew, Arabic, the Noto faces of the Indic scripts, Sinhala, Thai,
+  Lao, Tibetan, Myanmar, Khmer, Mongolian, Syriac, N'Ko and the scripts of Indonesia and the
+  Philippines, and Windows' Nirmala UI, Leelawadee UI, Myanmar Text, Microsoft Himalaya,
+  Mongolian Baiti, Javanese Text and Estrangelo Edessa), at most 48 MiB of font files. Layout and drawing resolve each
   codepoint through the same font. A codepoint no font maps draws U+FFFD.
 - Pair kerning comes from the drawing font's GPOS 'kern' feature or its legacy kern table, as
   Textrender reads it. It applies between neighbouring grapheme clusters drawn from one face
@@ -42,21 +44,27 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   mark-to-ligature) and 'mkmk' (mark-to-mark) anchors take no width and sit on their base, or
   on the previous mark, at the font's offset. Marks the font does not attach keep their own
   advance. Pair adjustments also come from the 'dist' feature.
-- Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and
-  Malayalam) and Arabic drawn from the reader font or a host fallback face are shaped in that
-  face, in every paragraph: Indic by Shaping.Indic (syllables, reph and pre-base matra
-  reordering, the basic and presentation GSUB features of the face's dev2-style or older
-  script record, and a dotted circle for a stray mark), Arabic by Shaping.Arabic (joining
-  forms from the Unicode joining types, then the face's isol, fina, medi, init, rlig and
-  ligature features under its arab record). Each Indic syllable, and each Arabic grapheme or
-  ligature, is one cluster for wrapping and selection; its glyphs are drawn by index from
-  that face, zero-width glyphs on the GPOS anchor of the glyph before them, and right to left
-  in a right-to-left run. Arabic letters the face joins through GPOS 'curs' meet at their exit
-  and entry anchors: the later letter takes the distance between them as its advance, and the
-  lookup's RightToLeft flag says which letter rises or falls to meet the other, along the
-  chain; marks move with their base. Not shaped: complex scripts in a publisher face, Sinhala,
-  Syriac, the scripts that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and
-  others); contextual GPOS is not applied.
+- Complex scripts drawn from the reader font, a host fallback face or a publisher face are
+  shaped in that face, in every paragraph, as HarfBuzz shapes them (Books.Complex_Scripts picks
+  the shaper):
+  - Indic (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada, Malayalam)
+    and Sinhala by Shaping.Indic: syllables, reph and pre-base matra reordering, the basic and
+    presentation GSUB features of the face's dev2-style or older script record, and a dotted
+    circle for a stray mark.
+  - Arabic, Syriac, N'Ko and Mandaic by Shaping.Arabic: joining forms from the Unicode joining
+    types, then the face's isol, fina, medi, init, rlig and ligature features.
+  - Khmer and Myanmar by Shaping.USE_Engine's Khmer and Myanmar shapers: coeng ro and pre-base
+    vowels moved to the syllable's start, Khmer's split vowels, Myanmar's kinzi after the base
+    and medial ra before it.
+  - Tibetan, Balinese, Javanese, Sundanese, Tai Tham, Batak, Mongolian, Chakma and some seventy
+    more scripts by Shaping.USE_Engine's Universal Shaping Engine.
+  Each syllable, or each Arabic grapheme or ligature, is one cluster for wrapping and
+  selection. Its glyphs are placed by the face's own GPOS (Shaping.Positioning: single, pair,
+  cursive, mark-to-base, mark-to-ligature on the component the mark followed, mark-to-mark,
+  contextual and chained contextual lookups), drawn by index from that face, and right to left
+  in a right-to-left run. A publisher face's bytes are kept for this when its text has such
+  runs, and its glyphs are drawn only when all of them were rasterized. Not shaped: Hangul
+  jamo composition and Thai and Lao beyond the face's default features.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are

@@ -34,6 +34,9 @@ procedure Test_Reader is
       Execute (S, Font, C);
       Assert (S.Notice = OK, C'Image & S.Notice'Image);
    end Act;
+   --  Khmer ka and vowel sign e, Myanmar ka and vowel sign e.
+   type Pair_Type is array (1 .. 2) of Natural;
+   Pre_Base_Pairs : constant array (1 .. 2) of Pair_Type := [[16#1780#, 16#17C1#], [16#1000#, 16#1031#]];
 begin
    Assert (Initialize (Font), "font");
    Draw (null, V, Font, Batch);
@@ -525,6 +528,30 @@ begin
          end if;
       end;
    end if;
+   --  Khmer and Myanmar from a host fallback font are shaped by their own
+   --  shapers: a pre-base vowel sign written after its consonant is drawn
+   --  before it, one cluster of both.
+   for Pair of Pre_Base_Pairs loop
+      if Font.Can_Draw (Pair (1)) and then Font.Font_Index_For (Pair (1)) > 0 then
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (Pair (1))
+           & Guikit.Utf8.Encode (Pair (2)) & " x</p></body></html>"));
+         Open (S, File, Font, 300, 180);
+         Assert (S.Status = OK and then S.Flow.Items.Last_Index >= 4, "pre-base pair laid out" & Pair (1)'Image);
+         declare
+            First : Books.Layout.Glyph renames S.Flow.Items (1);
+            Second : Books.Layout.Glyph renames S.Flow.Items (2);
+         begin
+            Assert (First.Font_Index = Font.Font_Index_For (Pair (1))
+                    and then Second.Glyph_Index = Font.Glyph_Index_For (Pair (1))
+                    and then First.Glyph_Index /= Second.Glyph_Index
+                    and then First.First = 0 and then First.Limit = 6 and then Second.Limit = 6
+                    and then First.X < Second.X,
+                    "the vowel sign drawn before its consonant" & Pair (1)'Image & First.Glyph_Index'Image
+                    & Second.Glyph_Index'Image);
+         end;
+      end if;
+   end loop;
    --  The chrome scales with the display: toolbar buttons and the text area's top.
    declare
       Button_Height : Natural := 0;

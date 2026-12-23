@@ -1,11 +1,11 @@
 with Ada.Containers;
 with Books.Files;
 with Hostkit.Resources;
+with Books.Complex_Scripts;
 with Shaping.Buffers;
 with Shaping.Faces;
 with Shaping.Features;
 with Shaping.Fonts;
-with Shaping.Arabic;
 with Shaping.Indic;
 with Shaping.Positioning;
 with Shaping.Results;
@@ -622,13 +622,12 @@ package body Books.Layout is
                return C;
             end First_Of;
 
-            --  The Indic script, or Arabic, of a cluster in the reader's fonts, else Unknown_Script.
+            --  The complex script of a cluster (Books.Complex_Scripts), else Unknown_Script.
             --  Text in a book's own face is shaped with it when the face's bytes were kept.
             function Indic (P : Cluster) return Shaping.Scripts.Script_ID is
               (if Doc.Info (P.Node).Face /= 0 and then not Doc.Fonts.Data.Contains (Doc.Info (P.Node).Face)
                then Shaping.Scripts.Unknown_Script
-               elsif Shaping.Arabic.Is_Arabic (Shaping.Code_Point (First_Of (P))) then Shaping.Scripts.Arabic_Script
-               else Shaping.Indic.Script_Of (Shaping.Code_Point (First_Of (P))));
+               else Complex_Scripts.Script_Of (First_Of (P)));
 
             procedure Emit (Part : Cluster) is
             begin
@@ -636,9 +635,9 @@ package body Books.Layout is
                Output := Output + 1;
             end Emit;
 
-            --  Shape clusters A .. B, one Indic script or Arabic in font Source
-            --  of the chain, into one cluster per syllable (Indic) or per
-            --  grapheme or ligature (Arabic, in logical order), and place the
+            --  Shape clusters A .. B, one complex script in font Source of the
+            --  chain, into one cluster per syllable or per grapheme or
+            --  ligature (in logical order), and place the
             --  glyphs with the font's GPOS; unshaped when that font cannot be
             --  read or shaping fails. The empty glyphs shapers keep for joiners
             --  are dropped.
@@ -646,14 +645,14 @@ package body Books.Layout is
                Face : constant Indic_Face :=
                  (if Source = Embedded.Book_Font then Book_Shaper (Doc.Info (Points (A).Node).Face)
                   else Indic_Font (Font.Font_Path (Source)));
-               Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
-               Owner : array (1 .. Shaping.Indic.Max_Text) of Positive;
+               Scalars : Shaping.Code_Point_Array (1 .. Complex_Scripts.Max_Text);
+               Owner : array (1 .. Complex_Scripts.Max_Text) of Positive;
                Count, Total : Natural := 0;
                Glyphs : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
                Placed : Shaping.Positioning.Positioned_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
                Good : Boolean := Face.Valid and then
                  (Source = Embedded.Book_Font or else Font.Glyph_Index_For (First_Of (Points (A))) /= 0);
-               Backward : constant Boolean := Script = Shaping.Scripts.Arabic_Script;
+               Backward : Boolean := False;
                Units : Natural := 0;
             begin
                for J in A .. B loop
@@ -673,37 +672,14 @@ package body Books.Layout is
                      end loop;
                   end;
                end loop;
-               if Good and then Count > 0 and then Script = Shaping.Scripts.Arabic_Script then
-                  declare
-                     Logical : Shaping.Arabic.Shaped_Glyph_Array (1 .. Shaping.Arabic.Max_Text);
-                  begin
-                     Good := Shaping.Results.Is_Success (Shaping.Arabic.Shape (Face.Font, Scalars (1 .. Count), Logical,
-                                                                              Total));
-                     for K in 1 .. (if Good then Total else 0) loop
-                        Glyphs (K) := (Logical (K).ID, Logical (K).Cluster);
-                     end loop;
-                  end;
-               else
-                  Good := Good and then Count > 0 and then Shaping.Results.Is_Success
-                    (Shaping.Indic.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total));
-               end if;
+               Good := Good and then Count > 0
+                 and then Complex_Scripts.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total);
+               Backward := Count > 0 and then Complex_Scripts.Right_To_Left (Script, Scalars (1));
                --  Positions in design units; without GPOS, the hmtx advances.
-               if Good then
-                  declare
-                     Positioned : Boolean;
-                  begin
-                     for K in 1 .. Total loop
-                        Placed (K).ID := Glyphs (K).ID;
-                     end loop;
-                     Good := Shaping.Results.Is_Success (Shaping.Fonts.Units_Per_Em (Face.Font, Units))
-                       and then Units > 0
-                       and then Shaping.Results.Is_Success
-                         (Shaping.Positioning.Position
-                            (Face.Font, (if Backward then Shaping.Arabic.Script_Tag (Scalars (1 .. Count))
-                                         else Shaping.Indic.Script_Tags (Script)),
-                             Backward, Backward, Placed (1 .. Total), Positioned));
-                  end;
-               end if;
+               Good := Good and then Shaping.Results.Is_Success (Shaping.Fonts.Units_Per_Em (Face.Font, Units))
+                 and then Units > 0
+                 and then Complex_Scripts.Position (Face.Font, Scalars (1 .. Count), Script, Glyphs (1 .. Total),
+                                                    Placed (1 .. Total));
                if Good then
                   declare
                      Kept : Natural := 0;

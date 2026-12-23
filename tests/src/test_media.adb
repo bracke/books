@@ -149,8 +149,9 @@ begin
       end;
       Typeface ("image", "not a valid font file", False);
       Typeface ("https://example.org/font", "ignored", False);
-      --  Indic and Arabic text set in a book's own face is shaped with that
-      --  face: ki is drawn vowel sign first, and Arabic takes its joined forms.
+      --  Indic, Khmer and Arabic text set in a book's own face is shaped with
+      --  that face: ki and ke are drawn vowel sign first, and Arabic takes its
+      --  joined forms.
       declare
          procedure Shaped_In_Book (Path : String; Text : String; Points : Natural; First, Second : Natural) is
             use type Textrender.Fonts.Load_Result;
@@ -183,10 +184,10 @@ begin
             Draw (S'Access, V, Font, Frame);
             Assert (Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height
                     and then Frame.Glyph_Vertex_Count > 0, "book face glyphs drawn");
-            if First = 16#915# then
+            if First in 16#915# | 16#1780# then
                Assert (S.Flow.Items (1).Glyph_Index /= Nominal_First
                        and then S.Flow.Items (2).Glyph_Index = Nominal_First
-                       and then S.Flow.Items (1).X < S.Flow.Items (2).X, "vowel sign i drawn before ka");
+                       and then S.Flow.Items (1).X < S.Flow.Items (2).X, "pre-base vowel sign drawn before ka");
             else
                --  Seen, lam alef, meem: three glyphs, the first two letters in
                --  neither their isolated form when joined.
@@ -196,7 +197,12 @@ begin
          end Shaped_In_Book;
          Devanagari : constant String := "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf";
          Arabic : constant String := "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf";
+         Khmer : constant String := "/usr/share/fonts/truetype/noto/NotoSansKhmer-Regular.ttf";
       begin
+         if Ada.Directories.Exists (Khmer) then
+            Shaped_In_Book (Khmer, Guikit.Utf8.Encode (16#1780#) & Guikit.Utf8.Encode (16#17C1#), 2,
+                            16#1780#, 16#17C1#);
+         end if;
          if Ada.Directories.Exists (Devanagari) then
             Shaped_In_Book (Devanagari, Guikit.Utf8.Encode (16#915#) & Guikit.Utf8.Encode (16#93F#), 2,
                             16#915#, 16#93F#);
