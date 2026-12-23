@@ -35,12 +35,22 @@ package Books.Documents is
       Suppressed : Boolean := False;
       --  A block's ::first-line style, in its chapter's First_Lines.
       First_Line : Natural := 0;
+      --  In a ::before or ::after box: content the style sheet generated.
+      Generated : Boolean := False;
    end record;
    package Nodes is new Ada.Containers.Vectors (Positive, Node);
    package Anchors is new Ada.Containers.Ordered_Maps (Unbounded_String, Natural);
+   --  Zero-based, half-open UTF-8 byte offsets in a chapter's Visible.
+   type Text_Span is record
+      First, Limit : Natural := 0;
+   end record;
+   package Spans is new Ada.Containers.Vectors (Positive, Text_Span);
    type Chapter is record
       Occurrence : Types.Occurrence_ID := 1;
       Path, Visible : Unbounded_String;
+      --  The parts of Visible the style sheets generated (::before and
+      --  ::after content), in order: drawn, but not the book's own text.
+      Generated : Spans.Vector;
       Tree : XML.Elements.Vector;
       Info : Nodes.Vector;
       IDs : Anchors.Map;
@@ -62,6 +72,13 @@ package Books.Documents is
    --  Node.First and Limit are zero-based, half-open UTF-8 byte offsets in Visible.
    --  XML text nodes retain their uncollapsed source. Ambiguous IDs resolve to zero.
    function Anchor (Doc : Chapter; Fragment : String) return Natural;
+
+   --  Visible as searched: its generated parts each a NUL a byte, so they
+   --  match nothing and offsets stay Visible's.
+   function Searchable (Doc : Chapter) return String;
+   --  Visible's text from First to Limit (zero-based, half-open), without
+   --  its generated parts: the book's own text, as it is copied.
+   function Own_Text (Doc : Chapter; First, Limit : Natural) return Unbounded_String;
 
    --  Build one chapter. Result is empty after an error and does not borrow Book.
    procedure Load

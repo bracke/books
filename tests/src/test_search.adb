@@ -1,3 +1,4 @@
+with Books.Documents;
 with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded;
@@ -48,6 +49,75 @@ begin
    Token.Cancel;
    Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status);
    Assert (Status = Stopped, "cancel");
+   --  Generated content is drawn but neither searched nor copied: the
+   --  book's own text is, across it.
+   declare
+      use Ada.Strings.Unbounded;
+      function Has (Text, Part : String) return Boolean is (Ada.Strings.Fixed.Index (Text, Part) /= 0);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>h2::before {content:'Chapter '} "
+        & "p::after {content:' END'} q::before {content:open-quote} q::after {content:close-quote}</style></head>"
+        & "<body><h2>Alpha</h2><p>own text</p><p>say <q>hi</q> now</p></body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 300);
+      Assert (S.Status = OK and then Has (To_String (S.Doc.Visible), "Chapter Alpha")
+              and then Has (To_String (S.Doc.Visible), "own text END"), "generated content is drawn");
+      Assert (Books.Documents.Searchable (S.Doc)'Length = Length (S.Doc.Visible), "searched at Visible's offsets");
+      Assert (not Books.Reader.Find (S, Font, "Chapter") and then not Books.Reader.Find (S, Font, "END"),
+              "generated content is not found");
+      Assert (Books.Reader.Find (S, Font, "Alpha") and then S.Match = Index (S.Doc.Visible, "Alpha") - 1,
+              "the book's text is, where it is drawn");
+      Assert (Books.Reader.Find (S, Font, "own text"), "next to generated content");
+      S.Selection_Start := 0;
+      S.Selection_End := Length (S.Doc.Visible);
+      declare
+         Copied : constant String := Books.Reader.Selected_Text (S);
+      begin
+         Assert (Has (Copied, "Alpha") and then Has (Copied, "own text") and then Has (Copied, "say hi now")
+                 and then not Has (Copied, "Chapter") and then not Has (Copied, "END"),
+                 "generated content is not copied: " & Copied);
+      end;
+      S.Selection_Start := Index (S.Doc.Visible, "Chapter") - 1 + 3;
+      S.Selection_End := Index (S.Doc.Visible, "Alpha") - 1 + 3;
+      Assert (Books.Reader.Selected_Text (S) = "Alp", "a selection from inside it: " & Books.Reader.Selected_Text (S));
+      Books.Reader.Clear_Selection (S);
+      --  Nor taken into a selection across chapters.
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => Ada.Strings.Fixed.Replace_Slice
+           (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='c'/>"),
+         Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>h2::before {content:'Chapter '}</style>"
+           & "</head><body><h2>Alpha</h2></body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 300);
+      S.Selection_Start := 0;
+      S.Selection_End := Length (S.Doc.Visible);
+      Books.Reader.Extend_Across (S, Font, True, Whole => True);
+      Assert (S.Doc.Occurrence = 2 and then S.Completed.Last_Index = 1 and then S.Completed (1).Content = "Alpha",
+              "generated content is not taken across chapters");
+      Books.Reader.Clear_Selection (S);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>h2::before {content:'Chapter '} "
+        & "p::after {content:' END'} q::before {content:open-quote} q::after {content:close-quote}</style></head>"
+        & "<body><h2>Alpha</h2><p>own text</p><p>say <q>hi</q> now</p></body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 300);
+      --  Nor listed, in the background.
+      declare
+         Listed : Books.Reader.Session;
+      begin
+         S.Pending := Books.Reader.List_Matches;
+         S.Query := To_Unbounded_String ("END");
+         Books.Reader.Start_Work (S, Listed);
+         Books.Reader.Process (Listed, Font);
+         Books.Reader.Collect (S, Listed);
+         Assert (S.Matches.Is_Empty, "generated content is not listed");
+         S.Pending := Books.Reader.List_Matches;
+         S.Query := To_Unbounded_String ("own");
+         Books.Reader.Start_Work (S, Listed);
+         Books.Reader.Process (Listed, Font);
+         Books.Reader.Collect (S, Listed);
+         Assert (S.Matches.Last_Index = 1, "the book's text is" & S.Matches.Last_Index'Image);
+      end;
+   end;
    Fixtures.Write (File, Fixtures.Build (Package_XML => Ada.Strings.Fixed.Replace_Slice
      (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='n'/>"),
      Chapter_XML => "<broken>"));

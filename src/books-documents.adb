@@ -12,6 +12,37 @@ package body Books.Documents is
    Inline_URI : constant String := "urn:books:inline";
    EPUB : constant String := "http://www.idpf.org/2007/ops";
 
+   function Searchable (Doc : Chapter) return String is
+      Text : String := To_String (Doc.Visible);
+   begin
+      for G of Doc.Generated loop
+         for I in G.First + 1 .. Natural'Min (G.Limit, Text'Last) loop
+            Text (I) := ASCII.NUL;
+         end loop;
+      end loop;
+      return Text;
+   end Searchable;
+
+   function Own_Text (Doc : Chapter; First, Limit : Natural) return Unbounded_String is
+      Result : Unbounded_String;
+      From : Natural := First;
+      Last : constant Natural := Natural'Min (Limit, Length (Doc.Visible));
+   begin
+      for G of Doc.Generated loop
+         exit when G.First >= Last;
+         if G.Limit > From then
+            if G.First > From then
+               Append (Result, Unbounded_Slice (Doc.Visible, From + 1, G.First));
+            end if;
+            From := G.Limit;
+         end if;
+      end loop;
+      if Last > From then
+         Append (Result, Unbounded_Slice (Doc.Visible, From + 1, Last));
+      end if;
+      return Result;
+   end Own_Text;
+
    function Anchor (Doc : Chapter; Fragment : String) return Natural is
       Key : constant Unbounded_String := To_Unbounded_String (Fragment);
    begin
@@ -132,12 +163,28 @@ package body Books.Documents is
          return Column;
       end Place_Cell;
 
+      --  Whether what is emitted is generated content (Chapter.Generated),
+      --  and whether the space pending is.
+      In_Generated, Pending_Generated : Boolean := False;
+      procedure Put (C : Character; Generated : Boolean := In_Generated) is
+      begin
+         if Generated then
+            if not Result.Generated.Is_Empty and then Result.Generated.Last_Element.Limit = Position then
+               Result.Generated.Reference (Result.Generated.Last_Index).Limit := Position + 1;
+            else
+               Result.Generated.Append (Text_Span'(Position, Position + 1));
+            end if;
+         end if;
+         Append (Result.Visible, C);
+      end Put;
+
       procedure Flush is
       begin
          if Pending /= ASCII.NUL and then Position > 0 and then Element (Result.Visible, Position) /= ASCII.LF then
-            Append (Result.Visible, Pending);
+            Put (Pending, Pending = ' ' and then Pending_Generated);
          end if;
          Pending := ASCII.NUL;
+         Pending_Generated := False;
       end Flush;
 
       procedure Emit (Data : String; Mode : White_Space) is
@@ -146,13 +193,14 @@ package body Books.Documents is
             if Mode /= Preserve and then C in ' ' | ASCII.LF | ASCII.CR | ASCII.HT then
                if Mode = Pre_Line and then C = ASCII.LF then
                   Flush;
-                  Append (Result.Visible, C);
+                  Put (C);
                elsif Pending = ASCII.NUL then
                   Pending := ' ';
+                  Pending_Generated := In_Generated;
                end if;
             else
                Flush;
-               Append (Result.Visible, C);
+               Put (C);
             end if;
          end loop;
       end Emit;
@@ -503,6 +551,9 @@ package body Books.Documents is
             N.Span := Result.Info (Current).Span;
             N.Table_Node := Result.Info (Current).Table_Node;
          end if;
+         N.Generated := (Current /= 0 and then Result.Info (Current).Generated)
+           or else (not E.Is_Text and then To_String (E.Name) in "::before" | "::after");
+         In_Generated := N.Generated;
          N.Suppressed := (Current /= 0 and then Result.Info (Current).Suppressed)
            or else (E.Parent = 1 and then I /= Body_Index)
            or else (not E.Is_Text and then E.URI /= HTML)
@@ -633,7 +684,9 @@ package body Books.Documents is
                      Emit (XML.Get (E, "alt"), Collapse);
                      if N.Reference.Valid then
                         if Position = N.First then
-                           Append (Result.Visible, Character'Val (239) & Character'Val (191) & Character'Val (188));
+                           Put (Character'Val (239));
+                           Put (Character'Val (191));
+                           Put (Character'Val (188));
                         end if;
                         Pending := ASCII.LF;
                      end if;
@@ -1249,6 +1302,7 @@ package body Books.Documents is
          use type Limits.Size;
          Bytes : Limits.Size := Limits.Size (Result.Tree.Capacity) * (XML.Element'Size / 8)
            + Limits.Size (Result.Info.Capacity) * (Node'Size / 8)
+           + Limits.Size (Result.Generated.Capacity) * (Text_Span'Size / 8)
            + Limits.Size (Length (Result.Visible)) + Limits.Size (Result.IDs.Length) * 64;
       begin
          for E of Result.Tree loop

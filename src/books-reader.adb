@@ -559,7 +559,7 @@ package body Books.Reader is
                return;
             end if;
             Parts.Append (Segment'(Locations.Capture (S.Doc, A), Locations.Capture (S.Doc, B, Types.Before),
-                                   Unbounded_Slice (S.Doc.Visible, A + 1, B)));
+                                   Documents.Own_Text (S.Doc, A, B)));
          end;
       end if;
       Go (S, Font, (Target => (Types.Occurrence_ID (Next), (if Forward then 0 else Natural'Last)),
@@ -703,7 +703,7 @@ package body Books.Reader is
         S.Completed.First_Element.First.Spine > S.Doc.Occurrence;
    begin
       if Reverse_Direction then
-         Value := Unbounded_Slice (S.Doc.Visible, S.Selection_Start + 1, S.Selection_End);
+         Value := Documents.Own_Text (S.Doc, S.Selection_Start, S.Selection_End);
          for Part of reverse S.Completed loop
             Append (Value, ASCII.LF);
             Append (Value, Part.Content);
@@ -713,7 +713,7 @@ package body Books.Reader is
             Append (Value, Part.Content);
             Append (Value, ASCII.LF);
          end loop;
-         Append (Value, Unbounded_Slice (S.Doc.Visible, S.Selection_Start + 1, S.Selection_End));
+         Append (Value, Documents.Own_Text (S.Doc, S.Selection_Start, S.Selection_End));
       end if;
       return To_String (Value);
    end Selected_Text;
@@ -751,7 +751,7 @@ package body Books.Reader is
       if Query = "" then
          return Show ((0, 0), S.Doc.Occurrence);
       end if;
-      Search.Scan (To_String (S.Doc.Visible), Query, (if Reverse_Order then S.Match else S.Match_End),
+      Search.Scan (Documents.Searchable (S.Doc), Query, (if Reverse_Order then S.Match else S.Match_End),
                    Reverse_Order, S.Stop, Hit, Fallback, S.Notice, S.Search_Settings);
       if S.Notice /= OK then
          return False;
@@ -765,7 +765,7 @@ package body Books.Reader is
             if S.Notice /= OK then
                return False;
             end if;
-            Search.Scan (To_String (Candidate.Visible), Query, (if Reverse_Order then Natural'Last else 0),
+            Search.Scan (Documents.Searchable (Candidate), Query, (if Reverse_Order then Natural'Last else 0),
                          Reverse_Order, S.Stop, Hit, Unused, S.Notice, S.Search_Settings);
             if S.Notice /= OK then
                return False;
@@ -809,11 +809,12 @@ package body Books.Reader is
             if C.ID = S.Doc.Occurrence then
                Doc.Occurrence := C.ID;
                Doc.Visible := S.Doc.Visible;
+               Doc.Generated := S.Doc.Generated;
             else
                Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Doc, S.Notice, S.Options);
                exit when S.Notice /= OK;
             end if;
-            Search.Scan (To_String (Doc.Visible), To_String (S.Query), 0, False, S.Stop, Hit, Other,
+            Search.Scan (Documents.Searchable (Doc), To_String (S.Query), 0, False, S.Stop, Hit, Other,
                          S.Notice, S.Search_Settings, Record_Hit'Access);
             exit when S.Notice /= OK;
          end if;
@@ -1077,6 +1078,7 @@ package body Books.Reader is
       Candidate.Options := S.Options;
       Candidate.Doc.Occurrence := S.Doc.Occurrence;
       Candidate.Doc.Visible := S.Doc.Visible;
+      Candidate.Doc.Generated := S.Doc.Generated;
       Candidate.Flow.Pages := S.Flow.Pages;
       Candidate.Height := S.Height;
       Candidate.Target_Width := S.Target_Width;
