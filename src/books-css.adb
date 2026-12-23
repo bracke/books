@@ -727,7 +727,9 @@ package body Books.CSS is
                C.Lines (Side_Of (K)) := True;
                C.Kinds (Side_Of (K)) :=
                  (if S = "dotted" then Styles.Dotted elsif S = "dashed" then Styles.Dashed
-                  elsif S = "double" then Styles.Double else Styles.Solid);
+                  elsif S = "double" then Styles.Double elsif S = "groove" then Styles.Groove
+                  elsif S = "ridge" then Styles.Ridge elsif S = "inset" then Styles.Inset
+                  elsif S = "outset" then Styles.Outset else Styles.Solid);
             else
                raise Invalid;
             end if;

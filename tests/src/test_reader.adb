@@ -756,9 +756,11 @@ begin
    --  four for a box bordered all round, whose top border moves its first row
    --  down by its width.
    declare
+      Dark : Natural := 0;  --  Rectangles in the muted tone of the last call.
       function Edges_Drawn (Style : String; First_Y : out Float) return Natural is
          Count : Natural := 0;
       begin
+         Dark := 0;
          Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
            "<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='" & Style & "'><p>a</p></div>"
            & "</body></html>"));
@@ -771,6 +773,8 @@ begin
             begin
                if Batch.Vertices (I).Color = Guikit.Draw.Border_Color then
                   Count := Count + 1;
+               elsif Batch.Vertices (I).Color = Guikit.Draw.Muted_Text_Color then
+                  Dark := Dark + 1;
                end if;
             end;
          end loop;
@@ -788,7 +792,15 @@ begin
          Double : constant Natural := Edges_Drawn ("border-bottom:4px double", Unused) - None;
          Dashed : constant Natural := Edges_Drawn ("border-bottom:4px dashed", Unused) - None;
          Tinted : constant Natural := Edges_Drawn ("border:4px solid;border-top-color:red", Unused) - None;
+         --  Shaded borders: the light tone is the border color, the dark a muted one.
+         Inset : constant Natural := Edges_Drawn ("border:4px inset", Unused) - None;
+         Inset_Dark : constant Natural := Dark;
+         Groove : constant Natural := Edges_Drawn ("border:4px groove", Unused) - None;
+         Groove_Dark : constant Natural := Dark;
       begin
+         Assert (Inset = 2 * Bottom and then Inset_Dark = 2 * Bottom and then Groove = 4 * Bottom
+                 and then Groove_Dark = 4 * Bottom,
+                 "shaded borders" & Inset'Image & Inset_Dark'Image & Groove'Image & Groove_Dark'Image);
          Assert (Double = 2 * Bottom and then Dashed > 10 * Bottom and then Tinted = 3 * Bottom,
                  "double, dashed and a side's own color" & Double'Image & Dashed'Image & Tinted'Image);
       end;

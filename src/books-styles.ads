@@ -19,8 +19,8 @@ package Books.Styles is
    type Sides is array (Side) of Boolean;
    type Case_Transform is (No_Transform, Uppercase, Lowercase, Capitalize);
    type Caps_Kind is (Normal_Caps, Small_Caps, All_Small_Caps);
-   --  How a border side is drawn: groove, ridge, inset and outset as solid.
-   type Line_Kind is (Solid, Dotted, Dashed, Double);
+   --  How a border side is drawn.
+   type Line_Kind is (Solid, Dotted, Dashed, Double, Groove, Ridge, Inset, Outset);
    type Side_Kinds is array (Side) of Line_Kind;
    type Side_Inks is array (Side) of Ada.Strings.Unbounded.Unbounded_String;
    type Computed is record

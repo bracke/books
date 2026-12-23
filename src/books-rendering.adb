@@ -258,16 +258,47 @@ package body Books.Rendering is
          --  One border side, H high and W wide, drawn as its style asks:
          --  dots and dashes along its length, a double line as two thirds
          --  of it with a gap between, at most 512 pieces, else solid.
-         procedure Stroke (X, Y, W, H : Integer; Kind : Styles.Line_Kind; Across : Boolean; Ink : Render_Color) is
-            use type Styles.Line_Kind;
+         --  Groove, ridge, inset and outset shade it in the side's color
+         --  (the dark tone) and its tint (the light one): inset darkens the
+         --  top and left, outset the bottom and right, groove and ridge
+         --  split each side into an outer and inner half of opposite tones.
+         procedure Stroke (X, Y, W, H : Integer; Style : Styles.Computed; Side : Styles.Side) is
+            use type Styles.Line_Kind, Styles.Side;
+            Kind : constant Styles.Line_Kind := Style.Kinds (Side);
+            Value : Unbounded_String renames Style.Inks (Side);
+            Across : constant Boolean := Side in Styles.Top | Styles.Bottom;
+            Far : constant Boolean := Side in Styles.Right | Styles.Bottom;
+            Ink : constant Render_Color := Colors.Resolve (Value, V.Theme, Border_Color);
+            Dark : constant Render_Color := (if Ink = Border_Color then Muted_Text_Color else Ink);
+            Light : constant Render_Color :=
+              (if Ink = Border_Color then Border_Color else Colors.Resolve (Value, V.Theme, Border_Color, True));
             Thick : constant Positive := Positive'Max (1, (if Across then H else W));
             Long : constant Integer := (if Across then W else H);
             Piece : constant Positive := (if Kind = Styles.Dashed then 3 * Thick else Thick);
             Step : constant Positive := Piece + (if Kind = Styles.Dashed then 2 * Thick else Thick);
             P : Integer := 0;
+            --  The outer or inner half of the side.
+            procedure Half (Outer : Boolean; Color : Render_Color) is
+               Size : constant Natural := (if Outer then Thick / 2 else Thick - Thick / 2);
+               Offset : constant Natural := (if Outer = Far then Thick - Size else 0);
+            begin
+               if Size > 0 then
+                  if Across then
+                     Fill (X, Y + Offset, W, Size, Color);
+                  else
+                     Fill (X + Offset, Y, Size, H, Color);
+                  end if;
+               end if;
+            end Half;
          begin
             if W <= 0 or else H <= 0 then
                return;
+            elsif Kind in Styles.Inset | Styles.Outset then
+               Fill (X, Y, W, H, (if (Kind = Styles.Inset) /= Far then Dark else Light));
+            elsif Kind in Styles.Groove | Styles.Ridge then
+               --  Groove: the top and left outer halves dark, the bottom and right outer halves light.
+               Half (True, (if (Kind = Styles.Groove) /= Far then Dark else Light));
+               Half (False, (if (Kind = Styles.Groove) /= Far then Light else Dark));
             elsif Kind = Styles.Double and then Thick >= 3 then
                declare
                   Band : constant Positive := (Thick + 1) / 3;
@@ -307,8 +338,6 @@ package body Books.Rendering is
             Edge_Right : constant Natural := Natural (Style.Border.Right);
             Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
             Edge_Left : constant Natural := Natural (Style.Border.Left);
-            function Ink (S : Styles.Side) return Render_Color is
-              (Colors.Resolve (Style.Inks (S), V.Theme, Border_Color));
          begin
             --  Block boxes are drawn whole from the layout's decorations.
             if Style.Display /= Styles.Block_Box and then Length (Style.Background) > 0 then
@@ -325,16 +354,16 @@ package body Books.Rendering is
               and then X >= L + Edge_Left and then X + W + Edge_Right <= L + Width (V)
             then
                if First and then Edge_Left > 0 then
-                  Stroke (X - Edge_Left, A, Edge_Left, B - A, Style.Kinds (Styles.Left), False, Ink (Styles.Left));
+                  Stroke (X - Edge_Left, A, Edge_Left, B - A, Style, Styles.Left);
                end if;
                if Row.Limit >= N.Limit and then Edge_Right > 0 then
-                  Stroke (X + W, A, Edge_Right, B - A, Style.Kinds (Styles.Right), False, Ink (Styles.Right));
+                  Stroke (X + W, A, Edge_Right, B - A, Style, Styles.Right);
                end if;
                if Edge_Top > 0 and then A = Y then
-                  Stroke (X, A, W, Edge_Top, Style.Kinds (Styles.Top), True, Ink (Styles.Top));
+                  Stroke (X, A, W, Edge_Top, Style, Styles.Top);
                end if;
                if Edge_Bottom > 0 and then B = Y + Integer (Row.Height) then
-                  Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style.Kinds (Styles.Bottom), True, Ink (Styles.Bottom));
+                  Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style, Styles.Bottom);
                end if;
             end if;
             if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0
@@ -389,8 +418,6 @@ package body Books.Rendering is
                      Edge_Right : constant Natural := Natural (Style.Border.Right);
                      Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
                      Edge_Left : constant Natural := Natural (Style.Border.Left);
-                     function Ink (S : Styles.Side) return Render_Color is
-                       (Colors.Resolve (Style.Inks (S), V.Theme, Border_Color));
                   begin
                      while Hi > Lo and then Flow.Rows (Hi).Page > Number loop
                         Hi := Hi - 1;
@@ -420,20 +447,17 @@ package body Books.Rendering is
                               end if;
                               if W > Edge_Left + Edge_Right then
                                  if Edge_Left > 0 then
-                                    Stroke (X, A, Edge_Left, B - A, Style.Kinds (Styles.Left), False,
-                                            Ink (Styles.Left));
+                                    Stroke (X, A, Edge_Left, B - A, Style, Styles.Left);
                                  end if;
                                  if Edge_Right > 0 then
-                                    Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style.Kinds (Styles.Right),
-                                            False, Ink (Styles.Right));
+                                    Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style, Styles.Right);
                                  end if;
                                  --  The top on the box's first page, the bottom on its last.
                                  if Edge_Top > 0 and then Lo = D.First_Row and then A = Y0 then
-                                    Stroke (X, A, W, Edge_Top, Style.Kinds (Styles.Top), True, Ink (Styles.Top));
+                                    Stroke (X, A, W, Edge_Top, Style, Styles.Top);
                                  end if;
                                  if Edge_Bottom > 0 and then Hi = D.Last_Row and then B = Y1 then
-                                    Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style.Kinds (Styles.Bottom), True,
-                                            Ink (Styles.Bottom));
+                                    Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style, Styles.Bottom);
                                  end if;
                               end if;
                            end if;
