@@ -131,6 +131,63 @@ begin
       Assert (C.Size = 16.0 and then C.Margin.Bottom = 4.0 and then C.Padding.Top = 0.0 and then C.Weight = 700
               and then C.Foreground = "blue" and then C.Width = 12.0 and then C.Flow = RTL, "CSS global values");
    end;
+   --  Selectors 4 structure, attribute operators, namespaces, escapes,
+   --  media query and @supports grammars.
+   Read (Prefix & "<head><style>@charset 'utf-8'; @namespace epub 'http://www.idpf.org/2007/ops';"
+         & "li:first-child {margin-top:1px} li:last-child {margin-bottom:2px} li:nth-child(2n+1) {padding-top:3px}"
+         & "li:nth-last-child( 2 ) {padding-bottom:4px} li:only-child {width:5px} li:hover {text-indent:40px}"
+         & "p:first-of-type {margin-left:6px} p:last-of-type {margin-right:7px} span:only-of-type {width:8px}"
+         & "p:nth-of-type(even) {padding-left:9px} p:nth-last-of-type(1) {padding-right:10px}"
+         & "div:empty {height:11px} p:not(.x, #q) {text-indent:12px} :is(h1, h2).t {font-size:30px}"
+         & "h3 {font-size:25px} :where(#w2) {font-size:20px} p::before {display:none}"
+         & "[data-a~='b'] {line-height:2} [data-c='X' i] {font-style:italic} [href^=http] {margin-left:31px}"
+         & "[href$='.pdf'] {margin-right:32px} [href*=mid] {padding-left:33px}"
+         & "[epub|type~=noteref] {padding-right:34px} [type] {padding-top:35px} .a\:b {color:red}"
+         & ":lang(de) {font-style:italic} #\31 23 {width:36px}"
+         & "@media screen and (min-width: 30em), print {#m1 {width:13px}} @media not print {#m2 {width:14px}}"
+         & "@media (width >= 400px) {#m3 {width:15px}} @media (400px &lt;= width &lt;= 600px) {#m4 {width:16px}}"
+         & "@media only screen and (max-width: 100px) {#m5 {width:17px}}"
+         & "@media screen and (orientation: portrait) {#m6 {width:18px}}"
+         & "@media screen (min-width:1px) {#m7 {width:19px}}"
+         & "@supports (display: block) and (not (display: grid)) {#s1 {width:20px}}"
+         & "@supports (display: grid) {#s2 {width:21px}}"
+         & "@supports selector(li:nth-child(2)) or (bogus: 1) {#s3 {width:22px}}"
+         & "@supports not selector(p::before) {#s4 {width:23px}}"
+         & "</style></head><body><ul><li id='l1'>1</li><li id='l2'>2</li><li id='l3'>3</li></ul>"
+         & "<ol><li id='lo'>only</li></ol><section><p id='p1'>a</p><span id='sp'>s</span>"
+         & "<p id='p2' class='x'>b</p><p id='p3'>c</p><div id='e'></div><div id='ne'> </div></section>"
+         & "<h1 class='t' id='h1'>h</h1><h2 class='t' id='w'>w</h2><h3 id='w2'>w2</h3>"
+         & "<div><p id='q' data-a='a b c' data-c='x'>q</p></div>"
+         & "<a id='l' href='http://mid/f.pdf' e:type='noteref'>n</a>"
+         & "<p id='c' class='a:b' xml:lang='de-AT'>de</p><p id='123'>n</p><p id='m1'>1</p><p id='m2'>2</p>"
+         & "<p id='m3'>3</p><p id='m4'>4</p><p id='m5'>5</p><p id='m6'>6</p><p id='m7'>7</p><p id='s1'>1</p>"
+         & "<p id='s2'>2</p><p id='s3'>3</p><p id='s4'>4</p></body></html>");
+   Assert (Item ("l1").Style.Margin.Top = 1.0 and then Item ("l1").Style.Padding.Top = 3.0
+           and then Item ("l1").Style.Margin.Bottom = 0.0 and then Item ("l2").Style.Padding.Bottom = 4.0
+           and then Item ("l2").Style.Padding.Top = 0.0 and then Item ("l3").Style.Margin.Bottom = 2.0
+           and then Item ("l3").Style.Padding.Top = 3.0 and then Item ("l1").Style.Width = 0.0
+           and then Item ("lo").Style.Width = 5.0 and then Item ("lo").Style.Indent = 0.0, "child positions");
+   Assert (Item ("p1").Style.Margin.Left = 6.0 and then Item ("p2").Style.Margin.Left = 0.0
+           and then Item ("p2").Style.Padding.Left = 9.0 and then Item ("p3").Style.Margin.Right = 7.0
+           and then Item ("p3").Style.Padding.Right = 10.0 and then Item ("p1").Style.Padding.Right = 0.0
+           and then Item ("sp").Style.Width = 8.0, "type positions");
+   Assert (Item ("e").Style.Height = 11.0 and then Item ("ne").Style.Height = 0.0, ":empty");
+   Assert (Item ("p1").Style.Indent = 12.0 and then Item ("p2").Style.Indent = 0.0
+           and then Item ("q").Style.Indent = 0.0, ":not");
+   Assert (Item ("h1").Style.Size = 30.0 and then Item ("w").Style.Size = 30.0 and then Item ("w2").Style.Size = 25.0,
+           ":is weighs its argument, :where nothing " & Item ("w2").Style.Size'Image);
+   Assert (Item ("q").Style.Leading = 2.0 and then Item ("q").Style.Italic, "token and case-folded attributes");
+   Assert (Item ("l").Style.Margin.Left = 31.0 and then Item ("l").Style.Margin.Right = 32.0
+           and then Item ("l").Style.Padding.Left = 33.0 and then Item ("l").Style.Padding.Right = 34.0
+           and then Item ("l").Style.Padding.Top = 0.0, "attribute operators and namespaces");
+   Assert (Item ("c").Style.Foreground = "red" and then Item ("c").Style.Italic
+           and then Item ("123").Style.Width = 36.0, "escaped syntax characters and :lang");
+   Assert (Item ("m1").Style.Width = 13.0 and then Item ("m2").Style.Width = 14.0
+           and then Item ("m3").Style.Width = 15.0 and then Item ("m4").Style.Width = 0.0
+           and then Item ("m5").Style.Width = 0.0 and then Item ("m6").Style.Width = 0.0
+           and then Item ("m7").Style.Width = 0.0, "media queries");
+   Assert (Item ("s1").Style.Width = 20.0 and then Item ("s2").Style.Width = 0.0
+           and then Item ("s3").Style.Width = 22.0 and then Item ("s4").Style.Width = 23.0, "@supports");
    Read ("<html/>", Invalid_XML);
    Read (Prefix & "<body/><body/></html>", Invalid_XML);
    Read (Prefix & "<body><figure xml:lang='da' id='fig'><img src='local'/></figure><hr id='rule'/>"

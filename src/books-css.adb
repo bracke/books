@@ -1,6 +1,8 @@
 with Books.Limits;
 with Ada.Characters.Handling;
+with Ada.Containers.Indefinite_Hashed_Maps;
 with Ada.Containers.Vectors;
+with Ada.Strings.Hash;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Books.URIs;
@@ -34,11 +36,40 @@ package body Books.CSS is
       Important : Boolean;
    end record;
    package Declarations is new Ada.Containers.Vectors (Positive, Declaration);
+   --  A selector is parsed once into compounds of simple selectors.
+   type Simple_Kind is (Element_Sel, Id_Sel, Class_Sel, Attribute_Sel, Pseudo_Sel, Not_Sel, Is_Sel);
+   type Pseudo_Kind is (First_Child, Last_Child, Only_Child, Nth_Child, Nth_Last_Child, First_Of_Type,
+                        Last_Of_Type, Only_Of_Type, Nth_Of_Type, Nth_Last_Of_Type, Empty, Root, Link, Lang,
+                        Dynamic);
+   type Simple is record
+      Kind : Simple_Kind := Element_Sel;
+      Pseudo : Pseudo_Kind := Root;
+      Name, Value, URI : Unbounded_String;
+      --  Element and attribute namespaces: any, or exactly URI.
+      Any_Namespace : Boolean := True;
+      --  Attribute operator: ' ' presence, '=', '~', '|', '^', '$' or '*'.
+      Op : Character := ' ';
+      Fold : Boolean := False;
+      --  An+B of the nth pseudo-classes.
+      A, B : Integer := 0;
+      --  Arguments of :not and :is, a range of Lists.
+      First, Last : Natural := 0;
+   end record;
+   package Simples is new Ada.Containers.Vectors (Positive, Simple);
+   type Compound_Range is record
+      First, Last : Natural := 0;
+   end record;
+   package Compounds is new Ada.Containers.Vectors (Positive, Compound_Range);
+   package Indexes is new Ada.Containers.Vectors (Positive, Positive);
    type Compound is record
-      Selector : Unbounded_String;
+      Index : Positive;
       Relation : Character;
    end record;
    package Parts is new Ada.Containers.Vectors (Positive, Compound);
+   type Prefix is record
+      Name, URI : Unbounded_String;
+   end record;
+   package Prefixes is new Ada.Containers.Vectors (Positive, Prefix);
    type Rule is record
       Chain : Parts.Vector;
       Specificity, Block : Natural := 0;
@@ -51,8 +82,9 @@ package body Books.CSS is
    end record;
    type Winners is array (Property) of Choice;
 
-   --  Remove comments outside strings. Only decode escapes that cannot
-   --  introduce delimiters into the subsequent selector and rule scans.
+   --  Remove comments outside strings. Decode escapes that cannot introduce
+   --  delimiters into the subsequent selector and rule scans; leave any other
+   --  as a backslash and its character.
    function Clean (S : String) return String is
       I : Positive := S'First;
       Quote : Character := ASCII.NUL;
@@ -85,12 +117,16 @@ package body Books.CSS is
                   Point := Character'Pos (S (I));
                   I := I + 1;
                end if;
-               if Point in 128 .. 16#10FFFF# and then Point not in 16#D800# .. 16#DFFF# then
+               if Point = 0 or else Point > 16#10FFFF# or else Point in 16#D800# .. 16#DFFF# then
+                  Append (Value, Guikit.Utf8.Encode (16#FFFD#));
+               elsif Point >= 128 then
                   Append (Value, Guikit.Utf8.Encode (Point));
-               elsif Point < 128 and then Character'Val (Point) in '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '-' | '_' then
+               elsif Character'Val (Point) in '0' .. '9' | 'a' .. 'z' | 'A' .. 'Z' | '-' | '_' then
                   Append (Value, Character'Val (Point));
                else
-                  Append (Value, S (Start .. I - 1));
+                  --  A character that would be syntax stays escaped, as a
+                  --  backslash and itself, for Unescape to take literally.
+                  Append (Value, '\' & Character'Val (Point));
                end if;
             end;
          else
@@ -122,6 +158,84 @@ package body Books.CSS is
    function Unquote (S : String) return String is
      (if S'Length >= 2 and then S (S'First) in '"' | ''' and then S (S'First) = S (S'Last)
       then S (S'First + 1 .. S'Last - 1) else S);
+
+   --  Take every backslash's next character literally, as Clean left them.
+   function Unescape (S : String) return String is
+      Value : Unbounded_String;
+      I : Positive := S'First;
+   begin
+      while I <= S'Last loop
+         if S (I) = '\' and then I < S'Last then
+            I := I + 1;
+         end if;
+         Append (Value, S (I));
+         I := I + 1;
+      end loop;
+      return To_String (Value);
+   end Unescape;
+
+   --  The position after the identifier at From: letters, digits, '-', '_',
+   --  non-ASCII and escaped characters.
+   function Name_End (S : String; From : Positive) return Positive is
+      I : Positive := From;
+   begin
+      while I <= S'Last loop
+         if S (I) = '\' and then I < S'Last then
+            I := I + 2;
+         elsif S (I) in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_' or else Character'Pos (S (I)) >= 128 then
+            I := I + 1;
+         else
+            exit;
+         end if;
+      end loop;
+      return I;
+   end Name_End;
+
+   --  An+B: odd, even, B, An, An+B and -n+B, spaces around the sign allowed.
+   procedure Nth (Raw : String; A, B : out Integer) is
+      S : Unbounded_String;
+   begin
+      for C of Lower (Raw) loop
+         if C not in Space then
+            Append (S, C);
+         end if;
+      end loop;
+      declare
+         T : constant String := To_String (S);
+         N : constant Natural := Fixed.Index (T, "n");
+      begin
+         if T = "odd" then
+            A := 2;
+            B := 1;
+         elsif T = "even" then
+            A := 2;
+            B := 0;
+         elsif N = 0 then
+            A := 0;
+            B := Integer'Value (T);
+         else
+            declare
+               Head : constant String := T (T'First .. N - 1);
+               Tail : constant String := T (N + 1 .. T'Last);
+            begin
+               A := (if Head in "" | "+" then 1 elsif Head = "-" then -1 else Integer'Value (Head));
+               if Tail /= "" and then Tail (Tail'First) not in '+' | '-' then
+                  raise Invalid;
+               end if;
+               B := (if Tail = "" then 0 else Integer'Value (Tail));
+            end;
+         end if;
+      end;
+      if abs A > 100_000 or else abs B > 100_000 then
+         raise Invalid;
+      end if;
+   exception
+      when Constraint_Error => raise Invalid;
+   end Nth;
+
+   --  Whether Position is A * n + B for some n >= 0.
+   function Is_Nth (A, B : Integer; Position : Positive) return Boolean is
+     (if A = 0 then Position = B else (Position - B) mod A = 0 and then (Position - B) / A >= 0);
 
    --  Ignore punctuation inside strings, attribute selectors, functions and nested groups.
    function Find (S : String; From : Positive; Delimiters : String) return Positive is
@@ -319,7 +433,7 @@ package body Books.CSS is
       end if;
       case K is
          when Font_Size => C.Size := Length (S, Parent.Size, Base, Parent.Size);
-         when Font_Family => C.Family := U (Unquote (Trim (S (S'First .. Find (S, S'First, ",") - 1))));
+         when Font_Family => C.Family := U (Unescape (Unquote (Trim (S (S'First .. Find (S, S'First, ",") - 1)))));
          when Weight =>
             if S in "bold" | "bolder" then
                C.Weight := 700;
@@ -397,7 +511,14 @@ package body Books.CSS is
    is
       Data : Blocks.Vector;
       Selectors : Rules.Vector;
-      Previous, Last_Child : array (1 .. Tree.Last_Index) of Natural := [others => 0];
+      --  Each element's previous sibling element, its position among its
+      --  parent's elements and among theirs of its name, and their counts.
+      type Counts is array (1 .. Tree.Last_Index) of Natural;
+      Previous, Position, Siblings, Type_Position, Type_Siblings : Counts := [others => 0];
+      Pool : Simples.Vector;
+      Pieces : Compounds.Vector;
+      Lists : Indexes.Vector;
+      Spaces_Of : Prefixes.Vector;
       Budget : Natural := 4_000_000;
       Bytes_Left : Natural := Max_Sheet;
       Imports_Left : Natural := 32;
@@ -489,11 +610,249 @@ package body Books.CSS is
          return List;
       end Parse_List;
 
+      function Namespace_Of (Name : String) return Unbounded_String is
+      begin
+         for P of Spaces_Of loop
+            if P.Name = Name then
+               return P.URI;
+            end if;
+         end loop;
+         raise Invalid;
+      end Namespace_Of;
+
+      --  Parse a compound selector into Pool and Pieces; return its piece.
+      function Compound_Of (S : String; Depth : Natural; Weight : out Natural) return Positive is
+         Local : Simples.Vector;
+         I : Positive := S'First;
+
+         --  Read '*' or an identifier at I.
+         function Word return String is
+            J : Positive;
+         begin
+            if I <= S'Last and then S (I) = '*' then
+               I := I + 1;
+               return "*";
+            end if;
+            J := Name_End (S, I);
+            if J = I then
+               raise Invalid;
+            end if;
+            return Result : constant String := Unescape (S (I .. J - 1)) do
+               I := J;
+            end return;
+         end Word;
+
+         --  A qualified name, prefix|name, *|name or |name, at I.
+         procedure Qualified (Item : in out Simple) is
+            First : constant String := (if I <= S'Last and then S (I) = '|' then "" else Word);
+         begin
+            if I <= S'Last and then S (I) = '|' and then (I = S'Last or else S (I + 1) /= '=') then
+               I := I + 1;
+               Item.Name := U (Word);
+               Item.Any_Namespace := First = "*";
+               Item.URI := (if First in "" | "*" then Null_Unbounded_String else Namespace_Of (First));
+            elsif First = "" then
+               raise Invalid;
+            else
+               Item.Name := U (First);
+            end if;
+         end Qualified;
+
+         procedure Skip (Limit : Positive) is
+         begin
+            while I < Limit and then S (I) in Space loop
+               I := I + 1;
+            end loop;
+         end Skip;
+
+         --  [name], [name op value] and [name op value i], I after '['.
+         procedure Attribute (Item : in out Simple) is
+            Close : constant Positive := Find (S, I, "]");
+         begin
+            if Close > S'Last then
+               raise Invalid;
+            end if;
+            Skip (Close);
+            Item.Kind := Attribute_Sel;
+            Item.Any_Namespace := False;
+            Qualified (Item);
+            Skip (Close);
+            if I < Close then
+               if S (I) = '=' then
+                  Item.Op := '=';
+                  I := I + 1;
+               elsif I + 1 < Close and then S (I) in '~' | '|' | '^' | '$' | '*' and then S (I + 1) = '=' then
+                  Item.Op := S (I);
+                  I := I + 2;
+               else
+                  raise Invalid;
+               end if;
+               declare
+                  Rest : constant String := Trim (S (I .. Close - 1));
+                  Gap : constant Positive := (if Rest = "" then 1 else Find (Rest, Rest'First, " " & ASCII.HT));
+                  Raw : constant String := (if Gap <= Rest'Last then Trim (Rest (Rest'First .. Gap - 1)) else Rest);
+                  Flag : constant String := (if Gap <= Rest'Last then Lower (Trim (Rest (Gap .. Rest'Last))) else "");
+               begin
+                  if Raw = "" or else Flag not in "" | "i" | "s"
+                    or else (Raw (Raw'First) not in '"' | ''' and then Name_End (Raw, Raw'First) <= Raw'Last)
+                  then
+                     raise Invalid;
+                  end if;
+                  Item.Fold := Flag = "i";
+                  Item.Value := U (Unescape (Unquote (Raw)));
+               end;
+            end if;
+            I := Close + 1;
+         end Attribute;
+
+         --  A pseudo-class, I after ':'.
+         procedure Pseudo_Class (Item : in out Simple) is
+            Name : constant String := Lower (Word);
+            Argument : Unbounded_String;
+            Has_Argument : constant Boolean := I <= S'Last and then S (I) = '(';
+         begin
+            if Has_Argument then
+               declare
+                  Close : constant Positive := Find (S, I + 1, ")");
+               begin
+                  if Close > S'Last then
+                     raise Invalid;
+                  end if;
+                  Argument := U (Trim (S (I + 1 .. Close - 1)));
+                  I := Close + 1;
+               end;
+            end if;
+            Item.Kind := Pseudo_Sel;
+            Weight := Weight + 300;
+            if Has_Argument and then Name in "not" | "is" | "where" | "matches" | "any" then
+               Item.Kind := (if Name = "not" then Not_Sel else Is_Sel);
+               declare
+                  Text : constant String := To_String (Argument);
+                  Start : Positive := Text'First;
+                  Stop_At : Positive;
+                  Inner, Most : Natural := 0;
+                  Chosen : Indexes.Vector;
+               begin
+                  if Text = "" then
+                     raise Invalid;
+                  end if;
+                  while Start <= Text'Last loop
+                     Stop_At := Find (Text, Start, ",");
+                     declare
+                        Part : constant String := Trim (Text (Start .. Stop_At - 1));
+                     begin
+                        --  Only compounds: a combinator is not supported here.
+                        if Part = "" or else Find (Part, Part'First, " >+~" & ASCII.HT) <= Part'Last then
+                           raise Invalid;
+                        end if;
+                        Chosen.Append (Compound_Of (Part, Depth + 1, Inner));
+                        Most := Natural'Max (Most, Inner);
+                     end;
+                     Start := Stop_At + 1;
+                  end loop;
+                  Item.First := Lists.Last_Index + 1;
+                  Lists.Append_Vector (Chosen);
+                  Item.Last := Lists.Last_Index;
+                  --  :is and :not weigh their heaviest argument, :where nothing.
+                  Weight := Weight - 300 + (if Name = "where" then 0 else Most);
+               end;
+            elsif Has_Argument and then Name in "nth-child" | "nth-last-child" | "nth-of-type" | "nth-last-of-type"
+            then
+               Item.Pseudo := (if Name = "nth-child" then Nth_Child elsif Name = "nth-last-child" then Nth_Last_Child
+                               elsif Name = "nth-of-type" then Nth_Of_Type else Nth_Last_Of_Type);
+               Nth (To_String (Argument), Item.A, Item.B);
+            elsif Has_Argument and then Name = "lang" and then Length (Argument) > 0 then
+               Item.Pseudo := Lang;
+               Item.Value := U (Lower (Unescape (Unquote (To_String (Argument)))));
+            elsif Has_Argument then
+               raise Invalid;
+            elsif Name = "first-child" then
+               Item.Pseudo := First_Child;
+            elsif Name = "last-child" then
+               Item.Pseudo := Last_Child;
+            elsif Name = "only-child" then
+               Item.Pseudo := Only_Child;
+            elsif Name = "first-of-type" then
+               Item.Pseudo := First_Of_Type;
+            elsif Name = "last-of-type" then
+               Item.Pseudo := Last_Of_Type;
+            elsif Name = "only-of-type" then
+               Item.Pseudo := Only_Of_Type;
+            elsif Name = "empty" then
+               Item.Pseudo := Empty;
+            elsif Name = "root" then
+               Item.Pseudo := Root;
+            elsif Name in "link" | "any-link" then
+               Item.Pseudo := Link;
+            elsif Name in "visited" | "hover" | "active" | "focus" | "focus-within" | "focus-visible" | "target"
+                        | "checked" | "disabled" | "enabled" | "indeterminate"
+            then
+               --  No reader state matches these.
+               Item.Pseudo := Dynamic;
+            else
+               --  Pseudo-elements in the old one-colon syntax among them.
+               raise Invalid;
+            end if;
+         end Pseudo_Class;
+      begin
+         Weight := 0;
+         if S'Length = 0 or else Depth > 4 or else Pool.Last_Index >= 32_768 then
+            raise Invalid;
+         end if;
+         if S (I) in '*' | '|' or else Name_End (S, I) > I then
+            declare
+               Item : Simple;
+            begin
+               Qualified (Item);
+               if Item.Name /= "*" then
+                  Weight := Weight + 1;
+               end if;
+               if Item.Name /= "*" or else not Item.Any_Namespace then
+                  Local.Append (Item);
+               end if;
+            end;
+         end if;
+         while I <= S'Last loop
+            declare
+               Item : Simple;
+               Mark : constant Character := S (I);
+            begin
+               I := I + 1;
+               case Mark is
+                  when '#' | '.' =>
+                     Item.Kind := (if Mark = '#' then Id_Sel else Class_Sel);
+                     Item.Name := U (Word);
+                     Weight := Weight + (if Mark = '#' then 100_000 else 300);
+                  when '[' =>
+                     Attribute (Item);
+                     Weight := Weight + 300;
+                  when ':' =>
+                     if I <= S'Last and then S (I) = ':' then
+                        --  Pseudo-elements generate boxes Books does not draw.
+                        raise Invalid;
+                     end if;
+                     Pseudo_Class (Item);
+                  when others =>
+                     raise Invalid;
+               end case;
+               Local.Append (Item);
+            end;
+         end loop;
+         declare
+            Piece : constant Compound_Range := (Pool.Last_Index + 1, Pool.Last_Index + Local.Last_Index);
+         begin
+            Pool.Append_Vector (Local);
+            Pieces.Append (Piece);
+         end;
+         return Pieces.Last_Index;
+      end Compound_Of;
+
       procedure Selector (S : String) is
          R : Rule;
          I : Positive := S'First;
          J : Positive;
          Op : Character := ' ';
+         Weight : Natural;
       begin
          if S'Length not in 1 .. 256 or else Selectors.Last_Index >= 2_048 then
             raise Invalid;
@@ -504,17 +863,8 @@ package body Books.CSS is
             if J = I or else R.Chain.Last_Index = 16 then
                raise Invalid;
             end if;
-            R.Chain.Append (Compound'(U (S (I .. J - 1)), Op));
-            if S (I) not in '#' | '.' | '[' | ':' | '*' then
-               R.Specificity := R.Specificity + 1;
-            end if;
-            for C of S (I .. J - 1) loop
-               if C = '#' then
-                  R.Specificity := R.Specificity + 100_000;
-               elsif C in '.' | ':' | '[' then
-                  R.Specificity := R.Specificity + 300;
-               end if;
-            end loop;
+            R.Chain.Append (Compound'(Compound_Of (S (I .. J - 1), 0, Weight), Op));
+            R.Specificity := R.Specificity + Weight;
             I := J;
             Op := ' ';
             while I <= S'Last and then S (I) in Space loop
@@ -536,88 +886,109 @@ package body Books.CSS is
          when Invalid => Warn;
       end Selector;
 
-      function Match (E : XML.Element; I : Positive; S : String) return Boolean is
-         A : Positive := S'First;
-         B : Positive;
-         Mark : Character;
+      function Language_Of (I : Positive) return String is
+         XML_Space : constant String := "http://www.w3.org/XML/1998/namespace";
+         J : Natural := I;
       begin
-         Charge (S'Length);
-         while A <= S'Last loop
-            Mark := S (A);
-            if Mark = '[' then
-               B := A + 1;
-               while B <= S'Last and then S (B) /= ']' loop
-                  B := B + 1;
-               end loop;
-               if B > S'Last then
-                  return False;
+         while J /= 0 loop
+            declare
+               Own : constant String := XML.Get (Tree (J), "lang", XML_Space);
+               Value : constant String := (if Own /= "" then Own else XML.Get (Tree (J), "lang"));
+            begin
+               if Value /= "" then
+                  return Lower (Value);
                end if;
-               declare
-                  Part : constant String := Trim (S (A + 1 .. B - 1));
-                  Eq : constant Natural := Fixed.Index (Part, "=");
-                  Name : constant String := (if Eq = 0 then Part else Trim (Part (Part'First .. Eq - 1)));
-               begin
-                  if not (for some F of E.Fields => F.URI = "" and then F.Name = Name) or else
-                    (Eq /= 0 and then XML.Get (E, Name) /= Unquote (Trim (Part (Eq + 1 .. Part'Last))))
-                  then
-                     return False;
-                  end if;
-               end;
-               A := B + 1;
-            else
-               if Mark in '.' | '#' | ':' then
-                  A := A + 1;
-               else
-                  Mark := ' ';
-               end if;
-               B := A;
-               while B <= S'Last and then S (B) not in '.' | '#' | ':' | '[' loop
-                  B := B + 1;
-               end loop;
-               if B = A then
-                  return False;
-               end if;
-               declare
-                  V : constant String := S (A .. B - 1);
-               begin
-                  case Mark is
-                     when '#' =>
-                        if XML.Get (E, "id") /= V then
-                           return False;
-                        end if;
-                     when '.' =>
-                        declare
-                           Class : constant String := XML.Get (E, "class");
-                        begin
-                           Charge (Class'Length);
-                           if not XML.Token (Class, V) then
-                              return False;
-                           end if;
-                        end;
-                     when ':' =>
-                        if not ((V = "first-child" and then Previous (I) = 0 and then E.Parent /= 0)
-                                or else (V = "root" and then I = 1)
-                                or else (V = "link" and then E.Name = "a" and then XML.Get (E, "href") /= ""))
-                        then
-                           return False;
-                        end if;
-                     when others =>
-                        if V /= "*" and then E.Name /= V then
-                           return False;
-                        end if;
-                  end case;
-               end;
-               A := B;
-            end if;
+            end;
+            J := Tree (J).Parent;
          end loop;
-         return True;
-      end Match;
+         return "";
+      end Language_Of;
+
+      --  Whether Have is Want or starts with Want and a hyphen.
+      function Dash_Match (Have, Want : String) return Boolean is
+        (Have = Want or else (Have'Length > Want'Length
+                              and then Have (Have'First .. Have'First + Want'Length) = Want & "-"));
+
+      function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean;
+
+      function Holds (E : XML.Element; I : Positive; Item : Simple) return Boolean is
+         Child : constant Boolean := E.Parent /= 0;
+      begin
+         Charge;
+         case Item.Kind is
+            when Element_Sel =>
+               return (Item.Name = "*" or else E.Name = Item.Name)
+                 and then (Item.Any_Namespace or else E.URI = Item.URI);
+            when Id_Sel =>
+               return XML.Get (E, "id") = Item.Name;
+            when Class_Sel =>
+               declare
+                  Class : constant String := XML.Get (E, "class");
+               begin
+                  Charge (Class'Length);
+                  return XML.Token (Class, To_String (Item.Name));
+               end;
+            when Attribute_Sel =>
+               for F of E.Fields loop
+                  if F.Name = Item.Name and then (Item.Any_Namespace or else F.URI = Item.URI) then
+                     declare
+                        Have : constant String :=
+                          (if Item.Fold then Lower (To_String (F.Value)) else To_String (F.Value));
+                        Want : constant String :=
+                          (if Item.Fold then Lower (To_String (Item.Value)) else To_String (Item.Value));
+                     begin
+                        Charge (Have'Length);
+                        case Item.Op is
+                           when ' ' => return True;
+                           when '=' => return Have = Want;
+                           when '~' =>
+                              return Want /= "" and then Fixed.Index (Want, " ") = 0 and then XML.Token (Have, Want);
+                           when '|' => return Dash_Match (Have, Want);
+                           when '^' =>
+                              return Want /= "" and then Have'Length >= Want'Length
+                                and then Have (Have'First .. Have'First + Want'Length - 1) = Want;
+                           when '$' =>
+                              return Want /= "" and then Have'Length >= Want'Length
+                                and then Have (Have'Last - Want'Length + 1 .. Have'Last) = Want;
+                           when others => return Want /= "" and then Fixed.Index (Have, Want) /= 0;
+                        end case;
+                     end;
+                  end if;
+               end loop;
+               return False;
+            when Not_Sel | Is_Sel =>
+               return (for some L in Item.First .. Item.Last => Match (E, I, Lists (L))) = (Item.Kind = Is_Sel);
+            when Pseudo_Sel =>
+               case Item.Pseudo is
+                  when First_Child => return Child and then Position (I) = 1;
+                  when Last_Child => return Child and then Position (I) = Siblings (I);
+                  when Only_Child => return Child and then Siblings (I) = 1;
+                  when Nth_Child => return Child and then Is_Nth (Item.A, Item.B, Position (I));
+                  when Nth_Last_Child => return Child and then Is_Nth (Item.A, Item.B, Siblings (I) - Position (I) + 1);
+                  when First_Of_Type => return Child and then Type_Position (I) = 1;
+                  when Last_Of_Type => return Child and then Type_Position (I) = Type_Siblings (I);
+                  when Only_Of_Type => return Child and then Type_Siblings (I) = 1;
+                  when Nth_Of_Type => return Child and then Is_Nth (Item.A, Item.B, Type_Position (I));
+                  when Nth_Last_Of_Type =>
+                     return Child and then Is_Nth (Item.A, Item.B, Type_Siblings (I) - Type_Position (I) + 1);
+                  when Empty =>
+                     return (for all J in I + 1 .. E.Last => Tree (J).Is_Text and then Tree (J).Content = "");
+                  when Root => return I = 1;
+                  when Link => return E.Name = "a" and then XML.Get (E, "href") /= "";
+                  when Lang => return Dash_Match (Language_Of (I), To_String (Item.Value));
+                  when Dynamic => return False;
+               end case;
+         end case;
+      end Holds;
+
+      function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean is
+        (for all K in Pieces (Piece).First .. Pieces (Piece).Last => Holds (E, I, Pool (K)));
 
       function Matches (R : Rule; Part : Positive; I : Natural) return Boolean is
          Op : constant Character := R.Chain (Part).Relation;
          J : Natural := I;
       begin
-         if I = 0 or else not Match (Tree (I), I, To_String (R.Chain (Part).Selector)) then
+         if I = 0 or else not Match (Tree (I), I, R.Chain (Part).Index) then
             return False;
          elsif Part = 1 then
             return True;
@@ -633,28 +1004,282 @@ package body Books.CSS is
          return False;
       end Matches;
 
-      function Media (Query : String) return Boolean is
-         S : constant String := Lower (Query);
-         A : constant Natural := Fixed.Index (S, "width:");
+      --  One media feature, the text inside its parentheses. A feature the
+      --  reader cannot know (height, orientation, preferences) is false.
+      function Feature (Raw : String) return Boolean is
+         S : constant String := Trim (Raw);
+         Colon : constant Natural := Fixed.Index (S, ":");
+         --  The viewport in CSS pixels; an em is 16 CSS pixels in queries.
+         Viewport : constant Float := Float (Options.Width) / Options.Scale;
+         function Pixels_Of (V : String) return Float is (Dimension (Trim (V), 16.0, 16.0, Viewport));
+         function Dots_Of (V : String) return Float is
+            T : constant String := Trim (V);
+         begin
+            if T'Length > 4 and then T (T'Last - 3 .. T'Last) = "dppx" then
+               return Float'Value (T (T'First .. T'Last - 4));
+            elsif T'Length > 3 and then T (T'Last - 2 .. T'Last) = "dpi" then
+               return Float'Value (T (T'First .. T'Last - 3)) / 96.0;
+            elsif T'Length > 1 and then T (T'Last) = 'x' then
+               return Float'Value (T (T'First .. T'Last - 1));
+            end if;
+            raise Invalid;
+         end Dots_Of;
+         function Compare (Have : Float; Op : String; Want : Float) return Boolean is
+           (if Op = "<" then Have < Want elsif Op = "<=" then Have <= Want elsif Op = ">" then Have > Want
+            elsif Op = ">=" then Have >= Want elsif Op = "=" then Have = Want else raise Invalid);
       begin
-         if Fixed.Index (S, "print") /= 0 then
-            return False;
-         end if;
-         if A /= 0 then
+         if Colon /= 0 then
             declare
-               B : constant Positive := Find (S, A + 6, ")");
-               --  Media queries compare CSS pixels.
-               W : constant Float := Dimension (S (A + 6 .. B - 1), 16.0, 16.0, Float (Options.Width))
-                 * Options.Scale;
+               Name : constant String := Trim (S (S'First .. Colon - 1));
+               Value : constant String := Trim (S (Colon + 1 .. S'Last));
             begin
-               return (if Fixed.Index (S, "max-width") /= 0 then Float (Options.Width) <= W
-                       else Float (Options.Width) >= W);
+               if Name = "width" then
+                  return Viewport = Pixels_Of (Value);
+               elsif Name = "min-width" then
+                  return Viewport >= Pixels_Of (Value);
+               elsif Name = "max-width" then
+                  return Viewport <= Pixels_Of (Value);
+               elsif Name = "resolution" then
+                  return Options.Scale = Dots_Of (Value);
+               elsif Name = "min-resolution" then
+                  return Options.Scale >= Dots_Of (Value);
+               elsif Name = "max-resolution" then
+                  return Options.Scale <= Dots_Of (Value);
+               elsif Name in "monochrome" | "grid" then
+                  return Value = "0";
+               elsif Name in "color" | "min-color" then
+                  return Natural'Value (Value) <= 8;
+               elsif Name = "max-monochrome" then
+                  return True;
+               end if;
+               return False;
+            end;
+         elsif S = "color" then
+            return True;
+         elsif (for some C of S => C in '<' | '>' | '=') then
+            --  Ranges: width op value, value op width, value op width op value.
+            declare
+               Bounds : array (1 .. 3) of Unbounded_String;
+               Ops : array (1 .. 2) of Unbounded_String;
+               Count : Positive := 1;
+               I : Positive := S'First;
+            begin
+               while I <= S'Last loop
+                  if S (I) in '<' | '>' | '=' then
+                     if Count = 3 then
+                        raise Invalid;
+                     end if;
+                     Ops (Count) := U (if I < S'Last and then S (I + 1) = '=' then S (I .. I + 1) else S (I .. I));
+                     I := I + Length (Ops (Count));
+                     Count := Count + 1;
+                  else
+                     Append (Bounds (Count), S (I));
+                     I := I + 1;
+                  end if;
+               end loop;
+               declare
+                  Left : constant String := Trim (To_String (Bounds (1)));
+                  Middle : constant String := Trim (To_String (Bounds (2)));
+               begin
+                  if Count = 2 and then Left = "width" then
+                     return Compare (Viewport, To_String (Ops (1)), Pixels_Of (Middle));
+                  elsif Count = 2 and then Middle = "width" then
+                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport);
+                  elsif Count = 3 and then Middle = "width" then
+                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport)
+                       and then Compare (Viewport, To_String (Ops (2)), Pixels_Of (To_String (Bounds (3))));
+                  elsif Left in "height" | "aspect-ratio" or else Middle in "height" | "aspect-ratio" then
+                     return False;
+                  end if;
+                  raise Invalid;
+               end;
             end;
          end if;
-         return Trim (S) in "" | "screen" | "all";
+         return False;
       exception
-         when Invalid => return False;
+         when Constraint_Error => raise Invalid;
+      end Feature;
+
+      --  A media query list: true when any of its queries is. A malformed
+      --  query is false, negated or not.
+      function Media (Query : String) return Boolean is
+         S : constant String := Lower (Trim (Query));
+
+         function One (Q : String) return Boolean is
+            I : Positive := Q'First;
+            Negate : Boolean := False;
+            Result : Boolean := True;
+            --  Whether the next item may be a feature without "and".
+            Fresh : Boolean := True;
+            procedure Skip is
+            begin
+               while I <= Q'Last and then Q (I) in Space loop
+                  I := I + 1;
+               end loop;
+            end Skip;
+         begin
+            Skip;
+            if I > Q'Last then
+               raise Invalid;
+            end if;
+            while I <= Q'Last loop
+               if Q (I) = '(' then
+                  declare
+                     Close : constant Positive := Find (Q, I + 1, ")");
+                  begin
+                     if Close > Q'Last or else not Fresh then
+                        raise Invalid;
+                     end if;
+                     Result := Feature (Q (I + 1 .. Close - 1)) and then Result;
+                     I := Close + 1;
+                     Fresh := False;
+                  end;
+               else
+                  declare
+                     J : Positive := I;
+                  begin
+                     while J <= Q'Last and then Q (J) not in Space | '(' loop
+                        J := J + 1;
+                     end loop;
+                     declare
+                        W : constant String := Q (I .. J - 1);
+                     begin
+                        I := J;
+                        if W = "and" and then not Fresh then
+                           Fresh := True;
+                        elsif not Fresh then
+                           raise Invalid;
+                        elsif W = "not" and then not Negate then
+                           Negate := True;
+                        elsif W = "only" then
+                           null;
+                        elsif W in "all" | "screen" then
+                           Fresh := False;
+                        elsif W in "and" | "or" then
+                           raise Invalid;
+                        else
+                           --  print, speech and every other device type.
+                           Result := False;
+                           Fresh := False;
+                        end if;
+                     end;
+                  end;
+               end if;
+               Skip;
+            end loop;
+            if Fresh then
+               raise Invalid;
+            end if;
+            return Result /= Negate;
+         exception
+            when Invalid => return False;
+         end One;
+
+         Start : Positive := S'First;
+         Stop_At : Positive;
+      begin
+         if S = "" then
+            return True;
+         end if;
+         while Start <= S'Last loop
+            Stop_At := Find (S, Start, ",");
+            if One (Trim (S (Start .. Stop_At - 1))) then
+               return True;
+            end if;
+            Start := Stop_At + 1;
+         end loop;
+         return False;
       end Media;
+
+      --  An @supports condition: declarations Books applies, selector() that
+      --  it parses, combined with not, and, or and parentheses.
+      function Supports (Raw : String) return Boolean is
+         Saved : constant Natural := Warnings;
+
+         function Declaration_Holds (D : String) return Boolean is
+            List : constant Declarations.Vector := Parse_List (D);
+            Trial : Computed;
+         begin
+            if Warnings /= Saved or else List.Is_Empty then
+               return False;
+            end if;
+            for Item of List loop
+               Apply (Trial, Trial, Item.Key, To_String (Item.Value), Options);
+            end loop;
+            return True;
+         exception
+            when Invalid => return False;
+         end Declaration_Holds;
+
+         function Condition (C : String) return Boolean;
+
+         --  not T, selector(S) or a parenthesized condition or declaration.
+         function Term (T : String) return Boolean is
+            X : constant String := Trim (T);
+         begin
+            if X'Length > 4 and then X (X'First .. X'First + 3) = "not " then
+               return not Term (X (X'First + 4 .. X'Last));
+            elsif X'Length > 10 and then X (X'First .. X'First + 8) = "selector(" and then X (X'Last) = ')' then
+               begin
+                  declare
+                     Weight : Natural;
+                     --  Parsed only to see that it parses.
+                     Piece : constant Positive := Compound_Of (Trim (X (X'First + 9 .. X'Last - 1)), 0, Weight);
+                     pragma Unreferenced (Piece);
+                  begin
+                     return True;
+                  end;
+               exception
+                  when Invalid => return False;
+               end;
+            elsif X'Length >= 2 and then X (X'First) = '(' and then Find (X, X'First + 1, ")") = X'Last then
+               declare
+                  Inner : constant String := Trim (X (X'First + 1 .. X'Last - 1));
+               begin
+                  if Inner /= "" and then (Inner (Inner'First) = '('
+                    or else (Inner'Length > 4 and then Inner (Inner'First .. Inner'First + 3) = "not "))
+                  then
+                     return Condition (Inner);
+                  end if;
+                  return Declaration_Holds (Inner);
+               end;
+            end if;
+            raise Invalid;
+         end Term;
+
+         --  Terms joined by "and" or by "or", never both unparenthesized.
+         function Condition (C : String) return Boolean is
+            X : constant String := Trim (C);
+            First_End : constant Positive :=
+              (if X'Length > 4 and then X (X'First .. X'First + 3) = "not " then X'Last + 1
+               elsif X /= "" and then X (X'First) = '(' then Find (X, X'First + 1, ")")
+               elsif X'Length > 9 and then X (X'First .. X'First + 8) = "selector(" then Find (X, X'First + 9, ")")
+               else X'Last + 1);
+         begin
+            if First_End >= X'Last then
+               return Term (X);
+            end if;
+            declare
+               Rest : constant String := Trim (X (First_End + 1 .. X'Last));
+               Left : constant Boolean := Term (X (X'First .. First_End));
+            begin
+               if Rest'Length > 4 and then Rest (Rest'First .. Rest'First + 3) = "and " then
+                  return Condition (Rest (Rest'First + 4 .. Rest'Last)) and then Left;
+               elsif Rest'Length > 3 and then Rest (Rest'First .. Rest'First + 2) = "or " then
+                  return Condition (Rest (Rest'First + 3 .. Rest'Last)) or else Left;
+               end if;
+               raise Invalid;
+            end;
+         end Condition;
+      begin
+         return Result : constant Boolean := Condition (Lower (Raw)) do
+            Warnings := Saved;
+         end return;
+      exception
+         when Invalid =>
+            Warnings := Saved;
+            return False;
+      end Supports;
 
       procedure Font_Face (S, Base : String) is
          Face : Embedded.Descriptor;
@@ -673,7 +1298,7 @@ package body Books.CSS is
                   V : constant String := Trim (S (K + 1 .. J - 1));
                begin
                   if Name = "font-family" then
-                     Face.Family := U (Lower (Unquote (V)));
+                     Face.Family := U (Lower (Unescape (Unquote (V))));
                   elsif Name = "font-weight" then
                      Face.Weight := (if V = "bold" then 700 elsif V = "normal" then 400 else Positive'Value (V));
                   elsif Name = "font-style" then
@@ -681,7 +1306,7 @@ package body Books.CSS is
                   elsif Name = "src" and then V'Length > 5 and then Lower (V (V'First .. V'First + 3)) = "url(" then
                      declare
                         Last : constant Positive := Find (V, V'First + 4, ")");
-                        Ref : constant String := Unquote (Trim (V (V'First + 4 .. Last - 1)));
+                        Ref : constant String := Unescape (Unquote (Trim (V (V'First + 4 .. Last - 1))));
                         Target : constant URIs.Target := URIs.Resolve (Base, Ref);
                      begin
                         if Last <= V'Last and then Target.Valid then
@@ -733,6 +1358,24 @@ package body Books.CSS is
          end;
       end Import;
 
+      --  @namespace prefix "uri" or url(uri). The default namespace changes
+      --  nothing: every element Books styles is XHTML's.
+      procedure Namespace (Rest : String) is
+         Gap : constant Positive := (if Rest = "" then 1 else Find (Rest, Rest'First, " " & ASCII.HT));
+         Name : constant String := (if Gap <= Rest'Last then Rest (Rest'First .. Gap - 1) else "");
+         Ref : constant String := Trim (if Gap <= Rest'Last then Rest (Gap .. Rest'Last) else Rest);
+         Inner : constant String :=
+           (if Ref'Length > 5 and then Lower (Ref (Ref'First .. Ref'First + 3)) = "url(" and then Ref (Ref'Last) = ')'
+            then Trim (Ref (Ref'First + 4 .. Ref'Last - 1)) else Ref);
+      begin
+         if Name /= "" then
+            if Spaces_Of.Last_Index >= 16 then
+               raise Limit;
+            end if;
+            Spaces_Of.Append (Prefix'(U (Unescape (Name)), U (Unescape (Unquote (Inner)))));
+         end if;
+      end Namespace;
+
       procedure Parse (S, Base : String; Depth, Nesting : Natural) is
          I : Positive := S'First;
          J, K, A, B : Positive;
@@ -751,7 +1394,11 @@ package body Books.CSS is
                   return;
                end if;
                if S (J) = ';' then
-                  if J - I > 7 and then S (I .. I + 6) = "@import" then
+                  if J - I > 8 and then Lower (S (I .. I + 7)) = "@charset" then
+                     null;
+                  elsif J - I > 10 and then Lower (S (I .. I + 9)) = "@namespace" then
+                     Namespace (Trim (S (I + 10 .. J - 1)));
+                  elsif J - I > 7 and then S (I .. I + 6) = "@import" then
                      declare
                         Ref : constant String := Trim (S (I + 7 .. J - 1));
                      begin
@@ -778,6 +1425,10 @@ package body Books.CSS is
                         Font_Face (S (J + 1 .. K - 1), Base);
                      elsif J - I >= 6 and then S (I .. I + 5) = "@media" then
                         if Media (S (I + 6 .. J - 1)) then
+                           Parse (S (J + 1 .. K - 1), Base, Depth, Nesting + 1);
+                        end if;
+                     elsif J - I >= 9 and then Lower (S (I .. I + 8)) = "@supports" then
+                        if Supports (S (I + 9 .. J - 1)) then
                            Parse (S (J + 1 .. K - 1), Base, Depth, Nesting + 1);
                         end if;
                      else
@@ -831,10 +1482,6 @@ package body Books.CSS is
             Parent.Size := Float (Options.Base_Size) * Options.Scale;
          else
             Parent := Sheet (E.Parent);
-            if not E.Is_Text then
-               Previous (I) := Last_Child (E.Parent);
-               Last_Child (E.Parent) := I;
-            end if;
          end if;
          C := Defaults (E, Parent);
          if Options.Publisher and then not E.Is_Text then
@@ -890,6 +1537,45 @@ package body Books.CSS is
             end;
          end loop;
       end if;
+      --  Sibling positions, before any rule matches: the structural
+      --  pseudo-classes count the siblings after an element too.
+      declare
+         package Name_Counts is new Ada.Containers.Indefinite_Hashed_Maps (String, Natural, Ada.Strings.Hash, "=");
+         Last_Child, Children : Counts := [others => 0];
+         Of_Type : Name_Counts.Map;
+         function Key (E : XML.Element) return String is
+           (E.Parent'Image & " " & To_String (E.URI) & " " & To_String (E.Name));
+      begin
+         for I in 1 .. Tree.Last_Index loop
+            Charge;
+            declare
+               E : XML.Element renames Tree (I);
+            begin
+               if not E.Is_Text and then E.Parent /= 0 then
+                  declare
+                     Found : constant Name_Counts.Cursor := Of_Type.Find (Key (E));
+                  begin
+                     Previous (I) := Last_Child (E.Parent);
+                     Last_Child (E.Parent) := I;
+                     Children (E.Parent) := Children (E.Parent) + 1;
+                     Position (I) := Children (E.Parent);
+                     if Name_Counts.Has_Element (Found) then
+                        Of_Type.Replace_Element (Found, Name_Counts.Element (Found) + 1);
+                     else
+                        Of_Type.Insert (Key (E), 1);
+                     end if;
+                     Type_Position (I) := Of_Type.Element (Key (E));
+                  end;
+               end if;
+            end;
+         end loop;
+         for I in 1 .. Tree.Last_Index loop
+            if not Tree (I).Is_Text and then Tree (I).Parent /= 0 then
+               Siblings (I) := Children (Tree (I).Parent);
+               Type_Siblings (I) := Of_Type.Element (Key (Tree (I)));
+            end if;
+         end loop;
+      end;
       for I in 1 .. Tree.Last_Index loop
          Charge;
          Style_Node (I);
