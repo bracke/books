@@ -2,7 +2,6 @@ with Books.Limits;
 with Ada.Streams;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
-with Imagelib;
 with Interfaces;
 
 package body Books.Media is
@@ -49,7 +48,8 @@ package body Books.Media is
          Status := Unsupported_Content;
          return;
       end if;
-      Imagelib.Decode (Raw.all, Source, Outcome, Max_Side => Natural'Min (Side, 2_048), Bounds => Bounds);
+      Imagelib.Decode
+        (Raw.all, Source, Outcome, Result.Links, Max_Side => Natural'Min (Side, 2_048), Bounds => Bounds);
       Free (Raw);
       if Stop.Requested then
          Status := Stopped;
@@ -64,6 +64,10 @@ package body Books.Media is
          end loop;
          Result.Width := Source.Width;
          Result.Height := Source.Height;
+         --  A drawing's links, the first 4,096 of them.
+         if Natural (Result.Links.Length) > 4_096 then
+            Result.Links.Set_Length (4_096);
+         end if;
          Result.Pixels := Guikit.Shared_Bytes.To_Shared (Pixels);
       end if;
    exception

@@ -291,10 +291,13 @@ package body Books.Layout is
       --  its page leaves an exclusion there; one that runs onto a later page
       --  leaves one on its last page, from that page's top, and the text after
       --  it continues there. Floats inside a float are laid out as blocks.
+      --  In a multi-column box a float is placed in its column, beside that
+      --  column's text (Column, 0 outside columns).
       type Exclusion is record
          Page : Positive := 1;
          Top, Bottom, Left, Right : Float := 0.0;
          On_Left : Boolean := True;
+         Column : Natural := 0;
       end record;
       package Exclusions is new Ada.Containers.Vectors (Positive, Exclusion);
       Floats : Exclusions.Vector;
@@ -304,6 +307,7 @@ package body Books.Layout is
       Float_X, Float_Width, Float_Top, Saved_Top : Float := 0.0;
       Float_Page : Positive := 1;
       Float_First_Row, Float_First_Box : Positive := 1;
+      Float_Column, Float_Saved_Stop : Natural := 0;
 
       --  The absolutely positioned box being laid out (0 when none), where
       --  and how wide it is, and the flow's state it goes on from.
@@ -315,6 +319,19 @@ package body Books.Layout is
       --  it and left with it.
       Abs_First_Float : Natural := 0;
       Abs_First_Row, Abs_First_Box : Positive := 1;
+      --  The absolutely positioned boxes around the one being laid out,
+      --  innermost last: their state, back once it is left.
+      type Abs_State is record
+         Root : Natural := 0;
+         Right, Shrinks, Saved_Avoid : Boolean := False;
+         Width, Saved_Top, Saved_W, Saved_X, Saved_Run, X : Float := 0.0;
+         Saved_Stop, Saved_First, First_Float : Natural := 0;
+         First_Row, First_Box : Positive := 1;
+      end record;
+      Abs_Outer : array (1 .. 8) of Abs_State;
+      Abs_Depth : Natural := 0;
+      --  How many absolutely positioned boxes are open.
+      function Abs_Level return Natural is (Abs_Depth + (if Abs_Root /= 0 then 1 else 0));
 
       --  Multi-column layout. Multi_Root's content is laid out in Multi_Count
       --  columns Multi_Step apart from Multi_X, from Multi_Top on this page,
@@ -327,6 +344,15 @@ package body Books.Layout is
       Multi_X, Multi_Step, Multi_Gap, Multi_Top, Saved_W, Saved_X : Float := 0.0;
       Multi_Page_First : Positive := 1;
       Multi_Balance : Boolean := True;
+      --  The floats placed before the columns, and how many absolutely
+      --  positioned boxes the columns are in; whether the columns on this
+      --  page hold a float, which keeps them from being balanced.
+      Multi_First_Float, Multi_Abs_Level : Natural := 0;
+      Column_Floated : Boolean := False;
+      --  Whether floats go in a column: in the columns, and not in an
+      --  absolutely positioned box inside them.
+      function In_Column return Boolean is (Multi_Root /= 0 and then Abs_Level = Multi_Abs_Level);
+      function Column_Base return Float is (Multi_X + Float (Multi_Col - 1) * Multi_Step);
       New_Column : Boolean := False;
       package Float_Vectors is new Ada.Containers.Vectors (Positive, Float);
       package Row_Vectors is new Ada.Containers.Vectors (Positive, Positive);
@@ -388,20 +414,29 @@ package body Books.Layout is
       --  or the right at height Y; none inside a float.
       --  Where floats are placed: the page, or the absolutely positioned
       --  box being laid out (its margin box, as the page's lines are).
-      function Area_X return Float is (if Abs_Root /= 0 then Abs_X else 0.0);
-      function Area_W return Float is (if Abs_Root /= 0 then Abs_Width else Page_W);
+      --  In columns, the column.
+      function Area_X return Float is (if In_Column then Column_Base elsif Abs_Root /= 0 then Abs_X else 0.0);
+      function Area_W return Float is
+        (if In_Column then Multi_Step - Multi_Gap elsif Abs_Root /= 0 then Abs_Width else Page_W);
+      function Area_Column return Natural is (if In_Column then Multi_Col else 0);
+      --  The floats placed before the area's: they are not in it. (In the
+      --  columns, their column tells.)
+      function Area_First return Natural is (if Abs_Root /= 0 and then not In_Column then Abs_First_Float else 0);
+      --  Whether float I is in the area, on this page.
+      function Here (I : Positive) return Boolean is
+        (I > Area_First and then Floats (I).Page = Result.Pages and then Floats (I).Column = Area_Column);
 
       function Intrusion (Y : Float; On_Left : Boolean) return Float is
          Amount : Float := 0.0;
       begin
          --  In an absolutely positioned box, its own floats from its edges;
          --  elsewhere, the page's from the page's.
-         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 then
-            for I in (if Abs_Root /= 0 then Abs_First_Float + 1 else 1) .. Floats.Last_Index loop
+         if Float_Root = 0 and then Paused_Root = 0 then
+            for I in Area_First + 1 .. Floats.Last_Index loop
                declare
                   E : Exclusion renames Floats (I);
                begin
-                  if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom
+                  if Here (I) and then E.On_Left = On_Left and then Y < E.Bottom
                     and then Y + 1.0 > E.Top
                   then
                      Amount := Float'Max
@@ -417,8 +452,8 @@ package body Books.Layout is
       function Next_Bottom (Y : Float) return Float is
          Lowest : Float := Float'Last;
       begin
-         for I in (if Abs_Root /= 0 then Abs_First_Float + 1 else 1) .. Floats.Last_Index loop
-            if Floats (I).Page = Result.Pages and then Y < Floats (I).Bottom and then Y + 1.0 > Floats (I).Top then
+         for I in Area_First + 1 .. Floats.Last_Index loop
+            if Here (I) and then Y < Floats (I).Bottom and then Y + 1.0 > Floats (I).Top then
                Lowest := Float'Min (Lowest, Floats (I).Bottom);
             end if;
          end loop;
@@ -429,11 +464,9 @@ package body Books.Layout is
       procedure Clear_Past (Side : Clear_Kind) is
       begin
          Flush;
-         for E of Floats loop
-            if E.Page = Result.Pages and then
-              (Side = Clear_Both or else (Side = Clear_Left) = E.On_Left)
-            then
-               Top := Float'Max (Top, E.Bottom);
+         for I in Area_First + 1 .. Floats.Last_Index loop
+            if Here (I) and then (Side = Clear_Both or else (Side = Clear_Left) = Floats (I).On_Left) then
+               Top := Float'Max (Top, Floats (I).Bottom);
             end if;
          end loop;
       end Clear_Past;
@@ -463,6 +496,9 @@ package body Books.Layout is
          end loop;
          Width_Of := Float'Min (Width_Of, Area_W);
          Float_Root := A;
+         Float_Column := Area_Column;
+         Column_Floated := Column_Floated or else In_Column;
+         Float_Saved_Stop := Column_Stop;
          Column_Stop := Doc.Tree (A).Parent;
          Float_On_Left := S.Floating = Float_Left;
          Float_Shrinks := not Explicit;
@@ -488,7 +524,10 @@ package body Books.Layout is
          Spare : Float := 0.0;
       begin
          Run := 0.0;
-         if Float_Shrinks and then Float_First_Row <= Result.Rows.Last_Index then
+         --  Not one that went on in another column.
+         if Float_Shrinks and then Float_First_Row <= Result.Rows.Last_Index
+           and then (Area_Column = Float_Column or else Float_Column = 0)
+         then
             for I in Float_First_Row .. Result.Rows.Last_Index loop
                Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
             end loop;
@@ -517,15 +556,18 @@ package body Books.Layout is
             Right_Edge : constant Float := Left_Edge + Float_Width - Spare;
          begin
             Float_Root := 0;
-            Column_Stop := (if Abs_Root /= 0 then Doc.Tree (Abs_Root).Parent else 0);
+            Column_Stop := Float_Saved_Stop;
             Column_X := Area_X;
             W := Area_W;
-            if Result.Pages = Float_Page then
-               Floats.Append (Exclusion'(Float_Page, Float_Top, Bottom, Left_Edge, Right_Edge, Float_On_Left));
+            if Result.Pages = Float_Page and then Area_Column = Float_Column then
+               Floats.Append
+                 (Exclusion'(Float_Page, Float_Top, Bottom, Left_Edge, Right_Edge, Float_On_Left, Float_Column));
                Top := Saved_Top;
             else
-               Top := Restart;
-               Floats.Append (Exclusion'(Result.Pages, Top, Bottom, Left_Edge, Right_Edge, Float_On_Left));
+               --  It went on in a later column or page: beside the text from
+               --  that one's top.
+               Top := (if In_Column then Multi_Top else Restart);
+               Floats.Append (Exclusion'(Result.Pages, Top, Bottom, Left_Edge, Right_Edge, Float_On_Left, Area_Column));
             end if;
          end;
          Previous_First := 0;
@@ -652,7 +694,7 @@ package body Books.Layout is
          if Index_Of.Is_Empty then
             return Multi_Top;
          end if;
-         if not Multi_Balance then
+         if not Multi_Balance or else Column_Floated then
             return Bottom;
          end if;
          for Step in 1 .. 40 loop
@@ -705,13 +747,20 @@ package body Books.Layout is
       --  A break: to the next column, or to the next page (Whole, or after
       --  the last column), where the columns start again at its top.
       procedure Break_Page (Whole : Boolean := False) is
+         --  Where in its column the text is laid out (a float's place in it),
+         --  kept in the next.
+         Shift : constant Float := (if Multi_Root /= 0 then Column_X - Column_Base else 0.0);
+         Old_Base : constant Float := (if Multi_Root /= 0 then Column_Base else 0.0);
       begin
          if Abs_Root /= 0 then
             --  An absolutely positioned box breaks nowhere.
             return;
          elsif Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
             Multi_Col := Multi_Col + 1;
-            Column_X := Multi_X + Float (Multi_Col - 1) * Multi_Step;
+            Column_X := Column_Base + Shift;
+            if Float_Root /= 0 then
+               Float_X := Float_X + Column_Base - Old_Base;
+            end if;
             Top := Multi_Top;
          else
             if Multi_Root /= 0 then
@@ -721,9 +770,13 @@ package body Books.Layout is
             Top := Restart;
             if Multi_Root /= 0 then
                Multi_Col := 1;
-               Column_X := Multi_X;
+               Column_X := Multi_X + Shift;
+               if Float_Root /= 0 then
+                  Float_X := Float_X + Multi_X - Old_Base;
+               end if;
                Multi_Top := Top;
                Multi_Page_First := Result.Rows.Last_Index + 1;
+               Column_Floated := Float_Root /= 0;
             end if;
          end if;
       end Break_Page;
@@ -762,6 +815,9 @@ package body Books.Layout is
          --  In an absolutely positioned box, which breaks nowhere, the
          --  columns are always balanced.
          Multi_Balance := not S.Fill_Auto or else Abs_Root /= 0;
+         Multi_First_Float := Floats.Last_Index;
+         Multi_Abs_Level := Abs_Level;
+         Column_Floated := False;
          Placed_Rows.Clear;
          Saved_W := W;
          Saved_X := Column_X;
@@ -773,11 +829,24 @@ package body Books.Layout is
 
       --  The columns end: balanced on their last page, the box's content
       --  ending below them.
+      --  Below the floats in the columns on this page, which are left there.
+      function Below_Column_Floats (Bottom : Float) return Float is
+         Result_Bottom : Float := Bottom;
+      begin
+         for I in Multi_First_Float + 1 .. Floats.Last_Index loop
+            if Floats (I).Page = Result.Pages and then Floats (I).Column /= 0 then
+               Result_Bottom := Float'Max (Result_Bottom, Floats (I).Bottom);
+            end if;
+         end loop;
+         Floats.Set_Length (Ada.Containers.Count_Type (Multi_First_Float));
+         return Result_Bottom;
+      end Below_Column_Floats;
+
       procedure End_Multi is
          Bottom : Float;
       begin
          Run := 0.0;
-         Bottom := Balance_Columns;
+         Bottom := Below_Column_Floats (Balance_Columns);
          Add_Rules (Bottom);
          W := Saved_W;
          Column_X := Saved_X;
@@ -793,7 +862,7 @@ package body Books.Layout is
          Bottom : Float;
       begin
          Run := 0.0;
-         Bottom := Balance_Columns;
+         Bottom := Below_Column_Floats (Balance_Columns);
          Add_Rules (Bottom);
          Top := Bottom;
          Paused_Root := Multi_Root;
@@ -814,6 +883,8 @@ package body Books.Layout is
          Multi_Col := 1;
          Multi_Top := Top;
          Multi_Page_First := Result.Rows.Last_Index + 1;
+         Multi_First_Float := Floats.Last_Index;
+         Column_Floated := False;
          W := Multi_Step - Multi_Gap;
          Column_X := Multi_X;
          Previous_First := 0;
@@ -907,6 +978,13 @@ package body Books.Layout is
          Flow_Run : constant Float := Run;
       begin
          Flush;
+         --  Inside another: its state kept for once this one is left.
+         if Abs_Root /= 0 then
+            Abs_Depth := Abs_Depth + 1;
+            Abs_Outer (Abs_Depth) :=
+              (Abs_Root, Abs_Right, Abs_Shrinks, Abs_Saved_Avoid, Abs_Width, Abs_Saved_Top, Abs_Saved_W, Abs_Saved_X,
+               Abs_Saved_Run, Abs_X, Abs_Saved_Stop, Abs_Saved_First, Abs_First_Float, Abs_First_Row, Abs_First_Box);
+         end if;
          Static_X := Column_X + Inset (A, True) - S.Margin.Left;
          Containing (CX, CY, CW, CH);
          Left_Edge := (if S.Placed (Left) then CX + S.Offset.Left elsif S.Placed (Right) then CX else Static_X);
@@ -997,6 +1075,29 @@ package body Books.Layout is
          while Floats.Last_Index > Abs_First_Float loop
             Floats.Delete_Last;
          end loop;
+         --  The box around it goes on.
+         if Abs_Depth > 0 then
+            declare
+               O : constant Abs_State := Abs_Outer (Abs_Depth);
+            begin
+               Abs_Root := O.Root;
+               Abs_Right := O.Right;
+               Abs_Shrinks := O.Shrinks;
+               Abs_Saved_Avoid := O.Saved_Avoid;
+               Abs_Width := O.Width;
+               Abs_Saved_Top := O.Saved_Top;
+               Abs_Saved_W := O.Saved_W;
+               Abs_Saved_X := O.Saved_X;
+               Abs_Saved_Run := O.Saved_Run;
+               Abs_X := O.X;
+               Abs_Saved_Stop := O.Saved_Stop;
+               Abs_Saved_First := O.Saved_First;
+               Abs_First_Float := O.First_Float;
+               Abs_First_Row := O.First_Row;
+               Abs_First_Box := O.First_Box;
+            end;
+            Abs_Depth := Abs_Depth - 1;
+         end if;
       end End_Absolute;
 
       --  A relatively positioned box, once laid out, moves by its offsets:
@@ -1093,13 +1194,12 @@ package body Books.Layout is
                   if S.Span_All and then Multi_Root /= 0 then
                      Pause_Columns (A);
                   end if;
-                  if S.Clearing /= No_Clear and then Float_Root = 0 and then Multi_Root = 0 then
+                  if S.Clearing /= No_Clear and then Float_Root = 0 then
                      Clear_Past (S.Clearing);
                   end if;
-                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Paused_Root = 0 then
+                  if S.Position = Absolute_Position and then Abs_Depth < Abs_Outer'Last and then Paused_Root = 0 then
                      Start_Absolute (A);
-                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
-                  then
+                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Paused_Root = 0 then
                      Start_Float (A);
                   end if;
                   if A /= Abs_Root then

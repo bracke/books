@@ -1,3 +1,4 @@
+with Books.Layout;
 with Books.Colors;
 with Ada.Containers;
 with CryptoLib.Hashes;
@@ -637,8 +638,9 @@ begin
       Books.Reader.Open (S, File, Font, 300, 200);
       Assert (S.Status = OK and then not S.Doc.Fixed and then S.Flow.Pages > 1, "a reflowable page reflows");
    end;
-   --  Stacking: positioned boxes are drawn over the flow (guikit's overlay
-   --  layer), in z-index order; a negative z-index goes below the flow.
+   --  Stacking: each layer of the page, back to front, drawn whole over the
+   --  ones before (levels of guikit's overlay): the flow, then positioned
+   --  boxes in z-index order; a negative z-index goes below the flow.
    declare
       use type Guikit.Draw.Render_Color;
       Plain : View;
@@ -654,6 +656,10 @@ begin
          end loop;
          return 0;
       end First;
+      --  Whether text is drawn between vertices A and B.
+      function Text_Between (A, B : Natural) return Boolean is
+        (for some I in A + 1 .. B - 1 =>
+           Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Text_Atlas));
       Above : Natural;
    begin
       Assert (Ink ("red") /= Ink ("green"), "distinct inks");
@@ -668,25 +674,38 @@ begin
       Assert (Frame.Overlay_Vertex_Count > 0 and then First (Ink ("red")) >= Above
               and then First (Ink ("green")) >= Above, "positioned boxes over the flow");
       Assert (First (Ink ("green")) < First (Ink ("red")), "in z-index order");
-      declare
-         Text_Above, Text_Below : Boolean := False;
-      begin
-         for I in 1 .. Frame.Vertices.Last_Index loop
-            if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Text_Atlas) then
-               Text_Above := Text_Above or else I >= Above;
-               Text_Below := Text_Below or else I < Above;
-            end if;
-         end loop;
-         Assert (Text_Above and then Text_Below, "their text over the flow's");
-      end;
+      Assert (Text_Between (Above - 1, First (Ink ("green"))), "the flow's text below the first box");
+      Assert (Text_Between (First (Ink ("green")), First (Ink ("red"))), "the first box's text below the second box");
+      Assert (Text_Between (First (Ink ("red")), Frame.Vertices.Last_Index + 1), "the second box's text above it");
       Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
         "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
         & "<p style='margin:0;background:green'>flow</p>"
         & "<p style='margin:0;position:relative;z-index:-1;background:red'>under</p></body></html>"));
       Books.Reader.Open (S, File, Font, Width (Plain), Height (Plain));
       Draw (S'Access, Plain, Font, Frame);
-      Assert (Frame.Overlay_Vertex_Count = 0 and then First (Ink ("red")) /= 0
-              and then First (Ink ("red")) < First (Ink ("green")), "a negative z-index below the flow");
+      Assert (First (Ink ("red")) /= 0 and then First (Ink ("red")) < First (Ink ("green")),
+              "a negative z-index below the flow");
+      Assert (Text_Between (First (Ink ("red")), First (Ink ("green"))), "its text below the flow's background");
+      --  An image of the flow below a box stacked over it.
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+                                                  "<item id='pic' href='image' media-type='image/png'/>"),
+         Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p>flow</p>"
+           & "<img src='image' alt='map'/><p style='margin:0;position:absolute;top:0;left:0;width:80px;height:80px;"
+           & "z-index:1;background:red'>over</p></body></html>", Picture => PNG));
+      Books.Reader.Open (S, File, Font, Width (Plain), Height (Plain));
+      Draw (S'Access, Plain, Font, Frame);
+      declare
+         Picture : Natural := 0;
+      begin
+         for I in reverse 1 .. Frame.Vertices.Last_Index loop
+            if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Icon_Atlas) then
+               Picture := I;
+            end if;
+         end loop;
+         Assert (Natural (S.Doc.Pictures.Length) = 1 and then Picture /= 0 and then First (Ink ("red")) /= 0
+                 and then Picture < First (Ink ("red")), "the image below the box" & Picture'Image);
+      end;
    end;
    --  Any other inline SVG is drawn as an image of its own: shapes, text
    --  and the publication's images it draws, embedded; nothing from
@@ -739,7 +758,8 @@ begin
       --  A linked sheet, from the publication.
       Fixtures.Write (File, Fixtures.Build
         (Package_XML => Ada.Strings.Fixed.Insert
-           (OPF, Ada.Strings.Fixed.Index (OPF, "</manifest>"), "<item id='css' href='theme.css' media-type='text/css'/>"),
+           (OPF, Ada.Strings.Fixed.Index (OPF, "</manifest>"),
+            "<item id='css' href='theme.css' media-type='text/css'/>"),
          Chapter_XML =>
            "<html xmlns='http://www.w3.org/1999/xhtml'><head><link rel='stylesheet' href='theme.css'/></head>"
            & "<body><svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'>"
@@ -754,6 +774,36 @@ begin
       Books.Reader.Open (S, File, Font, 1_200, 1_000);
       Assert (S.Doc.Pictures.First_Element.Width = 1_200 and then S.Doc.Pictures.First_Element.Height = 600,
               "drawn at the page's size" & S.Doc.Pictures.First_Element.Width'Image);
+      --  Its links: a click follows the one under it, the last drawn above.
+      declare
+         Far : Unbounded_String;
+         Web : Unbounded_String;
+         Row : Books.Layout.Line;
+      begin
+         for K in 1 .. 60 loop
+            Append (Far, "<p>filler" & K'Image & "</p>");
+         end loop;
+         Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before</p><svg xmlns='http://www.w3.org/2000/svg' "
+           & "width='40' height='20'><a href='#far'><rect width='10' height='20'/></a>"
+           & "<a href='https://example.org/drawn'><rect x='20' width='20' height='20'/></a>"
+           & "<a href='#nowhere'><rect x='30' width='10' height='10'/></a></svg>" & To_String (Far)
+           & "<p id='far'>far away</p></body></html>", Picture => PNG));
+         Books.Reader.Open (S, File, Font, 300, 400);
+         Row := S.Flow.Rows (2);
+         Assert (S.Doc.Pictures.Length = 1 and then S.Doc.Pictures.First_Element.Links.Length = 3, "three links");
+         Books.Reader.Activate (S, Font, Row.X + 15.0, Row.Y + 10.0, 0, Web);
+         Assert (S.Page = 1 and then Length (Web) = 0 and then S.Notice = OK, "between them, nothing");
+         Books.Reader.Activate (S, Font, Row.X + 25.0, Row.Y + 15.0, 0, Web);
+         Assert (To_String (Web) = "https://example.org/drawn" and then S.Page = 1, "a web link");
+         Books.Reader.Activate (S, Font, Row.X + 35.0, Row.Y + 5.0, 0, Web);
+         Assert (Length (Web) = 0 and then S.Notice = Invalid_URI, "the one drawn above: to an ID it lacks");
+         S.Notice := OK;
+         Books.Reader.Activate (S, Font, Row.X + 5.0, Row.Y + 10.0, 0, Web);
+         Assert (Length (Web) = 0 and then S.Page > 1
+                 and then S.Page = Books.Layout.Page_At (S.Flow, Index (S.Doc.Visible, "far away") - 1),
+                 "into the chapter" & S.Page'Image);
+      end;
       Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Drawing
         ("<image width='160' height='80' xlink:href='image'/><text x='100' y='60' font-size='20'>Hi</text>",
          "width='160' height='80' viewBox='0 0 160 80'"), Picture => PNG));

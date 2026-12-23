@@ -134,9 +134,11 @@ package body Books.Rendering is
       Background, Overlay : Rectangle_Command_Vectors.Vector;
       Icons : Icon_Command_Vectors.Vector;
       Run : Text_Render_Result;
-      --  Drawing into guikit's overlay layer, over the whole main layer:
-      --  positioned boxes stacked above the flow (Page).
+      --  Drawing into guikit's overlay layer, over the whole main layer: a
+      --  page's stacking layers, each a level of it (Page).
       Over : Boolean := False;
+      --  The overlay's icons so far.
+      Overlay_Icons : Natural := 0;
       --  Not while a prompt or list is drawn over the page.
       Layered : constant Boolean := V.Input = Reading;
       M : Textrender.Glyph_Metric;
@@ -338,6 +340,9 @@ package body Books.Rendering is
                   Data.Delete_First (Ada.Containers.Count_Type (4 * P.Width * Skip));
                   Pixels := Shared.To_Shared (Data);
                end;
+            end if;
+            if Over then
+               Overlay_Icons := Overlay_Icons + 1;
             end if;
             Icons.Append (Icon_Command'
               (X => X, Y => First, Size => W, Thumbnail_Width => P.Width, Thumbnail_Height => P.Height - Skip,
@@ -571,9 +576,12 @@ package body Books.Rendering is
                end if;
             end loop;
          end Boxes;
+         --  Whether the page's layers are levels of the overlay: where it
+         --  has more than the flow's.
+         Leveled : Boolean := False;
          procedure Paint_Layer (Layer : Integer) is
          begin
-            Over := Layered and then Layer > 0;
+            Over := Leveled;
             Boxes (Layer);
             --  Column rules, in the rule's color or the border color.
             for R of Flow.Rules loop
@@ -677,6 +685,12 @@ package body Books.Rendering is
                   end loop;
                end if;
             end loop;
+            --  Each layer drawn whole over the one before: its backgrounds
+            --  over the text and images below.
+            if Over then
+               Run.Overlay_Levels.Append
+                 (Overlay_Level'(Natural (Overlay.Length), Overlay_Icons, Natural (Run.Overlay_Glyphs.Length)));
+            end if;
             Over := False;
          end Paint_Layer;
 
@@ -704,6 +718,7 @@ package body Books.Rendering is
             end if;
          end loop;
          Integer_Sorting.Sort (Layers);
+         Leveled := Layered and then Natural (Layers.Length) > 1;
          for Layer of Layers loop
             Paint_Layer (Layer);
          end loop;

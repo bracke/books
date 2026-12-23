@@ -1,6 +1,8 @@
 with Ada.Calendar.Formatting;
 with Books.CFI;
 with Books.Files;
+with Books.Media;
+with Books.URIs;
 with Guikit.Utf8;
 package body Books.Reader is
    use type Styles.Preferences;
@@ -463,17 +465,53 @@ package body Books.Reader is
                        Web_Address : out Unbounded_String; Defer : Boolean := False) is
       G : constant Natural := Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y);
       N : Natural;
+      Link : Documents.Node;
    begin
       Web_Address := Null_Unbounded_String;
       if G = 0 then
          return;
       end if;
       N := S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
+      --  A link in a drawing: the last of them, drawn above, under the click.
+      if S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
+         declare
+            P : Media.Picture renames S.Doc.Pictures (S.Flow.Items (G).Node);
+         begin
+            for Row of S.Flow.Rows loop
+               if G in Row.Start_Glyph .. Row.End_Glyph and then Row.Width > 0.0 and then Row.Height > 0.0 then
+                  declare
+                     U : constant Float := (X - Row.X - S.Flow.Items (G).X) / Row.Width * Float (P.Width);
+                     V : constant Float := (Y - Row.Y) / Row.Height * Float (P.Height);
+                  begin
+                     for K in reverse 1 .. P.Links.Last_Index loop
+                        if U >= P.Links (K).X0 and then U < P.Links (K).X1 and then V >= P.Links (K).Y0
+                          and then V < P.Links (K).Y1
+                        then
+                           declare
+                              Href : constant String := To_String (P.Links (K).Href);
+                           begin
+                              if URIs.Web_Link (Href) then
+                                 Web_Address := P.Links (K).Href;
+                                 return;
+                              end if;
+                              Link.Reference := URIs.Resolve (To_String (S.Doc.Path), Href);
+                              N := Natural'Last;
+                           end;
+                           exit;
+                        end if;
+                     end loop;
+                  end;
+                  exit;
+               end if;
+            end loop;
+         end;
+      end if;
       if N = 0 then
          return;
+      elsif N /= Natural'Last then
+         Link := S.Doc.Info (N);
       end if;
       declare
-         Link : constant Documents.Node := S.Doc.Info (N);
       begin
          if Length (Link.Web_Address) > 0 then
             Web_Address := Link.Web_Address;

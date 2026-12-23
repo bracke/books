@@ -1,3 +1,4 @@
+with Imagelib;
 with Books.Budgets;
 with Ada.Containers.Ordered_Maps;
 with Books.Containers;
@@ -10,6 +11,8 @@ package Books.Media is
       Reservation : Budgets.Lease;
       Width, Height : Natural := 0;
       Pixels : Guikit.Shared_Bytes.Bytes;
+      --  An SVG drawing's links, in its pixels: what a click there follows.
+      Links : Imagelib.Link_Areas.Vector;
    end record;
    package Pictures is new Ada.Containers.Ordered_Maps (Positive, Picture);
    --  Decode only publication-local bytes. The immutable RGBA output is shared with the drawing adapter.
