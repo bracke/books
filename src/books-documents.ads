@@ -25,6 +25,8 @@ package Books.Documents is
       Reference : URIs.Target;
       Web_Address : Unbounded_String;
       Face : Natural := 0;
+      --  The face selected for bold text is lighter than semibold: draw it bolder.
+      Embolden : Boolean := False;
       Ordinal, Children, Column, Table_Node : Natural := 0;
       Span : Positive := 1;  --  How many table columns a cell spans.
       Link_Node : Natural := 0;

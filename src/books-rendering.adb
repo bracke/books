@@ -455,7 +455,9 @@ package body Books.Rendering is
                                          G.Glyph_Index, Style.Italic, G.Font_Index)
                         then
                            Paint (G.Codepoint, X, Y, Style.Size / Float (Layout.Raster_Size), Color, L);
-                           if Style.Weight >= 600 and then Doc.Info (G.Node).Face = 0 then
+                           if Style.Weight >= 600
+                             and then (Doc.Info (G.Node).Face = 0 or else Doc.Info (G.Node).Embolden)
+                           then
                               Paint (G.Codepoint, X + Style.Size / 28.0, Y,
                                      Style.Size / Float (Layout.Raster_Size), Color, L);
                            end if;

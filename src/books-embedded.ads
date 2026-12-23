@@ -10,7 +10,8 @@ with Textrender;
 package Books.Embedded is
    type Descriptor is record
       Family, Path : Ada.Strings.Unbounded.Unbounded_String;
-      Weight : Positive := 400;
+      --  The weights the face covers, one unless it is variable.
+      Weight, Heaviest : Positive := 400;
       Italic : Boolean := False;
    end record;
    package Faces is new Ada.Containers.Vectors (Positive, Descriptor);

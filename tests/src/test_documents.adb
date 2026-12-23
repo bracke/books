@@ -188,6 +188,46 @@ begin
            and then Item ("m7").Style.Width = 0.0, "media queries");
    Assert (Item ("s1").Style.Width = 20.0 and then Item ("s2").Style.Width = 0.0
            and then Item ("s3").Style.Width = 22.0 and then Item ("s4").Style.Width = 23.0, "@supports");
+   --  Font matching: the first listed family with a face of the style,
+   --  the nearest weight in CSS's order, generic families end the search.
+   Read (Prefix & "<head><style>@font-face{font-family:A;font-weight:300;src:url(a300.ttf)}"
+         & "@font-face{font-family:A;font-weight:600;src:local(x), url(a600.woff2) format('woff2')}"
+         & "@font-face{font-family:A;font-style:italic;src:url(ai.ttf)}"
+         & "@font-face{font-family:'B C';font-weight:100 900;src:url(b.svg) format('svg'), url(b.ttf)}"
+         & "@font-face{font-family:D;src:url(d.eot) format('embedded-opentype')}"
+         & "@font-face{font-family:E;src:url(e.ttf)}</style></head><body>"
+         & "<p id='f1' style='font-family:A'>x</p><p id='f2' style='font-family:A;font-weight:500'>x</p>"
+         & "<p id='f3' style='font-family:A;font-weight:bold'>x</p>"
+         & "<p id='f4' style='font-family:A;font-weight:800'>x</p>"
+         & "<p id='f5' style='font-family:A;font-style:italic'>x</p>"
+         & "<p id='f6' style='font-family:A;font-style:italic;font-weight:bold'>x</p>"
+         & "<p id='f7' style='font-family:&quot;Nope&quot;, &apos;B C&apos;, A;font-weight:250'>x</p>"
+         & "<p id='f8' style='font-family:serif, A'>x</p><p id='f9' style='font-family:E'>x</p>"
+         & "<p id='f10' style='font-family:D, A'>x</p><p id='f11' style='font:italic bold 12px/2 A, serif'>x</p>"
+         & "<p id='f12' style='font:20px B   C'>x</p><p id='f13' style='font-size:larger'>x"
+         & "<span id='f14' style='font-size:x-large;font-weight:bolder'>y"
+         & "<b id='f15' style='font-weight:lighter'>z</b></span></p></body></html>");
+   --  Faces are chosen as they load; these sources are absent, so none does.
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>), Load_Images => True);
+   declare
+      function Face (ID : String) return Node is (Doc.Info.Element (Anchor (Doc, ID) + 1));
+   begin
+      Assert (Status = OK, "chapter with absent faces");
+      Assert (Face ("f1").Face = 1 and then Face ("f2").Face = 1 and then Face ("f3").Face = 2
+              and then Face ("f4").Face = 2 and then not Face ("f3").Embolden, "nearest weight"
+              & Face ("f1").Face'Image & Face ("f2").Face'Image & Face ("f3").Face'Image & Face ("f4").Face'Image);
+      Assert (Face ("f5").Face = 3 and then not Face ("f5").Embolden and then Face ("f6").Face = 3
+              and then Face ("f6").Embolden, "style first, bold drawn bolder");
+      Assert (Face ("f7").Face = 4 and then Face ("f8").Face = 0 and then Face ("f9").Face = 5
+              and then Face ("f10").Face = 1, "family lists, ranges, generics and unusable sources");
+      Assert (Face ("f11").Face = 3 and then Face ("f11").Style.Size = 12.0 and then Face ("f11").Style.Leading = 2.0
+              and then Face ("f11").Style.Weight = 700 and then Face ("f12").Face = 4
+              and then Face ("f12").Style.Size = 20.0 and then not Face ("f12").Style.Italic
+              and then Face ("f12").Style.Leading = 1.4, "font shorthand");
+      Assert (Item ("f13").Style.Size = 19.2 and then Item ("f14").Style.Size = 24.0
+              and then Item ("f14").Style.Weight = 700 and then Item ("f15").Style.Weight = 400,
+              "size keywords, bolder and lighter" & Item ("f13").Style.Size'Image);
+   end;
    Read ("<html/>", Invalid_XML);
    Read (Prefix & "<body/><body/></html>", Invalid_XML);
    Read (Prefix & "<body><figure xml:lang='da' id='fig'><img src='local'/></figure><hr id='rule'/>"

@@ -119,7 +119,9 @@ begin
          if Valid then
             Assert (S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, Character'Pos ('W')))
                     and then S.Flow.Items (1).Advance > S.Flow.Items (2).Advance
-                    and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Face = 0, "family and weight");
+                    --  The family's only face, bold, is the nearest for normal text too.
+                    and then S.Doc.Info (S.Flow.Items.Last_Element.Node).Face = 1
+                    and then not S.Doc.Info (S.Flow.Items.Last_Element.Node).Embolden, "family and weight");
             Assert (not S.Doc.Fonts.Items.Contains (Books.Embedded.Key (1, 16#10FFFD#)), "missing glyph fallback");
             --  The publisher face kerns A V and puts the combining acute on A.
             Assert (S.Doc.Fonts.Positions.Contains

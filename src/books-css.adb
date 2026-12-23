@@ -26,6 +26,8 @@ package body Books.CSS is
    subtype Separator is Character with Static_Predicate => Separator in '>' | '+' | '~';
    Limit, Invalid : exception;
    Max_Sheet : constant := 262_144;
+   --  @font-face rules a chapter may declare; only faces its text selects load.
+   Max_Faces : constant := 32;
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
@@ -376,6 +378,54 @@ package body Books.CSS is
       end if;
    end Key;
 
+   --  A font-family list as Books keeps it: names unquoted and unescaped,
+   --  each unquoted name's spaces collapsed, joined by commas.
+   function Families (S : String) return String is
+      Result : Unbounded_String;
+      I : Positive := S'First;
+      J : Positive;
+   begin
+      while I <= S'Last loop
+         J := Find (S, I, ",");
+         declare
+            Raw : constant String := Trim (S (I .. J - 1));
+            Name : Unbounded_String;
+            Gap : Boolean := False;
+         begin
+            if Raw = "" then
+               raise Invalid;
+            elsif Raw (Raw'First) in '"' | ''' then
+               Name := U (Unescape (Unquote (Raw)));
+            else
+               for C of Raw loop
+                  if C in Space then
+                     Gap := True;
+                  else
+                     if Gap then
+                        Append (Name, ' ');
+                     end if;
+                     Gap := False;
+                     Append (Name, C);
+                  end if;
+               end loop;
+               Name := U (Unescape (To_String (Name)));
+            end if;
+            if Fixed.Index (To_String (Name), ",") /= 0 or else Length (Result) + Length (Name) > 256 then
+               raise Invalid;
+            end if;
+            if Length (Result) > 0 then
+               Append (Result, ',');
+            end if;
+            Append (Result, Name);
+         end;
+         I := J + 1;
+      end loop;
+      if Length (Result) = 0 then
+         raise Invalid;
+      end if;
+      return To_String (Result);
+   end Families;
+
    procedure Apply
      (C : in out Computed; Parent : Computed; K : Property; S : String; Options : Preferences)
    is
@@ -432,15 +482,30 @@ package body Books.CSS is
          return;
       end if;
       case K is
-         when Font_Size => C.Size := Length (S, Parent.Size, Base, Parent.Size);
-         when Font_Family => C.Family := U (Unescape (Unquote (Trim (S (S'First .. Find (S, S'First, ",") - 1)))));
+         when Font_Size =>
+            --  Absolute keywords scale the reader's base size, as medium.
+            C.Size :=
+              (if S = "xx-small" then Base * 0.6 elsif S = "x-small" then Base * 0.75
+               elsif S = "small" then Base * 8.0 / 9.0 elsif S = "medium" then Base
+               elsif S = "large" then Base * 1.2 elsif S = "x-large" then Base * 1.5
+               elsif S = "xx-large" then Base * 2.0 elsif S = "xxx-large" then Base * 3.0
+               elsif S = "smaller" then Parent.Size / 1.2 elsif S = "larger" then Parent.Size * 1.2
+               else Length (S, Parent.Size, Base, Parent.Size));
+         when Font_Family => C.Family := U (Families (S));
          when Weight =>
-            if S in "bold" | "bolder" then
+            if S = "bold" then
                C.Weight := 700;
-            elsif S in "normal" | "lighter" then
+            elsif S = "normal" then
                C.Weight := 400;
+            elsif S = "bolder" then
+               C.Weight := (if Parent.Weight < 350 then 400 elsif Parent.Weight < 550 then 700 else 900);
+            elsif S = "lighter" then
+               C.Weight := (if Parent.Weight < 550 then 100 elsif Parent.Weight < 750 then 400 else 700);
+            elsif S = "" or else (for some Digit of S => Digit not in '0' .. '9') or else Integer'Value (S) > 1_000
+            then
+               raise Invalid;
             else
-               C.Weight := Integer'Value (S);
+               C.Weight := Integer'Max (100, Integer'Min (900, Integer'Value (S)));
             end if;
          when Slant => C.Italic := S in "italic" | "oblique";
          when Leading =>
@@ -540,6 +605,69 @@ package body Books.CSS is
          Warnings := Warnings + 1;
       end Warn;
 
+      --  font: [style] [variant] [weight] [stretch] size[/line-height] family.
+      --  What it leaves out returns to its initial value.
+      procedure Font_Shorthand (List : in out Declarations.Vector; Value : String; Strong : Boolean) is
+         Slant_Value, Weight_Value, Leading_Value : Unbounded_String := U ("normal");
+         I : Positive := Value'First;
+         J : Positive;
+      begin
+         loop
+            while I <= Value'Last and then Value (I) in Space loop
+               I := I + 1;
+            end loop;
+            if I > Value'Last then
+               raise Invalid;
+            end if;
+            J := Find (Value, I, " " & ASCII.HT & ASCII.LF & ASCII.CR & "/");
+            declare
+               Word : constant String := Value (I .. J - 1);
+            begin
+               if Word in "italic" | "oblique" then
+                  Slant_Value := U (Word);
+               elsif Word in "bold" | "bolder" | "lighter"
+                 or else (Word'Length = 3 and then (for all C of Word => C in '0' .. '9'))
+               then
+                  Weight_Value := U (Word);
+               elsif Word in "normal" | "small-caps" | "condensed" | "semi-condensed" | "expanded"
+                                 | "semi-expanded" | "ultra-condensed" | "extra-condensed" | "extra-expanded"
+                                 | "ultra-expanded"
+               then
+                  null;
+               else
+                  --  The size, then an optional /line-height, then the families.
+                  declare
+                     Size : constant String := Word;
+                     K : Positive := J;
+                  begin
+                     while K <= Value'Last and then Value (K) in Space loop
+                        K := K + 1;
+                     end loop;
+                     if K <= Value'Last and then Value (K) = '/' then
+                        K := K + 1;
+                        while K <= Value'Last and then Value (K) in Space loop
+                           K := K + 1;
+                        end loop;
+                        J := Find (Value, K, " " & ASCII.HT & ASCII.LF & ASCII.CR);
+                        Leading_Value := U (Value (K .. J - 1));
+                        K := J;
+                     end if;
+                     if K > Value'Last or else Trim (Value (K .. Value'Last)) = "" then
+                        raise Invalid;
+                     end if;
+                     List.Append (Declaration'(Slant, Slant_Value, Strong));
+                     List.Append (Declaration'(Weight, Weight_Value, Strong));
+                     List.Append (Declaration'(Font_Size, U (Size), Strong));
+                     List.Append (Declaration'(Leading, Leading_Value, Strong));
+                     List.Append (Declaration'(Font_Family, U (Trim (Value (K .. Value'Last))), Strong));
+                     return;
+                  end;
+               end if;
+            end;
+            I := J;
+         end loop;
+      end Font_Shorthand;
+
       procedure Add_Declaration (List : in out Declarations.Vector; Name, Value : String; Strong : Boolean) is
          Values : array (1 .. 4) of Unbounded_String;
          Count : Natural := 0;
@@ -549,7 +677,9 @@ package body Books.CSS is
          if Value'Length not in 1 .. 512 or else List.Last_Index >= 128 then
             raise Invalid;
          end if;
-         if Name in "margin" | "padding" then
+         if Name = "font" then
+            Font_Shorthand (List, Value, Strong);
+         elsif Name in "margin" | "padding" then
             while I <= Value'Last loop
                if Count = 4 then
                   raise Invalid;
@@ -1286,7 +1416,7 @@ package body Books.CSS is
          I : Positive := S'First;
          J, K : Positive;
       begin
-         if Fonts.Last_Index >= 4 then
+         if Fonts.Last_Index >= Max_Faces then
             raise Invalid;
          end if;
          while I <= S'Last loop
@@ -1298,20 +1428,63 @@ package body Books.CSS is
                   V : constant String := Trim (S (K + 1 .. J - 1));
                begin
                   if Name = "font-family" then
-                     Face.Family := U (Lower (Unescape (Unquote (V))));
+                     Face.Family := U (Lower (Families (V)));
                   elsif Name = "font-weight" then
-                     Face.Weight := (if V = "bold" then 700 elsif V = "normal" then 400 else Positive'Value (V));
-                  elsif Name = "font-style" then
-                     Face.Italic := V in "italic" | "oblique";
-                  elsif Name = "src" and then V'Length > 5 and then Lower (V (V'First .. V'First + 3)) = "url(" then
+                     --  One weight, or the range a variable face covers.
                      declare
-                        Last : constant Positive := Find (V, V'First + 4, ")");
-                        Ref : constant String := Unescape (Unquote (Trim (V (V'First + 4 .. Last - 1))));
-                        Target : constant URIs.Target := URIs.Resolve (Base, Ref);
+                        L : constant String := Lower (V);
+                        Gap : constant Natural := Fixed.Index (L, " ");
+                        function Of_Word (W : String) return Positive is
+                          (if W = "bold" then 700 elsif W = "normal" then 400
+                           else Positive'Max (100, Positive'Min (900, Positive'Value (W))));
                      begin
-                        if Last <= V'Last and then Target.Valid then
-                           Face.Path := Target.Path;
+                        Face.Weight := Of_Word (Trim (if Gap = 0 then L else L (L'First .. Gap - 1)));
+                        Face.Heaviest := (if Gap = 0 then Face.Weight else Of_Word (Trim (L (Gap .. L'Last))));
+                        if Face.Heaviest < Face.Weight then
+                           raise Invalid;
                         end if;
+                     end;
+                  elsif Name = "font-style" then
+                     Face.Italic := Lower (V) /= "normal";
+                  elsif Name = "src" then
+                     --  The first url() source whose format Books reads; local()
+                     --  names a host font, never used.
+                     declare
+                        A : Positive := V'First;
+                        B : Positive;
+                     begin
+                        while A <= V'Last and then Face.Path = "" loop
+                           B := Find (V, A, ",");
+                           declare
+                              Item : constant String := Trim (V (A .. B - 1));
+                              Last : constant Positive :=
+                                (if Item'Length > 5 then Find (Item, Item'First + 4, ")") else Item'Last + 1);
+                           begin
+                              if Item'Length > 5 and then Lower (Item (Item'First .. Item'First + 3)) = "url("
+                                and then Last <= Item'Last
+                              then
+                                 declare
+                                    Rest : constant String := Lower (Trim (Item (Last + 1 .. Item'Last)));
+                                    Kind : constant String :=
+                                      (if Rest'Length > 8 and then Rest (Rest'First .. Rest'First + 6) = "format("
+                                       then Unquote
+                                         (Trim (Rest (Rest'First + 7 .. Find (Rest, Rest'First + 7, ")") - 1)))
+                                       else "");
+                                    Ref : constant String :=
+                                      Unescape (Unquote (Trim (Item (Item'First + 4 .. Last - 1))));
+                                    Target : constant URIs.Target := URIs.Resolve (Base, Ref);
+                                 begin
+                                    if Kind in "" | "truetype" | "opentype" | "woff" | "woff2" | "truetype-variations"
+                                                | "opentype-variations" | "woff-variations" | "woff2-variations"
+                                      and then Target.Valid
+                                    then
+                                       Face.Path := Target.Path;
+                                    end if;
+                                 end;
+                              end if;
+                           end;
+                           A := B + 1;
+                        end loop;
                      end;
                   end if;
                end;

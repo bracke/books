@@ -1,3 +1,5 @@
+with Ada.Characters.Handling;
+with Ada.Strings.Fixed;
 with Books.CSS;
 with Books.Limits;
 
@@ -284,23 +286,77 @@ package body Books.Documents is
          Current := I;
       end Visit;
 
+      --  CSS font matching: the first family of the list with a face of the
+      --  wanted style, and of those the nearest weight. A generic family ends
+      --  the search with the reader's font. Book faces are never slanted, so
+      --  a family without the style is passed over.
+      function Select_Face (Style : Styles.Computed) return Natural is
+         List : constant String := To_String (Style.Family);
+         Want : constant Positive := Style.Weight;
+         --  How far a face is from Want: CSS's order, smaller first.
+         function Rank (F : Embedded.Descriptor) return Natural is
+         begin
+            if Want in F.Weight .. F.Heaviest then
+               return 0;
+            elsif Want in 400 .. 500 then
+               return (if F.Weight > Want and then F.Weight <= 500 then F.Weight - Want
+                       elsif F.Heaviest < Want then 1_000 + Want - F.Heaviest else 2_000 + F.Weight - Want);
+            elsif Want < 400 then
+               return (if F.Heaviest < Want then Want - F.Heaviest else 1_000 + F.Weight - Want);
+            else
+               return (if F.Weight > Want then F.Weight - Want else 1_000 + Want - F.Heaviest);
+            end if;
+         end Rank;
+         Start : Positive := List'First;
+         Stop_At : Natural;
+      begin
+         while Start <= List'Last loop
+            Stop_At := Ada.Strings.Fixed.Index (List, ",", Start);
+            if Stop_At = 0 then
+               Stop_At := List'Last + 1;
+            end if;
+            declare
+               Family : constant String := Ada.Characters.Handling.To_Lower (List (Start .. Stop_At - 1));
+               Best : Natural := 0;
+            begin
+               if Family in "serif" | "sans-serif" | "monospace" | "cursive" | "fantasy" | "system-ui" | "ui-serif"
+                          | "ui-sans-serif" | "ui-monospace" | "ui-rounded" | "math" | "emoji" | "fangsong"
+               then
+                  return 0;
+               end if;
+               for I in 1 .. Faces.Last_Index loop
+                  if Faces (I).Family = Family and then Faces (I).Italic = Style.Italic
+                    and then (Best = 0 or else Rank (Faces (I)) <= Rank (Faces (Best)))
+                  then
+                     Best := I;
+                  end if;
+               end loop;
+               if Best /= 0 then
+                  return Best;
+               end if;
+            end;
+            Start := Stop_At + 1;
+         end loop;
+         return 0;
+      end Select_Face;
+
       procedure Load_Faces is
          Samples : array (1 .. Faces.Last_Index) of Unbounded_String;
       begin
          for N of Result.Info loop
             if N.Kind = Text_Node and then N.Limit > N.First and then not N.Suppressed then
-               for I in reverse 1 .. Faces.Last_Index loop
-                  if N.Style.Family = Faces (I).Family and then N.Style.Italic = Faces (I).Italic
-                    and then N.Style.Weight = Faces (I).Weight
-                  then
+               declare
+                  I : constant Natural := Select_Face (N.Style);
+               begin
+                  if I /= 0 then
                      N.Face := I;
+                     N.Embolden := N.Style.Weight >= 600 and then Faces (I).Heaviest < 600;
                      if Length (Samples (I)) > 0 then
                         Append (Samples (I), Character'Val (10));
                      end if;
                      Append (Samples (I), Slice (Result.Visible, N.First + 1, N.Limit));
-                     exit;
                   end if;
-               end loop;
+               end;
             end if;
          end loop;
          for I in Samples'Range loop
