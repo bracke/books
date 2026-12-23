@@ -505,6 +505,12 @@ package body Books.Rendering is
                        (if Item.Line_Style = 0 then Doc.Info.Constant_Reference (Item.Node)
                         else Flow.Line_Nodes.Constant_Reference (Item.Line_Style));
                      Style : Styles.Computed renames Node_For (G).Style;
+                     --  Read unconditionally: a reference taken in only one
+                     --  branch of a short-circuit leaks the vector's tamper
+                     --  count in the optimized build.
+                     Face_Of : constant Natural := Doc.Info (G.Node).Face;
+                     Embolden : constant Boolean := Doc.Info (G.Node).Embolden;
+                     Drawn_Bolder : constant Boolean := Face_Of = 0 or else Embolden;
                      X : constant Float := Float (L) + Row.X + G.X;
                      Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                      Link : constant Natural := Doc.Info (G.Node).Link_Node;
@@ -543,13 +549,11 @@ package body Books.Rendering is
                                 Integer (G.Advance), 1, Color);
                         end if;
                         if G.Codepoint > 32 and then
-                          Load_Document (G.Codepoint, (if Own then Doc.Info (G.Node).Face else 0),
+                          Load_Document (G.Codepoint, (if Own then Face_Of else 0),
                                          G.Glyph_Index, Style.Italic, G.Font_Index)
                         then
                            Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
-                           if Style.Weight >= 600
-                             and then (Doc.Info (G.Node).Face = 0 or else Doc.Info (G.Node).Embolden)
-                           then
+                           if Style.Weight >= 600 and then Drawn_Bolder then
                               Paint (G.Codepoint, X + Style.Size / 28.0, Y,
                                      Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L);
                            end if;
