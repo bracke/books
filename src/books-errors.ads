@@ -2,7 +2,7 @@ package Books.Errors with Pure is
    type Category is (Success, IO, Malformed, Unsupported, Limit, Cancelled, Stale, Persistence, Renderer);
    type Code is (OK, Read_Error, Invalid_Zip, Invalid_Path, Duplicate_Name, Integrity_Error,
                  Encrypted, DRM_Protected, Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
-                 Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Fixed_Layout, Unsupported_Content,
+                 Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Unsupported_Content,
                  Save_Error, Layout_Error, Window_Error, No_Selection, No_Match);
 
    --  Stable catalogue keys are independent of ordinal positions.
@@ -25,7 +25,6 @@ package Books.Errors with Pure is
          when Invalid_URI => "error.uri",
          when Invalid_XML => "error.xml",
          when Invalid_Package => "error.package",
-         when Fixed_Layout => "error.fixed",
          when Unsupported_Content => "error.content",
          when Save_Error => "error.save",
          when Layout_Error => "error.layout",
@@ -37,7 +36,7 @@ package Books.Errors with Pure is
      (case Value is
          when OK => Success,
          when Read_Error => IO,
-         when Encrypted | DRM_Protected | Unsupported_Method | Fixed_Layout | Unsupported_Content => Unsupported,
+         when Encrypted | DRM_Protected | Unsupported_Method | Unsupported_Content => Unsupported,
          when Too_Large => Limit,
          when Stopped => Cancelled,
          when Source_Changed => Stale,

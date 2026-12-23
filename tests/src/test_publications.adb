@@ -17,10 +17,18 @@ procedure Test_Publications is
    P : Publication;
    Status : Code;
 
-   procedure Check (From, Into : String; Expected : Code := Invalid_Package) is
+   --  The fixture package with From replaced by Into, and From_2 by Into_2.
+   function Edited (From, Into, From_2, Into_2 : String) return String is
       Start : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, From);
-      OPF : constant String := Ada.Strings.Fixed.Replace_Slice
-        (Fixtures.OPF, Start, Start + From'Length - 1, Into);
+      Once : constant String := Ada.Strings.Fixed.Replace_Slice (Fixtures.OPF, Start, Start + From'Length - 1, Into);
+      Second : constant Natural := (if From_2 = "" then 0 else Ada.Strings.Fixed.Index (Once, From_2));
+   begin
+      return (if Second = 0 then Once else Ada.Strings.Fixed.Replace_Slice (Once, Second, Second + From_2'Length - 1,
+                                                                             Into_2));
+   end Edited;
+
+   procedure Check (From, Into : String; Expected : Code := Invalid_Package; From_2, Into_2 : String := "") is
+      OPF : constant String := Edited (From, Into, From_2, Into_2);
    begin
       Fixtures.Write (Name, Fixtures.Build (Package_XML => OPF));
       Books.Containers.Open (Book, Name, Stop, Status);
@@ -65,8 +73,28 @@ begin
    Check ("one.xhtml", "../outside");
    Check ("idref=""c""", "idref='absent'");
    Check ("<spine><itemref idref=""c""/></spine>", "");
-   Check ("</metadata>", "<meta property='rendition:layout'>pre-paginated</meta></metadata>", Fixed_Layout);
-   Check ("<itemref ", "<itemref properties='rendition:layout-pre-paginated' ", Fixed_Layout);
+   --  Fixed layout: the package's rendition:layout and viewport, each
+   --  spine item's override, and viewport declarations.
+   Check ("</metadata>", "<meta property='rendition:layout'>pre-paginated</meta>"
+          & "<meta property='rendition:viewport'>width=1200, height=1600</meta></metadata>", OK);
+   Assert (P.Fixed_Default and then P.Spine (1).Fixed and then P.Viewport_Width = 1200
+           and then P.Viewport_Height = 1600, "a fixed-layout package");
+   Check ("</metadata>", "<meta property='rendition:layout'>pre-paginated</meta></metadata>", OK,
+          "<spine>", "<spine><itemref idref='c' properties='rendition:layout-reflowable'/>");
+   Assert (P.Fixed_Default and then not P.Spine (1).Fixed and then P.Spine (2).Fixed,
+           "a reflowable item in a fixed-layout package");
+   Check ("<itemref ", "<itemref properties='rendition:layout-pre-paginated' ", OK);
+   Assert (not P.Fixed_Default and then P.Spine (1).Fixed, "a fixed item in a reflowable package");
+   Check ("</metadata>", "<meta refines='#x' property='rendition:layout'>pre-paginated</meta></metadata>", OK);
+   Assert (not P.Fixed_Default and then not P.Spine (1).Fixed, "a refining rendition:layout is not the package's");
+   declare
+      W, H : Natural;
+   begin
+      Parse_Viewport ("height = 900 ; Width=600.5", W, H);
+      Assert (W = 600 and then H = 900, "viewport" & W'Image & H'Image);
+      Parse_Viewport ("width=device-width, initial-scale=1", W, H);
+      Assert (W = 0 and then H = 0, "a viewport without numbers");
+   end;
    Fixtures.Write (Name, Fixtures.Build (Fixtures.DRM));
    Books.Containers.Open (Book, Name, Stop, Status);
    Load (Book, Stop, P, Status);

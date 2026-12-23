@@ -62,7 +62,7 @@ procedure Books_Tests is
               (case Value is
                   when OK => Success,
                   when Read_Error => IO,
-                  when Fixed_Layout | Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected
+                  when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected
                      => Unsupported,
                   when Too_Large => Limit,
                   when Stopped => Cancelled,

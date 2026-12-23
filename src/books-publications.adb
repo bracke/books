@@ -1,3 +1,4 @@
+with Ada.Strings.Fixed;
 with Ada.Characters.Handling;
 with Ada.Streams;
 with Books.URIs;
@@ -73,7 +74,7 @@ package body Books.Publications is
             xor Key (1 + Ada.Streams.Stream_Element_Offset (I) mod Length)));
       end loop;
    end Deobfuscate;
-   Invalid, Fixed_Page, Unsupported, Cancel : exception;
+   Invalid, Unsupported, Cancel : exception;
    package Paths is new Ada.Containers.Vectors (Positive, Text);
 
    function Rootfiles (Tree : XML.Elements.Vector) return Paths.Vector is
@@ -170,10 +171,9 @@ package body Books.Publications is
       procedure Add_Chapter (E : XML.Element) is
          ID : Text := To_Unbounded_String (XML.Get (E, "idref"));
          Linear : constant String := XML.Get (E, "linear");
+         Properties : constant String := XML.Get (E, "properties");
       begin
-         if XML.Token (XML.Get (E, "properties"), "rendition:layout-pre-paginated") then
-            raise Fixed_Page;
-         elsif not P.Manifest.Contains (ID) or else Linear not in "" | "yes" | "no" then
+         if not P.Manifest.Contains (ID) or else Linear not in "" | "yes" | "no" then
             raise Invalid;
          end if;
          while P.Manifest (ID).Media_Type /= "application/xhtml+xml" loop
@@ -182,7 +182,10 @@ package body Books.Publications is
                raise Unsupported;
             end if;
          end loop;
-         P.Spine.Append (Chapter'(Types.Occurrence_ID (P.Spine.Last_Index + 1), ID, Linear /= "no"));
+         P.Spine.Append (Chapter'(Types.Occurrence_ID (P.Spine.Last_Index + 1), ID, Linear /= "no",
+                                  XML.Token (Properties, "rendition:layout-pre-paginated")
+                                  or else (P.Fixed_Default
+                                           and then not XML.Token (Properties, "rendition:layout-reflowable"))));
       end Add_Chapter;
    begin
       P := (others => <>);
@@ -235,10 +238,13 @@ package body Books.Publications is
                   end;
                end if;
             elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
-              and then XML.Get (E, "property") = "rendition:layout"
-              and then XML.Token (To_String (E.Content), "pre-paginated")
+              and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:layout"
             then
-               raise Fixed_Page;
+               P.Fixed_Default := XML.Token (To_String (E.Content), "pre-paginated");
+            elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
+              and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:viewport"
+            then
+               Parse_Viewport (To_String (E.Content), P.Viewport_Width, P.Viewport_Height);
             elsif E.Parent = Manifest and then E.URI = OPF and then E.Name = "item" then
                Add_Item (E);
             end if;
@@ -357,6 +363,57 @@ package body Books.Publications is
       return OK;
    end Protection;
 
+   procedure Parse_Viewport (Content : String; Width, Height : out Natural) is
+      Start : Positive := Content'First;
+
+      --  A number of CSS pixels, its fraction dropped, or zero.
+      function Number (Value : String) return Natural is
+         Last : Natural := Value'First - 1;
+      begin
+         while Last < Value'Last and then Value (Last + 1) in '0' .. '9' and then Last - Value'First < 5 loop
+            Last := Last + 1;
+         end loop;
+         if Last < Value'First then
+            return 0;
+         end if;
+         return Natural'Value (Value (Value'First .. Last));
+      end Number;
+
+      procedure Take (Part : String) is
+         Item : constant String := Ada.Characters.Handling.To_Lower (Ada.Strings.Fixed.Trim (Part, Ada.Strings.Both));
+         Equals : Natural := 0;
+      begin
+         for I in Item'Range loop
+            if Item (I) = '=' then
+               Equals := I;
+               exit;
+            end if;
+         end loop;
+         if Equals > Item'First then
+            declare
+               Key : constant String := Ada.Strings.Fixed.Trim (Item (Item'First .. Equals - 1), Ada.Strings.Both);
+               Value : constant String := Ada.Strings.Fixed.Trim (Item (Equals + 1 .. Item'Last), Ada.Strings.Both);
+            begin
+               if Key = "width" then
+                  Width := Number (Value);
+               elsif Key = "height" then
+                  Height := Number (Value);
+               end if;
+            end;
+         end if;
+      end Take;
+   begin
+      Width := 0;
+      Height := 0;
+      for I in Content'Range loop
+         if Content (I) in ',' | ';' then
+            Take (Content (Start .. I - 1));
+            Start := I + 1;
+         end if;
+      end loop;
+      Take (Content (Start .. Content'Last));
+   end Parse_Viewport;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False)
@@ -390,7 +447,6 @@ package body Books.Publications is
                Result.Alternatives := List.Last_Index - 1;
                return;
             exception
-               when Fixed_Page => Status := Fixed_Layout;
                when Invalid => Status := Invalid_Package;
                when Unsupported => Status := Unsupported_Content;
             end;

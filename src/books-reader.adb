@@ -263,7 +263,7 @@ package body Books.Reader is
       S.Dirty := False;
       S.Reset_Pending := False;
       S.Save_Error_Pending := False;
-      S.Options := (Defaults with delta Width => Width);
+      S.Options := (Defaults with delta Width => Width, Height => Height);
       S.Match := 0;
       S.Match_End := 0;
       Clear_Selection (S);
@@ -320,6 +320,7 @@ package body Books.Reader is
    begin
       if S.Status = OK and then (Width /= Old.Width or else Height /= H) then
          S.Options.Width := Width;
+         S.Options.Height := Height;
          S.Height := Height;
          Visit (S, Font, Here (S), Reload => True);
          if S.Notice /= OK then
@@ -1003,6 +1004,7 @@ package body Books.Reader is
          when Restyle =>
             Candidate.Options := Candidate.Target_Options;
             Candidate.Options.Width := Candidate.Target_Width;
+            Candidate.Options.Height := Candidate.Target_Height;
             Candidate.Height := Candidate.Target_Height;
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Count_Pages => Measure_Book (Candidate, Font);
@@ -1014,6 +1016,7 @@ package body Books.Reader is
             end if;
          when Paginate =>
             Candidate.Options.Width := Candidate.Target_Width;
+            Candidate.Options.Height := Candidate.Target_Height;
             Candidate.Height := Candidate.Target_Height;
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Idle => null;

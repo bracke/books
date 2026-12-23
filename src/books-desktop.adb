@@ -426,6 +426,7 @@ package body Books.Desktop is
                Work.Options.Publisher := V.Preferences.Publisher;
                Work.Options.Scale := V.Scale;
                Work.Height := Height (V);
+               Work.Options.Height := Height (V);
                Running := Tabs (I).Request;
                Work.Request := Running;
                Loader.Start (Work);

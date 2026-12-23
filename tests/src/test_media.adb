@@ -423,5 +423,67 @@ begin
       Assert (Second_Run.Atlas_Generation = Generation and then Frame.Vertices = Later.Vertices,
               "frame drawn from the refilled atlas");
    end;
+   --  A fixed page: laid out at its viewport, scaled to fit the page area
+   --  and centred in it, as one page; an inline SVG's image drawn as it.
+   declare
+      Picture_Item : constant String := "<item id='pic' href='image' media-type='image/png'/>";
+      --  More text than one page holds.
+      function Overflow (Count : Natural) return String is
+        (if Count = 0 then "" else "<p>overflowing text</p>" & Overflow (Count - 1));
+      function Fixed_Book (Package_Meta, Properties, Head : String) return String is
+        (Fixtures.Build
+           (Package_XML => Ada.Strings.Fixed.Replace_Slice
+              (Ada.Strings.Fixed.Insert (Ada.Strings.Fixed.Replace_Slice
+                 (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "</metadata>"),
+                  Ada.Strings.Fixed.Index (Fixtures.OPF, "</metadata>") + 10, Package_Meta & "</metadata>"),
+               Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>") + Package_Meta'Length, Picture_Item),
+               Ada.Strings.Fixed.Index (Fixtures.OPF, "<itemref ") + Package_Meta'Length + Picture_Item'Length,
+               Ada.Strings.Fixed.Index (Fixtures.OPF, "<itemref ") + Package_Meta'Length + Picture_Item'Length + 8,
+               "<itemref " & Properties & " "),
+            Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><head>" & Head & "</head>"
+            & "<body style='margin:0'><svg xmlns='http://www.w3.org/2000/svg' "
+            & "xmlns:xlink='http://www.w3.org/1999/xlink' width='600' height='800'>"
+            & "<image width='600' height='800' xlink:href='image'/></svg>"
+            & "<p>one</p><p>two</p><p>three</p><p>four</p><p>five</p><p>six</p><p>seven</p><p>eight</p>"
+            & "<p>nine</p><p>ten</p><p>eleven</p><p>twelve</p><p>thirteen</p><p>fourteen</p>" & Overflow (60)
+            & "</body></html>",
+            Picture => PNG));
+      Viewport : constant String := "<meta name='viewport' content='width=600, height=800'/>";
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.01);
+   begin
+      Fixtures.Write (File, Fixed_Book ("", "properties='rendition:layout-pre-paginated'", Viewport));
+      Books.Reader.Open (S, File, Font, 300, 200);
+      Assert (S.Status = OK and then S.Doc.Fixed and then S.Doc.Page_Width = 150 and then S.Doc.Page_Height = 200,
+              "a fixed page fits its viewport into the page area" & S.Status'Image & S.Doc.Page_Width'Image);
+      Assert (not S.Doc.Pictures.Is_Empty and then Near (S.Flow.Rows (1).X, 75.0) and then S.Flow.Rows (1).Y = 0.0
+              and then Near (S.Flow.Rows (1).Width, 150.0) and then Near (S.Flow.Rows (1).Height, 75.0),
+              "the inline SVG's image, scaled and centred" & S.Flow.Rows (1).X'Image & S.Flow.Rows (1).Width'Image);
+      Assert (S.Flow.Pages = 1 and then S.Flow.Rows.Last_Index > 2
+              and then (for all R of S.Flow.Rows => R.Page = 1 and then R.Y + R.Height <= 200.0 + 0.01
+                                                     and then R.X >= 75.0 - 0.01)
+              and then S.Flow.Rows (2).Height < 8.0, "one page, its text at the page's scale");
+      Draw (S'Access, V, Font, Frame);
+      Assert (Frame.Icon_Quad_Count = 1 and then Frame.Glyph_Vertex_Count > 0, "a fixed page drawn");
+      Books.Reader.Resize (S, Font, 600, 200);
+      Assert (S.Doc.Page_Width = 150 and then Near (S.Flow.Rows (1).X, 225.0), "fitted again when resized");
+      Books.Reader.Resize (S, Font, 300, 400);
+      Assert (S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 400 and then S.Flow.Rows (1).X = 0.0,
+              "taller page area" & S.Doc.Page_Width'Image);
+      --  The package's viewport, then the page area, for a page without one.
+      Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>"
+                                        & "<meta property='rendition:viewport'>width=300, height=200</meta>", "", ""));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status = OK and then S.Doc.Fixed and then S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 200,
+              "a fixed-layout book, sized by its package's viewport");
+      Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>", "", ""));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status = OK and then S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 400,
+              "a page without a viewport fills the page area");
+      --  Reflowable in a fixed-layout package: reflowed, not fitted.
+      Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>",
+                                        "properties='rendition:layout-reflowable'", Viewport));
+      Books.Reader.Open (S, File, Font, 300, 200);
+      Assert (S.Status = OK and then not S.Doc.Fixed and then S.Flow.Pages > 1, "a reflowable page reflows");
+   end;
    Ada.Directories.Delete_File (File);
 end Test_Media;

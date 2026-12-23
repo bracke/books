@@ -101,11 +101,14 @@ package Books.Styles is
    package Pseudo_Boxes is new Ada.Containers.Vectors (Positive, Pseudo_Box);
    type Preferences is record
       Width : Positive := 800;
+      --  The page's height, in device pixels: a fixed page is scaled to fit
+      --  Width and Height.
+      Height : Positive := 600;
       Base_Size : Positive range 8 .. 72 := 18;
       Publisher : Boolean := True;
       --  Device pixels per CSS pixel: absolute lengths, the base size and
       --  images' natural sizes are multiplied by it.
-      Scale : Float range 1.0 .. 8.0 := 1.0;
+      Scale : Float range 0.01 .. 8.0 := 1.0;
    end record;
 
    --  A list item's marker for its counter's Value: a bullet, a number in

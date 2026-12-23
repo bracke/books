@@ -41,7 +41,7 @@ procedure Test_Navigation is
          P.NCX := P.Navigation;
          P.Navigation := Null_Unbounded_String;
       end if;
-      P.Spine.Append (Books.Publications.Chapter'(2, To_Unbounded_String ("c"), False));
+      P.Spine.Append (Books.Publications.Chapter'(2, To_Unbounded_String ("c"), False, False));
       Load (Book, P, Stop, G, Status);
       Assert (Status = OK, "navigation");
    end Read;

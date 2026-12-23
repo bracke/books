@@ -49,6 +49,11 @@ package Books.Documents is
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
       Scale : Float := 1.0;  --  Styles.Preferences.Scale it was styled at.
+      --  A fixed page (rendition:layout pre-paginated): laid out as one
+      --  page of Page_Width by Page_Height device pixels, its viewport
+      --  scaled to fit the page area.
+      Fixed : Boolean := False;
+      Page_Width, Page_Height : Positive := 1;
       --  The chapter's share of Budgets.Documents, across every open tab:
       --  its vectors at capacity, its text and the strings of its tree.
       Reservation : Budgets.Lease;

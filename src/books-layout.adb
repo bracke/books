@@ -240,7 +240,8 @@ package body Books.Layout is
       return 0;
    end Hit;
 
-   procedure Reflow
+   --  Lay Doc out in pages of Width by Height.
+   procedure Reflow_Page
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
    is
@@ -2285,5 +2286,59 @@ package body Books.Layout is
       when Missing_Font =>
          Result := (others => <>);
          Status := Layout_Error;
+   end Reflow_Page;
+
+   procedure Reflow
+     (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
+      Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
+   is
+   begin
+      if not Doc.Fixed then
+         Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status);
+         return;
+      end if;
+      --  A fixed page: laid out at its own size, clipped to that one page,
+      --  and centred in the page area.
+      Reflow_Page (Doc, Font, Doc.Page_Width, Doc.Page_Height, Stop, Result, Status);
+      if Status /= OK then
+         return;
+      end if;
+      declare
+         DX : constant Float := Float'Max (0.0, Float (Width - Integer'Min (Width, Doc.Page_Width)) / 2.0);
+         DY : constant Float := Float'Max (0.0, Float (Height - Integer'Min (Height, Doc.Page_Height)) / 2.0);
+         Kept, Last_Glyph : Natural := 0;
+      begin
+         while Kept < Result.Rows.Last_Index and then Result.Rows (Kept + 1).Page = 1 loop
+            Kept := Kept + 1;
+         end loop;
+         for R in 1 .. Kept loop
+            Last_Glyph := Natural'Max (Last_Glyph, Result.Rows (R).End_Glyph);
+         end loop;
+         Result.Items.Set_Length (Ada.Containers.Count_Type (Last_Glyph));
+         Result.Rows.Set_Length (Ada.Containers.Count_Type (Kept));
+         for I in reverse 1 .. Result.Decorations.Last_Index loop
+            if Result.Decorations (I).First_Row > Kept then
+               Result.Decorations.Delete (I);
+            else
+               Result.Decorations (I).Last_Row := Natural'Min (Kept, Result.Decorations (I).Last_Row);
+               Result.Decorations (I).X := Result.Decorations (I).X + DX;
+            end if;
+         end loop;
+         for I in reverse 1 .. Result.Rules.Last_Index loop
+            if Result.Rules (I).Page > 1 then
+               Result.Rules.Delete (I);
+            else
+               Result.Rules (I).X := Result.Rules (I).X + DX;
+               Result.Rules (I).Top := Result.Rules (I).Top + DY;
+               Result.Rules (I).Bottom := Result.Rules (I).Bottom + DY;
+            end if;
+         end loop;
+         for R of Result.Rows loop
+            R.X := R.X + DX;
+            R.Y := R.Y + DY;
+            R.Baseline := R.Baseline + DY;
+         end loop;
+         Result.Pages := 1;
+      end;
    end Reflow;
 end Books.Layout;

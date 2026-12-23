@@ -20,7 +20,7 @@ V1 includes:
 - Full-book search, selection/copy, bookmarks, coloured highlights, notes, Markdown and JSON export, reading-position and preference restoration.
 - Accessible UI and reading content, localization, Linux/Windows/macOS packaging.
 
-Not in V1: DRM, fixed-layout books, JavaScript, media overlays, audio/video, TTS, online services, OPDS, synchronization, format conversion, editing, plug-ins, AI, complete HTML/CSS browser compatibility. Detect incompatible content explicitly. EPUB Reading Systems 3.3 requires fixed-layout support; V1 must not claim full reading-system conformance. The supported subset and deviations must be documented.
+Not in V1: DRM, two-page fixed-layout spreads, JavaScript, media overlays, audio/video, TTS, online services, OPDS, synchronization, format conversion, editing, plug-ins, AI, complete HTML/CSS browser compatibility. Detect incompatible content explicitly. Fixed-layout pages are shown one at a time, each scaled to fit the page area; V1 must not claim full reading-system conformance. The supported subset and deviations must be documented.
 
 Do not modify original book files, including ZIP metadata. Do not copy entire books to app storage. No network access for document resources; no telemetry. External hyperlinks may open only as an explicit user-confirmed host action using permitted schemes.
 
@@ -170,7 +170,7 @@ Tasks below define deliverables, prerequisites and acceptance. Package names are
 - Acceptance: valid relative paths and fragment resolution; traversal including encoded/special cases rejected; no host file writes/reads outside explicitly opened publication; zip-bomb limits, cancellation and stale snapshot test; malformed EPUB classified as error or documented compatibility warning.
 
 **T05 — XML and OPF model** (T04)
-- Implement/reuse bounded XML namespace parser; parse container.xml, choose rootfile deterministically (first supported rendition in listed order; report alternatives), parse EPUB2/3 OPF metadata, manifest, spine occurrence IDs, linear flags, media/fallback and rendition properties. Reject fixed-layout primary rendition or mark unsupported individual item without pretending it reflows. Detect encryption; only support declared standard font obfuscation where key/algorithm verified.
+- Implement/reuse bounded XML namespace parser; parse container.xml, choose rootfile deterministically (first supported rendition in listed order; report alternatives), parse EPUB2/3 OPF metadata, manifest, spine occurrence IDs, linear flags, media/fallback and rendition properties. Lay out pre-paginated items (the package's rendition:layout, or an itemref's override) as fixed pages: the page's viewport, scaled to fit the page area and centred, never reflowed. Detect encryption; only support declared standard font obfuscation where key/algorithm verified.
 - Acceptance: namespace prefix variations, UTF-8/UTF-16, Unicode metadata, valid rootfile and manifest resolution, duplicate/dangling IDs, fallback cycle, bad encoding, malicious entities, missing spine, mixed layout, unsupported DRM and font obfuscation fixtures. Core runs headlessly.
 
 **T06 — Navigation and publication diagnostics** (T05)

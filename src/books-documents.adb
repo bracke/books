@@ -73,6 +73,9 @@ package body Books.Documents is
       Invalid : exception;
       Attempts : Natural := 0;
       Image_Bytes : Natural := 0;
+      --  The preferences the chapter is styled at: Options, or a fixed
+      --  page's (Fit_Page).
+      Styled : Preferences := Options;
       function Position return Natural is (Length (Result.Visible));
 
       --  Table columns are placed in a grid of up to Max_Columns: a cell
@@ -826,6 +829,103 @@ package body Books.Documents is
             end if;
          end loop;
       end Load_Faces;
+
+      --  An inline SVG drawing an image, as fixed pages and covers wrap
+      --  their artwork, is shown as that image: the svg element becomes an
+      --  img of the first image's href, sized by the svg's width and height.
+      --  Books draws no other SVG content inline.
+      procedure Inline_Images is
+         SVG : constant String := "http://www.w3.org/2000/svg";
+         Link : constant String := "http://www.w3.org/1999/xlink";
+
+         function Field (E : XML.Element; Name : String; URI : String := "") return String is
+           (XML.Get (E, Name, URI));
+
+         --  A length attribute as CSS: a bare number in px.
+         function Length (Value : String) return String is
+           (if Value /= "" and then (for all C of Value => C in '0' .. '9' | '.') then Value & "px" else Value);
+      begin
+         for I in 1 .. Result.Tree.Last_Index loop
+            declare
+               E : XML.Element renames Result.Tree (I);
+            begin
+               if not E.Is_Text and then E.URI = SVG and then E.Name = "svg"
+                 and then (E.Parent = 0 or else Result.Tree (E.Parent).URI /= SVG)
+               then
+                  for J in I + 1 .. Natural'Max (I, E.Last) loop
+                     declare
+                        Item : XML.Element renames Result.Tree (J);
+                        Ref : constant String :=
+                          (if Field (Item, "href", Link) /= "" then Field (Item, "href", Link)
+                           else Field (Item, "href"));
+                     begin
+                        if not Item.Is_Text and then Item.URI = SVG and then Item.Name = "image" and then Ref /= "" then
+                           declare
+                              Size : constant String :=
+                                (if Field (E, "width") /= "" then "width:" & Length (Field (E, "width")) & ";" else "")
+                                & (if Field (E, "height") /= "" then "height:" & Length (Field (E, "height")) & ";"
+                                   else "");
+                              Kept : XML.Attributes.Vector;
+                           begin
+                              for F of E.Fields loop
+                                 if F.URI = "" and then To_String (F.Name) in "id" | "class" | "lang" then
+                                    Kept.Append (F);
+                                 end if;
+                              end loop;
+                              Kept.Append (XML.Attribute'(To_Unbounded_String ("src"), Null_Unbounded_String,
+                                                          To_Unbounded_String (Ref)));
+                              Kept.Append (XML.Attribute'(To_Unbounded_String ("alt"), Null_Unbounded_String,
+                                                          Null_Unbounded_String));
+                              Kept.Append (XML.Attribute'(To_Unbounded_String ("style"), Null_Unbounded_String,
+                                                          To_Unbounded_String (Size & Field (E, "style"))));
+                              E.Name := To_Unbounded_String ("img");
+                              E.URI := To_Unbounded_String (HTML);
+                              E.Fields := Kept;
+                           end;
+                           exit;
+                        end if;
+                     end;
+                  end loop;
+               end if;
+            end;
+         end loop;
+      end Inline_Images;
+
+      --  A fixed page is styled at the scale that fits its viewport, from
+      --  its viewport meta, else the package's rendition:viewport, else
+      --  the page area, into Options' width and height; at CSS's medium
+      --  size and with the publisher's styles, as it was designed.
+      procedure Fit_Page is
+         Page_W, Page_H : Natural := 0;
+      begin
+         for E of Result.Tree loop
+            if not E.Is_Text and then E.URI = HTML and then E.Name = "meta"
+              and then Ada.Characters.Handling.To_Lower (XML.Get (E, "name")) = "viewport"
+            then
+               Publications.Parse_Viewport (XML.Get (E, "content"), Page_W, Page_H);
+               exit;
+            end if;
+         end loop;
+         if Page_W = 0 or else Page_H = 0 then
+            Page_W := P.Viewport_Width;
+            Page_H := P.Viewport_Height;
+         end if;
+         if Page_W = 0 or else Page_H = 0 then
+            Page_W := Positive (Float'Max (1.0, Float (Options.Width) / Options.Scale));
+            Page_H := Positive (Float'Max (1.0, Float (Options.Height) / Options.Scale));
+         end if;
+         declare
+            Fit : constant Float := Float'Max
+              (0.01, Float'Min (8.0, Float'Min (Float (Options.Width) / Float (Page_W),
+                                              Float (Options.Height) / Float (Page_H))));
+         begin
+            Result.Fixed := True;
+            Result.Page_Width := Positive (Float'Max (1.0, Float'Rounding (Float (Page_W) * Fit)));
+            Result.Page_Height := Positive (Float'Max (1.0, Float'Rounding (Float (Page_H) * Fit)));
+            Styled := (Options with delta Width => Result.Page_Width, Height => Result.Page_Height,
+                       Scale => Fit, Base_Size => 16, Publisher => True);
+         end;
+      end Fit_Page;
    begin
       Result := (others => <>);
       if not Containers.Ready (Book) or else Containers.Fingerprint (Book) /= P.ID then
@@ -836,7 +936,6 @@ package body Books.Documents is
          return;
       end if;
       Result.Path := P.Manifest (P.Spine (Positive (ID)).Reference).Path;
-      Result.Scale := Options.Scale;
       Result.Occurrence := ID;
       XML.Load (Book, To_String (Result.Path), Stop, Result.Tree, Status);
       if Status /= OK then
@@ -845,10 +944,15 @@ package body Books.Documents is
       elsif Result.Tree (1).Name /= "html" or else Result.Tree (1).URI /= HTML then
          raise Invalid;
       end if;
+      if P.Spine (Positive (ID)).Fixed then
+         Fit_Page;
+      end if;
+      Result.Scale := Styled.Scale;
+      Inline_Images;
       declare
          Generated : Styles.Pseudo_Boxes.Vector;
       begin
-         CSS.Compute (Book, Result.Path, Result.Tree, Options, Stop, Sheet, Faces, Result.Unsupported, Status,
+         CSS.Compute (Book, Result.Path, Result.Tree, Styled, Stop, Sheet, Faces, Result.Unsupported, Status,
                       Generated);
          if Status /= OK then
             Result := (others => <>);

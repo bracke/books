@@ -21,6 +21,9 @@ package Books.Publications is
       ID : Types.Occurrence_ID;
       Reference : Text;
       Linear : Boolean;
+      --  Laid out as one fixed page (rendition:layout pre-paginated), not
+      --  reflowed.
+      Fixed : Boolean := False;
    end record;
    package Chapters is new Ada.Containers.Vectors (Positive, Chapter);
 
@@ -29,12 +32,22 @@ package Books.Publications is
       Package_Path, Version, Title, Creator, Language, Identifier : Text;
       Navigation, NCX : Text;
       RTL : Boolean := False;
+      --  The package's rendition:layout is pre-paginated, and the size its
+      --  rendition:viewport gives fixed pages without one of their own
+      --  (zero when it gives none).
+      Fixed_Default : Boolean := False;
+      Viewport_Width, Viewport_Height : Natural := 0;
       Alternatives : Natural := 0;
       Missing_Images : Natural := 0;
       Manifest : Manifest_Maps.Map;
       Spine : Chapters.Vector;
       UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
    end record;
+
+   --  The width and height in CSS pixels a viewport declaration gives
+   --  ("width=1200, height=1600", as the content of a viewport meta or a
+   --  rendition:viewport); zero for one it does not give as a number.
+   procedure Parse_Viewport (Content : String; Width, Height : out Natural);
 
    --  Whether a manifest media type names an image: Books decodes whatever
    --  image its bytes hold that Imagelib reads (PNG, JPEG, GIF, WebP, SVG,
