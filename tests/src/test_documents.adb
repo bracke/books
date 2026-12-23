@@ -260,6 +260,21 @@ begin
    Assert (Item ("x4").Style.Margin.Top = 42.0 and then Item ("x3").Style.Margin.Top = 0.0
            and then Item ("x3").Style.Margin.Bottom = 43.0 and then Item ("x4").Style.Margin.Bottom = 0.0,
            "sibling combinators in :where and :not");
+   --  :has with each kind of relative selector, its specificity, and no
+   --  :has inside :has.
+   Read (Prefix & "<head><style>div:has(img) {width:50px} div:has(> p.c) {height:51px}"
+         & "h2:has(+ p) {margin-top:52px} h2:has(~ ul li) {margin-bottom:53px} div:has(:has(p)) {width:1px}"
+         & "#h1:has(em), p {font-size:30px} p:has(em) {font-size:31px}"
+         & "</style></head><body><div id='h1'><span><img alt='i'/></span><p><em>e</em></p></div>"
+         & "<div id='h2'><p class='c'>c</p></div><h2 id='h3'>a</h2><p>b</p><h2 id='h4'>c</h2><ul><li>d</li></ul>"
+         & "<p id='h5'><em>f</em></p><div id='h6'><span><p class='c'>g</p></span></div></body></html>");
+   Assert (Item ("h1").Style.Width = 50.0 and then Item ("h2").Style.Width = 0.0
+           and then Item ("h2").Style.Height = 51.0 and then Item ("h1").Style.Height = 0.0
+           and then Item ("h6").Style.Height = 0.0, ":has descendants");
+   Assert (Item ("h3").Style.Margin.Top = 52.0 and then Item ("h4").Style.Margin.Top = 0.0
+           and then Item ("h3").Style.Margin.Bottom = 53.0 and then Item ("h4").Style.Margin.Bottom = 53.0,
+           ":has siblings");
+   Assert (Item ("h1").Style.Size = 30.0 and then Item ("h5").Style.Size = 31.0, ":has specificity");
    --  Generated content: counters with styles and scopes, nested quotes,
    --  attributes, the list-item counter nested, and ::first-letter.
    Read (Prefix & "<head><style>body {counter-reset:chap} h2 {counter-increment:chap}"

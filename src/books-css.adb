@@ -79,7 +79,7 @@ package body Books.CSS is
    end record;
    package Declarations is new Ada.Containers.Vectors (Positive, Declaration);
    --  A selector is parsed once into compounds of simple selectors.
-   type Simple_Kind is (Element_Sel, Id_Sel, Class_Sel, Attribute_Sel, Pseudo_Sel, Not_Sel, Is_Sel);
+   type Simple_Kind is (Element_Sel, Id_Sel, Class_Sel, Attribute_Sel, Pseudo_Sel, Not_Sel, Is_Sel, Has_Sel);
    type Pseudo_Kind is (First_Child, Last_Child, Only_Child, Nth_Child, Nth_Last_Child, First_Of_Type,
                         Last_Of_Type, Only_Of_Type, Nth_Of_Type, Nth_Last_Of_Type, Empty, Root, Link, Lang,
                         Dynamic);
@@ -94,7 +94,8 @@ package body Books.CSS is
       Fold : Boolean := False;
       --  An+B of the nth pseudo-classes.
       A, B : Integer := 0;
-      --  Arguments of :not and :is, complex selectors: a range of Lists.
+      --  Arguments of :not, :is and :has, complex selectors: a range of Lists.
+      --  A :has argument's first compound holds its leading combinator.
       First, Last : Natural := 0;
    end record;
    package Simples is new Ada.Containers.Vectors (Positive, Simple);
@@ -834,6 +835,11 @@ package body Books.CSS is
       Lists : Chains.Vector;
       Spaces_Of : Prefixes.Vector;
       Budget : Natural := 4_000_000;
+      --  The elements :has may visit in one chapter.
+      Has_Budget : Natural := 2_000_000;
+      Has_Spent : Boolean := False;
+      --  Whether a :has argument is being parsed; :has does not nest.
+      In_Has : Boolean := False;
       Bytes_Left : Natural := Max_Sheet;
       Imports_Left : Natural := 32;
       Chain : array (1 .. 8) of Unbounded_String;
@@ -1231,8 +1237,11 @@ package body Books.CSS is
             end if;
             Item.Kind := Pseudo_Sel;
             Weight := Weight + 300;
-            if Has_Argument and then Name in "not" | "is" | "where" | "matches" | "any" then
-               Item.Kind := (if Name = "not" then Not_Sel else Is_Sel);
+            if Has_Argument and then Name in "not" | "is" | "where" | "matches" | "any" | "has" then
+               if Name = "has" and then In_Has then
+                  raise Invalid;
+               end if;
+               Item.Kind := (if Name = "not" then Not_Sel elsif Name = "has" then Has_Sel else Is_Sel);
                declare
                   Text : constant String := To_String (Argument);
                   Start : Positive := Text'First;
@@ -1251,7 +1260,28 @@ package body Books.CSS is
                         if Part = "" then
                            raise Invalid;
                         end if;
-                        Chosen.Append (Chain_Of (Part, Depth + 1, Inner));
+                        if Name = "has" then
+                           --  A relative selector: a leading combinator, or a descendant.
+                           declare
+                              Lead : constant Character := (if Part (Part'First) in Separator then Part (Part'First)
+                                                            else ' ');
+                              Rest : constant String :=
+                                (if Lead = ' ' then Part else Trim (Part (Part'First + 1 .. Part'Last)));
+                              Relative : Parts.Vector;
+                           begin
+                              In_Has := True;
+                              Relative := Chain_Of (Rest, Depth + 1, Inner);
+                              In_Has := False;
+                              Relative (1).Relation := Lead;
+                              Chosen.Append (Relative);
+                           exception
+                              when others =>
+                                 In_Has := False;
+                                 raise;
+                           end;
+                        else
+                           Chosen.Append (Chain_Of (Part, Depth + 1, Inner));
+                        end if;
                         Most := Natural'Max (Most, Inner);
                      end;
                      Start := Stop_At + 1;
@@ -1459,7 +1489,10 @@ package body Books.CSS is
                               and then Have (Have'First .. Have'First + Want'Length) = Want & "-"));
 
       function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean;
-      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural) return Boolean;
+      --  Whether element I matches Chain up to Part. Given an Anchor, the
+      --  chain is relative: its first compound stands to Anchor as its
+      --  leading combinator says.
+      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural; Anchor : Natural := 0) return Boolean;
 
       function Holds (E : XML.Element; I : Positive; Item : Simple) return Boolean is
          Child : constant Boolean := E.Parent /= 0;
@@ -1509,6 +1542,35 @@ package body Books.CSS is
             when Not_Sel | Is_Sel =>
                return (for some L in Item.First .. Item.Last => Matches (Lists (L), Lists (L).Last_Index, I))
                  = (Item.Kind = Is_Sel);
+            when Has_Sel =>
+               --  The elements a relative selector can reach: I's subtree, or
+               --  the subtrees of its later siblings.
+               for L in Item.First .. Item.Last loop
+                  declare
+                     Lead : constant Character := Lists (L) (1).Relation;
+                     Parent : constant Natural := Tree (I).Parent;
+                     First : constant Positive := (if Lead in '+' | '~' then Tree (I).Last + 1 else I + 1);
+                     Last : constant Natural :=
+                       (if Lead not in '+' | '~' then Tree (I).Last
+                        elsif Parent = 0 then Tree.Last_Index else Tree (Parent).Last);
+                  begin
+                     for J in First .. Last loop
+                        if Has_Budget = 0 then
+                           --  Past its budget :has matches nothing, once warned.
+                           if not Has_Spent then
+                              Has_Spent := True;
+                              Warn;
+                           end if;
+                           return False;
+                        end if;
+                        Has_Budget := Has_Budget - 1;
+                        if not Tree (J).Is_Text and then Matches (Lists (L), Lists (L).Last_Index, J, I) then
+                           return True;
+                        end if;
+                     end loop;
+                  end;
+               end loop;
+               return False;
             when Pseudo_Sel =>
                case Item.Pseudo is
                   when First_Child => return Child and then Position (I) = 1;
@@ -1535,19 +1597,27 @@ package body Books.CSS is
       function Match (E : XML.Element; I : Positive; Piece : Positive) return Boolean is
         (for all K in Pieces (Piece).First .. Pieces (Piece).Last => Holds (E, I, Pool (K)));
 
-      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural) return Boolean is
+      function Matches (Chain : Parts.Vector; Part : Positive; I : Natural; Anchor : Natural := 0) return Boolean is
          Op : constant Character := Chain (Part).Relation;
          J : Natural := I;
       begin
          if I = 0 or else not Match (Tree (I), I, Chain (Part).Index) then
             return False;
          elsif Part = 1 then
-            return True;
+            if Anchor = 0 then
+               return True;
+            end if;
+            case Op is
+               when '>' => return Tree (I).Parent = Anchor;
+               when '+' => return Previous (I) = Anchor;
+               when '~' => return I > Anchor and then Tree (I).Parent = Tree (Anchor).Parent;
+               when others => return I > Anchor and then I <= Tree (Anchor).Last;
+            end case;
          end if;
          loop
             J := (if Op in '+' | '~' then Previous (J) else Tree (J).Parent);
             exit when J = 0;
-            if Matches (Chain, Part - 1, J) then
+            if Matches (Chain, Part - 1, J, Anchor) then
                return True;
             end if;
             exit when Op in '>' | '+';
