@@ -243,6 +243,8 @@ package body Books.Styles is
       Result.Position := Static_Position;
       Result.Offset := (others => 0.0);
       Result.Placed := [others => False];
+      Result.Stacked := False;
+      Result.Z_Index := 0;
       Result.Columns := 0;
       Result.Column_Width := 0.0;
       Result.Column_Gap := -1.0;

@@ -71,6 +71,9 @@ package Books.Styles is
       Position : Position_Kind := Static_Position;
       Offset : Edges;
       Placed : Sides := [others => False];
+      --  z-index: Stacked False for auto.
+      Stacked : Boolean := False;
+      Z_Index : Integer := 0;
       --  Multi-column layout: column-count (0 for auto), column-width (0
       --  for auto), column-gap (negative for normal, 1em), column-rule,
       --  column-span: all, column-fill: auto, and breaks before and after

@@ -56,7 +56,7 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
-                     Float_P, Clear_P, Position_P, Inset_T, Inset_R, Inset_B, Inset_L,
+                     Float_P, Clear_P, Position_P, Z_P, Inset_T, Inset_R, Inset_B, Inset_L,
                      Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
                      Col_Span, Col_Fill, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
@@ -428,6 +428,8 @@ package body Books.CSS is
          return Float_P;
       elsif Name = "position" then
          return Position_P;
+      elsif Name = "z-index" then
+         return Z_P;
       elsif Name = "top" then
          return Inset_T;
       elsif Name = "right" then
@@ -588,6 +590,9 @@ package body Books.CSS is
                when Float_P => C.Floating := Source.Floating;
                when Clear_P => C.Clearing := Source.Clearing;
                when Position_P => C.Position := Source.Position;
+               when Z_P =>
+                  C.Stacked := Source.Stacked;
+                  C.Z_Index := Source.Z_Index;
                when Inset_T =>
                   C.Offset.Top := Source.Offset.Top;
                   C.Placed (Top) := Source.Placed (Top);
@@ -805,6 +810,24 @@ package body Books.CSS is
                C.Position := Absolute_Position;
             else
                raise Invalid;
+            end if;
+         when Z_P =>
+            if S = "auto" then
+               C.Stacked := False;
+               C.Z_Index := 0;
+            else
+               declare
+                  Digits_Of : constant String := (if S'Length > 1 and then S (S'First) in '-' | '+'
+                                                  then S (S'First + 1 .. S'Last) else S);
+               begin
+                  if Digits_Of = "" or else Digits_Of'Length > 6
+                    or else (for some Digit of Digits_Of => Digit not in '0' .. '9')
+                  then
+                     raise Invalid;
+                  end if;
+                  C.Stacked := True;
+                  C.Z_Index := (if S (S'First) = '-' then -1 else 1) * Integer'Value (Digits_Of);
+               end;
             end if;
          --  Offsets: a percentage of the page's width, or of its height for
          --  top and bottom.

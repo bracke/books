@@ -1,4 +1,5 @@
 with Ada.Containers;
+with Ada.Containers.Vectors;
 with Books.Layout;
 with Books.Media;
 with Books.Documents;
@@ -20,6 +21,8 @@ package body Books.Rendering is
    use type Reader.Operation;
    use Ada.Strings.Unbounded, Guikit.Draw;
    use type Textrender.Status_Code;
+   package Integer_Vectors is new Ada.Containers.Vectors (Positive, Integer);
+   package Integer_Sorting is new Integer_Vectors.Generic_Sorting;
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
    function Tab_Width (V : View) return Positive is
      (Integer'Max (1, (V.Width - Sidebar (V)) / Integer'Max (1, V.Count)));
@@ -128,9 +131,14 @@ package body Books.Rendering is
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
       Batch : out Guikit.Vulkan.Submission_Batch)
    is
-      Background : Rectangle_Command_Vectors.Vector;
+      Background, Overlay : Rectangle_Command_Vectors.Vector;
       Icons : Icon_Command_Vectors.Vector;
       Run : Text_Render_Result;
+      --  Drawing into guikit's overlay layer, over the whole main layer:
+      --  positioned boxes stacked above the flow (Page).
+      Over : Boolean := False;
+      --  Not while a prompt or list is drawn over the page.
+      Layered : constant Boolean := V.Input = Reading;
       M : Textrender.Glyph_Metric;
       Used_Embedded : Boolean := False;
       function P (N : Integer) return Integer is (Px (V, N));
@@ -190,8 +198,16 @@ package body Books.Rendering is
       procedure Box (X, Y, W, H : Integer; Color : Render_Color) is
       begin
          if X in 0 .. V.Width - 1 and then Y in 0 .. V.Height - 1 and then W > 0 and then H > 0 then
-            Background.Append (Rectangle_Command'(X, Y, Integer'Min (W, V.Width - X),
-                                                  Integer'Min (H, V.Height - Y), Color));
+            declare
+               Item : constant Rectangle_Command :=
+                 (X, Y, Integer'Min (W, V.Width - X), Integer'Min (H, V.Height - Y), Color);
+            begin
+               if Over then
+                  Overlay.Append (Item);
+               else
+                  Background.Append (Item);
+               end if;
+            end;
          end if;
       end Box;
 
@@ -212,10 +228,18 @@ package body Books.Rendering is
             E := Trim (Y1 - Float (Top (V) + Height (V)));
          end if;
          if M.W > A + D and then M.H > B + E then
-            Run.Glyphs.Append
-              (Glyph_Command'(X0 + Float (A) * Scale, Y0 + Float (B) * Scale, Float (M.W - A - D) * Scale,
-                              Float (M.H - B - E) * Scale, M.U0, M.V0, M.U1, M.V1, Color, C,
-                              M.X + A, M.Y + B, M.W - A - D, M.H - B - E));
+            declare
+               Item : constant Glyph_Command :=
+                 (X0 + Float (A) * Scale, Y0 + Float (B) * Scale, Float (M.W - A - D) * Scale,
+                  Float (M.H - B - E) * Scale, M.U0, M.V0, M.U1, M.V1, Color, C,
+                  M.X + A, M.Y + B, M.W - A - D, M.H - B - E);
+            begin
+               if Over then
+                  Run.Overlay_Glyphs.Append (Item);
+               else
+                  Run.Glyphs.Append (Item);
+               end if;
+            end;
          end if;
       end Paint;
 
@@ -262,6 +286,31 @@ package body Books.Rendering is
          --  A rectangle clipped to this page's column and text area: backgrounds,
          --  borders, marks, selections and decorations never spill over the
          --  other page, the margins or the bars.
+         --  The stacking layer a node is painted in, after CSS: the flow in
+         --  0, a positioned box with z-index auto or 0, and what is in it,
+         --  in 1; one with a z-index Z in 2 Z, below the flow for a negative
+         --  Z, or 2 Z + 1 above it. The nearest positioned box decides.
+         function Stack (Node : Natural) return Integer is
+            use type Styles.Position_Kind;
+            N : Natural := Node;
+         begin
+            while N /= 0 loop
+               declare
+                  Style : Styles.Computed renames Doc.Info (N).Style;
+               begin
+                  if Style.Position /= Styles.Static_Position then
+                     return (if not Style.Stacked or else Style.Z_Index = 0 then 1
+                             elsif Style.Z_Index < 0 then 2 * Integer'Max (Style.Z_Index, -100_000)
+                             else 2 * Integer'Min (Style.Z_Index, 100_000) + 1);
+                  end if;
+               end;
+               N := Doc.Tree (N).Parent;
+            end loop;
+            return 0;
+         end Stack;
+         function Row_Stack (Row : Layout.Line) return Integer is
+           (if Row.Start_Glyph <= Row.End_Glyph then Stack (Flow.Items (Row.Start_Glyph).Node) else 0);
+
          procedure Fill (X, Y, W, H : Integer; Color : Render_Color) is
             X0 : constant Integer := Integer'Max (X, L);
             Y0 : constant Integer := Integer'Max (Y, Top (V));
@@ -293,7 +342,7 @@ package body Books.Rendering is
             Icons.Append (Icon_Command'
               (X => X, Y => First, Size => W, Thumbnail_Width => P.Width, Thumbnail_Height => P.Height - Skip,
                Thumbnail_Pixels => Pixels, Draw_Width => Integer'Min (W, L + Slot - X),
-               Draw_Height => Y + H - First, Clip_Bottom => Last, others => <>));
+               Draw_Height => Y + H - First, Clip_Bottom => Last, Overlay => Over, others => <>));
          end Picture;
 
          --  One border side, H high and W wide, drawn as its style asks:
@@ -446,14 +495,14 @@ package body Books.Rendering is
 
          --  Each block box with a background or border, outermost first, as
          --  the slice of it on this page, clipped to the page.
-         procedure Boxes is
+         procedure Boxes (Layer : Integer) is
             Start : constant Positive := First_On_Page;
          begin
             if Start > Flow.Rows.Last_Index or else Flow.Rows (Start).Page /= Number then
                return;
             end if;
             for D of Flow.Decorations loop
-               if D.Last_Row >= D.First_Row and then D.Last_Row >= Start
+               if Stack (D.Node) = Layer and then D.Last_Row >= D.First_Row and then D.Last_Row >= Start
                  and then Flow.Rows (D.First_Row).Page <= Number
                then
                   declare
@@ -522,104 +571,139 @@ package body Books.Rendering is
                end if;
             end loop;
          end Boxes;
+         procedure Paint_Layer (Layer : Integer) is
+         begin
+            Over := Layered and then Layer > 0;
+            Boxes (Layer);
+            --  Column rules, in the rule's color or the border color.
+            for R of Flow.Rules loop
+               if R.Page = Number and then Stack (R.Node) = Layer then
+                  Fill (L + Integer (R.X - R.Width / 2.0), Base + Integer (R.Top), Integer'Max (1, Integer (R.Width)),
+                        Integer (R.Bottom - R.Top),
+                        Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+               end if;
+            end loop;
+            for Row of Flow.Rows loop
+               exit when Row.Page > Number;
+               if Row.Page = Number and then Row_Stack (Row) = Layer
+              and then Base + Integer (Row.Y + Row.Height) > Top (V)
+                 and then Base + Integer (Row.Y) < Top (V) + Height (V)
+               then
+                  declare
+                     Role : Accessibility_Role := Role_Static_Text;
+                     Node : Natural := (if Row.Start_Glyph <= Row.End_Glyph then
+                                           Flow.Items (Row.Start_Glyph).Node else 0);
+                  begin
+                     while Node /= 0 loop
+                        Decorate (Row, Node);
+                        if Doc.Info (Node).Kind = Documents.Heading then
+                           Role := Role_Heading;
+                        end if;
+                        Node := Doc.Tree (Node).Parent;
+                     end loop;
+                     Describe (Role, Slice (Doc.Visible, Row.First + 1, Row.Limit),
+                               Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
+                               Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)),
+                               Selected => Own and then Row.First < S.Selection_End
+                                             and then Row.Limit > S.Selection_Start);
+                  end;
+                  for I in Row.Start_Glyph .. Row.End_Glyph loop
+                     declare
+                        G : Layout.Glyph renames Flow.Items (I);
+                        --  A glyph on a block's first line has its node as ::first-line styles it.
+                        function Node_For (Item : Layout.Glyph) return Documents.Nodes.Constant_Reference_Type is
+                          (if Item.Line_Style = 0 then Doc.Info.Constant_Reference (Item.Node)
+                           else Flow.Line_Nodes.Constant_Reference (Item.Line_Style));
+                        Style : Styles.Computed renames Node_For (G).Style;
+                        --  Read unconditionally: a reference taken in only one
+                        --  branch of a short-circuit leaks the vector's tamper
+                        --  count in the optimized build.
+                        Face_Of : constant Natural := Doc.Info (G.Node).Face;
+                        Embolden : constant Boolean := Doc.Info (G.Node).Embolden;
+                        Drawn_Bolder : constant Boolean := Face_Of = 0 or else Embolden;
+                        X : constant Float := Float (L) + Row.X + G.X;
+                        Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
+                        Link : constant Natural := Doc.Info (G.Node).Link_Node;
+                        Color : constant Render_Color := Colors.Resolve
+                          (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));
+                     begin
+                        if Doc.Pictures.Contains (G.Node) then
+                           Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
+                                    Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
+                        elsif X + G.Advance >= Float (L) and then X < Float (L + Slot) then
+                           if Link > 0 and then (I = Row.Start_Glyph or else
+                             Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)
+                           then
+                              Describe (Role_Button,
+                                        Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
+                                        Integer'Max (L, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
+                                        Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
+                           end if;
+                           for M of S.Marks loop
+                              if Own and then Reader.Covers (S.all, M, G.First, G.Limit) then
+                                 Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                                      (case M.Color is
+                                          when Reader.Gold => Accent_Gold_Color,
+                                          when Reader.Green => Accent_Green_Color,
+                                          when Reader.Blue => Accent_Blue_Color,
+                                          when Reader.Purple => Accent_Purple_Color));
+                              end if;
+                           end loop;
+                           if Own and then ((G.First < S.Match_End and then G.Limit > S.Match)
+                             or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
+                           then
+                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                                   Selection_Color);
+                           end if;
+                           if Style.Underline or else Style.Strike then
+                              Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
+                                   Integer (G.Advance), 1, Color);
+                           end if;
+                           if G.Codepoint > 32 and then
+                             Load_Document (G.Codepoint, (if Own then Face_Of else 0),
+                                            G.Glyph_Index, Style.Italic, G.Font_Index)
+                           then
+                              Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color,
+                                     L, Slot);
+                              if Style.Weight >= 600 and then Drawn_Bolder then
+                                 Paint (G.Codepoint, X + Style.Size / 28.0, Y,
+                                        Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
+                              end if;
+                           end if;
+                        end if;
+                     end;
+                  end loop;
+               end if;
+            end loop;
+            Over := False;
+         end Paint_Layer;
+
+         --  The stacking layers on this page, back to front.
+         Layers : Integer_Vectors.Vector;
+         procedure Add (Layer : Integer) is
+         begin
+            if not Layers.Contains (Layer) then
+               Layers.Append (Layer);
+            end if;
+         end Add;
       begin
-         Boxes;
-         --  Column rules, in the rule's color or the border color.
-         for R of Flow.Rules loop
-            if R.Page = Number then
-               Fill (L + Integer (R.X - R.Width / 2.0), Base + Integer (R.Top), Integer'Max (1, Integer (R.Width)),
-                     Integer (R.Bottom - R.Top),
-                     Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+         Add (0);
+         for D of Flow.Decorations loop
+            if D.Last_Row >= D.First_Row and then Flow.Rows (D.First_Row).Page <= Number
+              and then Flow.Rows (D.Last_Row).Page >= Number
+            then
+               Add (Stack (D.Node));
             end if;
          end loop;
          for Row of Flow.Rows loop
             exit when Row.Page > Number;
-            if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top (V)
-              and then Base + Integer (Row.Y) < Top (V) + Height (V)
-            then
-               declare
-                  Role : Accessibility_Role := Role_Static_Text;
-                  Node : Natural := (if Row.Start_Glyph <= Row.End_Glyph then
-                                        Flow.Items (Row.Start_Glyph).Node else 0);
-               begin
-                  while Node /= 0 loop
-                     Decorate (Row, Node);
-                     if Doc.Info (Node).Kind = Documents.Heading then
-                        Role := Role_Heading;
-                     end if;
-                     Node := Doc.Tree (Node).Parent;
-                  end loop;
-                  Describe (Role, Slice (Doc.Visible, Row.First + 1, Row.Limit),
-                            Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
-                            Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)),
-                            Selected => Own and then Row.First < S.Selection_End
-                                          and then Row.Limit > S.Selection_Start);
-               end;
-               for I in Row.Start_Glyph .. Row.End_Glyph loop
-                  declare
-                     G : Layout.Glyph renames Flow.Items (I);
-                     --  A glyph on a block's first line has its node as ::first-line styles it.
-                     function Node_For (Item : Layout.Glyph) return Documents.Nodes.Constant_Reference_Type is
-                       (if Item.Line_Style = 0 then Doc.Info.Constant_Reference (Item.Node)
-                        else Flow.Line_Nodes.Constant_Reference (Item.Line_Style));
-                     Style : Styles.Computed renames Node_For (G).Style;
-                     --  Read unconditionally: a reference taken in only one
-                     --  branch of a short-circuit leaks the vector's tamper
-                     --  count in the optimized build.
-                     Face_Of : constant Natural := Doc.Info (G.Node).Face;
-                     Embolden : constant Boolean := Doc.Info (G.Node).Embolden;
-                     Drawn_Bolder : constant Boolean := Face_Of = 0 or else Embolden;
-                     X : constant Float := Float (L) + Row.X + G.X;
-                     Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
-                     Link : constant Natural := Doc.Info (G.Node).Link_Node;
-                     Color : constant Render_Color := Colors.Resolve
-                       (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));
-                  begin
-                     if Doc.Pictures.Contains (G.Node) then
-                        Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
-                                 Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
-                     elsif X + G.Advance >= Float (L) and then X < Float (L + Slot) then
-                        if Link > 0 and then (I = Row.Start_Glyph or else
-                          Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)
-                        then
-                           Describe (Role_Button,
-                                     Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
-                                     Integer'Max (L, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
-                                     Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
-                        end if;
-                        for M of S.Marks loop
-                           if Own and then Reader.Covers (S.all, M, G.First, G.Limit) then
-                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
-                                   (case M.Color is
-                                       when Reader.Gold => Accent_Gold_Color, when Reader.Green => Accent_Green_Color,
-                                       when Reader.Blue => Accent_Blue_Color,
-                                       when Reader.Purple => Accent_Purple_Color));
-                           end if;
-                        end loop;
-                        if Own and then ((G.First < S.Match_End and then G.Limit > S.Match)
-                          or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
-                        then
-                           Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
-                                Selection_Color);
-                        end if;
-                        if Style.Underline or else Style.Strike then
-                           Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
-                                Integer (G.Advance), 1, Color);
-                        end if;
-                        if G.Codepoint > 32 and then
-                          Load_Document (G.Codepoint, (if Own then Face_Of else 0),
-                                         G.Glyph_Index, Style.Italic, G.Font_Index)
-                        then
-                           Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
-                           if Style.Weight >= 600 and then Drawn_Bolder then
-                              Paint (G.Codepoint, X + Style.Size / 28.0, Y,
-                                     Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
-                           end if;
-                        end if;
-                     end if;
-                  end;
-               end loop;
+            if Row.Page = Number then
+               Add (Row_Stack (Row));
             end if;
+         end loop;
+         Integer_Sorting.Sort (Layers);
+         for Layer of Layers loop
+            Paint_Layer (Layer);
          end loop;
       end Page;
    begin
@@ -937,7 +1021,7 @@ package body Books.Rendering is
       Run.Atlas_Version := V.Version;
       Batch := Guikit.Vulkan.Build_Submission
         (Background, Triangle_Command_Vectors.Empty_Vector, Icons,
-         Rectangle_Command_Vectors.Empty_Vector,
+         Overlay,
          (Width => V.Width, Height => V.Height, Main_Width => Width (V), Main_Height => Height (V), others => <>),
          V.Theme, Run);
    end Draw_Once;

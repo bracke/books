@@ -1,3 +1,4 @@
+with Books.Colors;
 with Ada.Containers;
 with CryptoLib.Hashes;
 with Interfaces; use type Interfaces.Unsigned_8;
@@ -635,6 +636,57 @@ begin
                                         "properties='rendition:layout-reflowable'", Viewport));
       Books.Reader.Open (S, File, Font, 300, 200);
       Assert (S.Status = OK and then not S.Doc.Fixed and then S.Flow.Pages > 1, "a reflowable page reflows");
+   end;
+   --  Stacking: positioned boxes are drawn over the flow (guikit's overlay
+   --  layer), in z-index order; a negative z-index goes below the flow.
+   declare
+      use type Guikit.Draw.Render_Color;
+      Plain : View;
+      function Ink (Name : String) return Guikit.Draw.Render_Color is
+        (Books.Colors.Resolve (To_Unbounded_String (Name), Plain.Theme, Guikit.Draw.Canvas_Color, True));
+      --  The first vertex drawn in a colour, or 0.
+      function First (Color : Guikit.Draw.Render_Color; From : Positive := 1) return Natural is
+      begin
+         for I in From .. Frame.Vertices.Last_Index loop
+            if Frame.Vertices (I).Color = Color and then not Frame.Vertices (I).Textured then
+               return I;
+            end if;
+         end loop;
+         return 0;
+      end First;
+      Above : Natural;
+   begin
+      Assert (Ink ("red") /= Ink ("green"), "distinct inks");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+        & "<p style='margin:0;position:absolute;top:10px;left:10px;width:50px;z-index:2;background:red'>two</p>"
+        & "<p style='margin:0;position:absolute;top:20px;left:20px;width:50px;z-index:1;background:green'>one</p>"
+        & "<p style='margin:0'>flow</p></body></html>"));
+      Books.Reader.Open (S, File, Font, Width (Plain), Height (Plain));
+      Draw (S'Access, Plain, Font, Frame);
+      Above := Frame.Vertices.Last_Index - Frame.Overlay_Vertex_Count + 1;
+      Assert (Frame.Overlay_Vertex_Count > 0 and then First (Ink ("red")) >= Above
+              and then First (Ink ("green")) >= Above, "positioned boxes over the flow");
+      Assert (First (Ink ("green")) < First (Ink ("red")), "in z-index order");
+      declare
+         Text_Above, Text_Below : Boolean := False;
+      begin
+         for I in 1 .. Frame.Vertices.Last_Index loop
+            if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Text_Atlas) then
+               Text_Above := Text_Above or else I >= Above;
+               Text_Below := Text_Below or else I < Above;
+            end if;
+         end loop;
+         Assert (Text_Above and then Text_Below, "their text over the flow's");
+      end;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+        & "<p style='margin:0;background:green'>flow</p>"
+        & "<p style='margin:0;position:relative;z-index:-1;background:red'>under</p></body></html>"));
+      Books.Reader.Open (S, File, Font, Width (Plain), Height (Plain));
+      Draw (S'Access, Plain, Font, Frame);
+      Assert (Frame.Overlay_Vertex_Count = 0 and then First (Ink ("red")) /= 0
+              and then First (Ink ("red")) < First (Ink ("green")), "a negative z-index below the flow");
    end;
    --  Any other inline SVG is drawn as an image of its own: shapes, text
    --  and the publication's images it draws, embedded; nothing from
