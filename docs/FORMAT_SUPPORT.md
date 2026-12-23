@@ -43,21 +43,24 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   on the previous mark, at the font's offset. Marks the font does not attach keep their own
   advance. Pair adjustments also come from the 'dist' feature.
 - Indic text (Devanagari, Bengali, Gurmukhi, Gujarati, Oriya, Tamil, Telugu, Kannada and
-  Malayalam) drawn from a host fallback face is shaped in that face by Shaping.Indic, in
-  paragraphs without bidi layout: syllables, reph and pre-base matra reordering, the basic
-  and presentation GSUB features of the face's dev2-style or older script record, and a
-  dotted circle for a stray mark. Each syllable is one cluster for wrapping and selection;
-  its glyphs are drawn by index from that face, zero-width glyphs on the GPOS anchor of the
-  glyph before them. Indic text in a publisher face or in a bidi paragraph, Sinhala, scripts
-  that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and others), Arabic GSUB
-  shaping (Arabic uses presentation forms), contextual GPOS and cursive attachment are not
-  shaped.
+  Malayalam) and Arabic drawn from the reader font or a host fallback face are shaped in that
+  face, in every paragraph: Indic by Shaping.Indic (syllables, reph and pre-base matra
+  reordering, the basic and presentation GSUB features of the face's dev2-style or older
+  script record, and a dotted circle for a stray mark), Arabic by Shaping.Arabic (joining
+  forms from the Unicode joining types, then the face's isol, fina, medi, init, rlig and
+  ligature features under its arab record). Each Indic syllable, and each Arabic grapheme or
+  ligature, is one cluster for wrapping and selection; its glyphs are drawn by index from
+  that face, zero-width glyphs on the GPOS anchor of the glyph before them, and right to left
+  in a right-to-left run. Not shaped: complex scripts in a publisher face, Sinhala, Syriac,
+  the scripts that need the Universal Shaping Engine (Khmer, Myanmar, Tibetan and others);
+  contextual GPOS and cursive attachment are not applied.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
   with its supplements and extensions, Greek, Cyrillic) in one node of the bundled face are
   shaped with the face's liga, clig and rlig ligatures under that script's OpenType record (or
-  DFLT), in chunks of up to 256 letters. Right-to-left scripts take their joining and lam-alef
-  forms from Guikit's presentation forms instead.
+  DFLT), in chunks of up to 256 letters. Other right-to-left text (Hebrew, and Arabic a face
+  cannot shape) takes its order and any joining and lam-alef forms from Guikit's bidi layout
+  and presentation forms.
   Selection and wrapping preserve each substituted glyph's full source range. Spreads pair adjacent pages within one chapter,
   reverse placement for RTL and collapse on narrow windows. Continuous mode uses the wheel delta and runs on from one linear chapter into the next: when a chapter's first or last page is in view, the neighbouring chapter is laid out in the background, drawn below the last page, and adopted without waiting once the scroll reaches it. Until it is ready, or when it cannot be read, scrolling past the boundary moves to the adjacent chapter as before. Publisher fonts of the chapter shown ahead are drawn in the bundled face until it is adopted.
 - Search covers the primary reading order and checks the current chapter first.

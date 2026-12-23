@@ -12,7 +12,7 @@ messages, textrender, shaping, guikit, a11ykit, humanize, hostkit, imagelib, gif
 development libraries. The tools also need project_tools. The test crate uses
 AUnit 26. Alire needs writable build directories for its dependencies.
 
-Books needs Archive at eaa80f9 or later, Shaping at 7ccabce or later, Textrender at d57fd6f or later and Guikit at 247380d or later.
+Books needs Archive at eaa80f9 or later, Shaping at 19c0713 or later, Textrender at d57fd6f or later and Guikit at 247380d or later.
 
 ```
 alr -n update
@@ -83,6 +83,6 @@ Hostkit user configuration directory in books. Marks and position follow identic
 across a rename. Exports contain book metadata, quotes and notes. See [storage](docs/STORAGE.md).
 
 Local illustrations have alt-text fallback. The renderer uses DejaVu Sans with pair kerning,
-and the host's fonts for characters it lacks, shaping Indic scripts in those fonts. Shaping
-for other complex scripts, embedded fonts and platform accessibility remain incomplete.
+and the host's fonts for characters it lacks, shaping Indic scripts and Arabic in those fonts.
+Shaping for other complex scripts, embedded fonts and platform accessibility remain incomplete.
 See [release checks](docs/RELEASE.md) for staging and known blockers.

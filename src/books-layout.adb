@@ -5,6 +5,7 @@ with Shaping.Buffers;
 with Shaping.Faces;
 with Shaping.Features;
 with Shaping.Fonts;
+with Shaping.Arabic;
 with Shaping.Indic;
 with Shaping.Results;
 with Shaping.Scripts;
@@ -538,7 +539,9 @@ package body Books.Layout is
          --  Compact same-node runs of letters of one script in place. A font
          --  substitution changes only the displayed glyph and its geometry,
          --  never the source bytes.
-         procedure Shape_Runs is
+         --  Shape the paragraph's runs. In a paragraph with bidi layout only
+         --  complex-script runs are shaped: Latin ligatures are not.
+         procedure Shape_Runs (Bidi : Boolean) is
             Input, Output : Positive := 1;
             Workspace : Shaping.Buffers.Shape_Workspace;
             Glyphs : Shaping.Shape_Results.Glyph_Array (1 .. 256);
@@ -557,7 +560,8 @@ package body Books.Layout is
                        then Shaping.Scripts.Unknown_Script else Script_Of (C));
             end Script;
 
-            function Latin (P : Cluster) return Boolean is (Script (P) /= Shaping.Scripts.Unknown_Script);
+            function Latin (P : Cluster) return Boolean is
+              (not Bidi and then Script (P) /= Shaping.Scripts.Unknown_Script);
 
             function First_Of (P : Cluster) return Natural is
                Pos : Integer := P.First + 1;
@@ -567,9 +571,10 @@ package body Books.Layout is
                return C;
             end First_Of;
 
-            --  The Indic script of a cluster in the reader's fonts, else Unknown_Script.
+            --  The Indic script, or Arabic, of a cluster in the reader's fonts, else Unknown_Script.
             function Indic (P : Cluster) return Shaping.Scripts.Script_ID is
               (if Doc.Info (P.Node).Face /= 0 then Shaping.Scripts.Unknown_Script
+               elsif Shaping.Arabic.Is_Arabic (Shaping.Code_Point (First_Of (P))) then Shaping.Scripts.Arabic_Script
                else Shaping.Indic.Script_Of (Shaping.Code_Point (First_Of (P))));
 
             procedure Emit (Part : Cluster) is
@@ -578,9 +583,11 @@ package body Books.Layout is
                Output := Output + 1;
             end Emit;
 
-            --  Shape clusters A .. B, one Indic script in font Source of the
-            --  chain, into one cluster per syllable; unshaped when that font
-            --  cannot be read or shaping fails.
+            --  Shape clusters A .. B, one Indic script or Arabic in font Source
+            --  of the chain, into one cluster per syllable (Indic) or per
+            --  grapheme or ligature (Arabic, in logical order); unshaped when
+            --  that font cannot be read or shaping fails. The empty glyphs
+            --  shapers keep for joiners are dropped.
             procedure Shape_Indic (A, B : Positive; Script : Shaping.Scripts.Script_ID; Source : Natural) is
                Face : constant Indic_Face := Indic_Font (Font.Font_Path (Source));
                Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
@@ -606,20 +613,41 @@ package body Books.Layout is
                      end loop;
                   end;
                end loop;
-               Good := Good and then Count > 0 and then Shaping.Results.Is_Success
-                 (Shaping.Indic.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total));
-               --  Each syllable must start a cluster, in order.
+               if Good and then Count > 0 and then Script = Shaping.Scripts.Arabic_Script then
+                  declare
+                     Logical : Shaping.Arabic.Shaped_Glyph_Array (1 .. Shaping.Arabic.Max_Text);
+                  begin
+                     Good := Shaping.Results.Is_Success (Shaping.Arabic.Shape (Face.Font, Scalars (1 .. Count), Logical,
+                                                                              Total));
+                     for K in 1 .. (if Good then Total else 0) loop
+                        Glyphs (K) := (Logical (K).ID, Logical (K).Cluster);
+                     end loop;
+                  end;
+               else
+                  Good := Good and then Count > 0 and then Shaping.Results.Is_Success
+                    (Shaping.Indic.Shape (Face.Font, Scalars (1 .. Count), Script, Glyphs, Total));
+               end if;
+               if Good then
+                  declare
+                     Kept : Natural := 0;
+                  begin
+                     for K in 1 .. Total loop
+                        if Glyphs (K).ID /= 0 or else Scalars (Glyphs (K).Cluster) not in 16#200C# | 16#200D# then
+                           Kept := Kept + 1;
+                           Glyphs (Kept) := Glyphs (K);
+                        end if;
+                     end loop;
+                     Total := Kept;
+                  end;
+               end if;
+               --  Glyphs are grouped by the cluster that holds their scalar, so
+               --  those clusters must come in order, the first one first.
                for K in 2 .. (if Good then Total else 0) loop
-                  if Glyphs (K).Cluster /= Glyphs (K - 1).Cluster
-                    and then (Glyphs (K).Cluster < Glyphs (K - 1).Cluster
-                              or else Owner (Glyphs (K).Cluster) = Owner (Glyphs (K - 1).Cluster)
-                              or else (Glyphs (K).Cluster > 1
-                                       and then Owner (Glyphs (K).Cluster - 1) = Owner (Glyphs (K).Cluster)))
-                  then
+                  if Owner (Glyphs (K).Cluster) < Owner (Glyphs (K - 1).Cluster) then
                      Good := False;
                   end if;
                end loop;
-               if not Good or else Total = 0 or else Glyphs (1).Cluster /= 1 then
+               if not Good or else Total = 0 or else Owner (Glyphs (1).Cluster) /= A then
                   for J in A .. B loop
                      Emit (Points.Element (J));
                   end loop;
@@ -631,7 +659,7 @@ package body Books.Layout is
                begin
                   while K <= Total loop
                      L := K;
-                     while L < Total and then Glyphs (L + 1).Cluster = Glyphs (K).Cluster loop
+                     while L < Total and then Owner (Glyphs (L + 1).Cluster) = Owner (Glyphs (K).Cluster) loop
                         L := L + 1;
                      end loop;
                      declare
@@ -670,7 +698,7 @@ package body Books.Layout is
                      declare
                         Source : constant Natural := Font.Font_Index_For (First_Of (Head));
                      begin
-                        while Finish < Points.Last_Index and then Points (Finish + 1).Limit - Head.First < 640
+                        while Finish < Points.Last_Index and then Points (Finish + 1).Limit - Head.First < 500
                           and then Points (Finish + 1).Node = Head.Node
                           and then Indic (Points (Finish + 1)) = Indic (Head)
                           and then Font.Font_Index_For (First_Of (Points (Finish + 1))) = Source
@@ -993,6 +1021,7 @@ package body Books.Layout is
                   Index : array (1 .. Content'Length) of Positive;
                   Before : Guikit.Bidi.Cluster;
                   Placed : Boolean := False;
+                  Last_Shaped : Natural := 0;  --  The shaped cluster last placed, from its first chunk.
                begin
                   for J in A .. B loop
                      Index (Points (J).First - Offset + 1 .. Points (J).Limit - Offset) := [others => J];
@@ -1006,6 +1035,16 @@ package body Books.Layout is
                         J : constant Positive := Index (Chunk.First + 1);
                         Left_Of : constant Positive := (if Placed then Index (Before.First + 1) else J);
                      begin
+                        --  A shaped cluster is placed once, from its own glyphs, at
+                        --  its first chunk; its scalars' chunks are not drawn.
+                        if Points (J).Shaped_Count > 0 then
+                           if J /= Last_Shaped then
+                              Add_Shaped (J);
+                              Last_Shaped := J;
+                           end if;
+                           Placed := False;
+                           goto Next_Chunk;
+                        end if;
                         if Placed and then Left_Of /= J and then Same_Run (Points (Left_Of).Node, Points (J).Node)
                           and then Before.Right_To_Left = Chunk.Right_To_Left
                           and then Before.Glyph_Count > 0 and then Chunk.Glyph_Count > 0
@@ -1026,6 +1065,7 @@ package body Books.Layout is
                            Placed := True;
                         end if;
                      end;
+                     <<Next_Chunk>>
                   end loop;
                end;
             else
@@ -1093,8 +1133,8 @@ package body Books.Layout is
                                        Tail, 0, 0, 0));
             end;
          end loop;
-         if Can_Shape and then not Guikit.Bidi.Needs_Layout (Data) then
-            Shape_Runs;
+         if Can_Shape then
+            Shape_Runs (Guikit.Bidi.Needs_Layout (Data));
          end if;
          Kern_Clusters;
          Block := Points (1).Node;

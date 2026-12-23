@@ -436,6 +436,48 @@ begin
          end if;
       end;
    end if;
+   --  Arabic is shaped with its font's GSUB, in whichever font of the chain
+   --  draws it, and placed right to left: beh beh is an initial and a final
+   --  form, lam alef one ligature.
+   if Font.Can_Draw (16#628#) and then Font.Glyph_Index_For (16#FE91#) /= 0 then
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#628#)
+        & Guikit.Utf8.Encode (16#628#) & " " & Guikit.Utf8.Encode (16#644#) & Guikit.Utf8.Encode (16#627#)
+        & "</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index = 4, "Arabic laid out" & S.Flow.Items.Last_Index'Image);
+      declare
+         Items : Books.Layout.Glyphs.Vector renames S.Flow.Items;
+      begin
+         --  Visual order: lam alef, the space, then the final beh and the initial one.
+         Assert (Items (1).Glyph_Index = Font.Glyph_Index_For (16#FEFB#) and then Items (1).First = 5
+                 and then Items (1).Limit = 9, "lam alef ligature" & Items (1).Glyph_Index'Image);
+         Assert (Items (3).Glyph_Index = Font.Glyph_Index_For (16#FE90#) and then Items (3).First = 2
+                 and then Items (4).Glyph_Index = Font.Glyph_Index_For (16#FE91#) and then Items (4).First = 0,
+                 "final and initial beh" & Items (3).Glyph_Index'Image & Items (4).Glyph_Index'Image);
+         for I in 2 .. 4 loop
+            Assert (Items (I).X >= Items (I - 1).X + Items (I - 1).Advance - 0.01, "right to left, side by side");
+         end loop;
+      end;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Batch.Glyph_Vertex_Count > 0, "Arabic drawn");
+   end if;
+   --  Devanagari inside a Hebrew paragraph is shaped too.
+   if Font.Can_Draw (16#915#) and then Font.Font_Index_For (16#915#) > 0 and then Font.Can_Draw (16#5D0#) then
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#5D0#) & " "
+        & Guikit.Utf8.Encode (16#915#) & Guikit.Utf8.Encode (16#93F#) & "</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then S.Flow.Items.Last_Index = 4, "mixed paragraph" & S.Flow.Items.Last_Index'Image);
+      declare
+         Ka : constant Positive := (if S.Flow.Items (1).First = 3 then 2 else 4);
+      begin
+         Assert (S.Flow.Items (Ka).Glyph_Index = Font.Glyph_Index_For (16#915#)
+                 and then S.Flow.Items (Ka - 1).First = 3 and then S.Flow.Items (Ka - 1).Glyph_Index /= 0
+                 and then S.Flow.Items (Ka - 1).Font_Index = Font.Font_Index_For (16#915#),
+                 "vowel sign i before ka in a right-to-left paragraph");
+      end;
+   end if;
    Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>top</p>"
      & "<p style='break-inside:avoid'>aaa aaa aaa</p></body></html>"));
