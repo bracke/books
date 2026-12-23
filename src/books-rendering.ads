@@ -58,6 +58,10 @@ package Books.Rendering is
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;
    function Button_Width (V : View) return Positive;
+   --  A click at X on the page facing this one in a spread of fixed pages
+   --  makes that page the session's own (Reader.Adopt), laid out already,
+   --  so its links and text are reached; the spread shown stays the same.
+   procedure Face (V : View; S : in out Reader.Session; X : Float);
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
    function Width (V : View) return Positive;
    function Height (V : View) return Positive;

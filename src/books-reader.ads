@@ -138,20 +138,29 @@ package Books.Reader is
    function Linear_After (S : Session; Index : Natural; Forward : Boolean) return Natural;
    --  Whether fixed page Index is shown in spreads.
    function In_Spreads (S : Session; Index : Natural; Landscape : Boolean) return Boolean;
-   --  Whether Index is shown alone on a spread's second page: its
-   --  page-spread side is the one read second.
+   --  The spread a linear page is on: its first and second page (0 for
+   --  an empty one), made in reading order from the first linear page. A
+   --  page not shown in spreads, or centred, stands alone first (Paired
+   --  False for one not in spreads); a page whose page-spread side is the
+   --  one read second stands alone second; otherwise the next linear
+   --  page faces it when that is in spreads and neither centred nor on
+   --  the side read first.
+   type Spread_Pages is record
+      First, Second : Natural := 0;
+      Paired : Boolean := False;
+   end record;
+   function Spread_Of (S : Session; Index : Natural; Landscape : Boolean) return Spread_Pages;
+   --  Whether Index stands alone on its spread's second page.
    function Alone_Second (S : Session; Index : Natural; Landscape : Boolean) return Boolean;
-   --  The page facing Index on its spread's second page, or 0: the next
-   --  linear page, when both are shown in spreads, Index is not alone on
-   --  the second page or centred, and the next is not centred or on the
-   --  side read first.
+   --  The page facing Index on its spread's second page, or 0.
    function Partner (S : Session; Index : Natural; Landscape : Boolean) return Natural;
-   --  The spread's first page of Index: the page before it when Index is
-   --  that page's partner, else Index.
+   --  The page facing Index on its spread's first page, or 0.
+   function Facing_Before (S : Session; Index : Natural; Landscape : Boolean) return Natural;
+   --  The first page of Index's spread (Index when it stands alone second).
    function Spread_Start (S : Session; Index : Natural; Landscape : Boolean) return Natural;
    --  The linear spine item a chapter turn goes to, forward or back, or 0:
-   --  with Two pages shown, past the page facing this one and onto the
-   --  first page of the target's spread.
+   --  with Two pages shown, past this spread and onto the first page of
+   --  the target's spread.
    function Turn_To (S : Session; Forward, Two : Boolean; Landscape : Boolean) return Natural;
    --  Make that neighbour the current chapter, at its first page (Forward) or
    --  last; the chapter left becomes the neighbour on the other side.

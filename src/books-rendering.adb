@@ -52,7 +52,8 @@ package body Books.Rendering is
    begin
       Y := Y - Float (Top (V));
       if Two (V) then
-         Second := S.Pub.RTL xor (X >= Float (Left (V) + Width (V) + 16));
+         Second := S.Pub.RTL xor
+           (X >= Float (if S.Doc.Fixed then Area_Origin (V, False, True) - 16 else Left (V) + Width (V) + 16));
       elsif V.Display = Continuous then
          Y := Y + Float (V.Scroll);
          if Y >= Float (Height (V)) then
@@ -60,8 +61,11 @@ package body Books.Rendering is
             Y := Y - Float (Height (V));
          end if;
       end if;
-      if Two (V) and then Reader.Alone_Second (S, Natural (S.Doc.Occurrence), Landscape (V)) then
-         --  The page alone on the second side: the first slot is empty.
+      if Two (V) and then S.Doc.Fixed
+        and then Reader.Spread_Of (S, Natural (S.Doc.Occurrence), Landscape (V)).Second = Natural (S.Doc.Occurrence)
+      then
+         --  This page on its spread's second side: the first slot is the
+         --  facing page's, or empty.
          X := X - Float (Area_Origin (V, S.Pub.RTL, True));
          Page := S.Page + (if Second then 0 else 1);
          return;
@@ -69,6 +73,24 @@ package body Books.Rendering is
       X := X - Float (if S.Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second));
       Page := S.Page + Boolean'Pos (Second);
    end Locate;
+   procedure Face (V : View; S : in out Reader.Session; X : Float) is
+      Index : constant Natural := Natural (S.Doc.Occurrence);
+   begin
+      if Two (V) and then S.Doc.Fixed and then Reader.In_Spreads (S, Index, Landscape (V)) then
+         declare
+            Pair : constant Reader.Spread_Pages := Reader.Spread_Of (S, Index, Landscape (V));
+            Second : constant Boolean := S.Pub.RTL xor (X >= Float (Area_Origin (V, False, True) - 16));
+         begin
+            if Second and then Pair.First = Index and then Pair.Second /= 0 and then Reader.Ready (S, True) then
+               Reader.Adopt (S, True);
+            elsif not Second and then Pair.Second = Index and then Pair.First /= 0 and then Reader.Ready (S, False)
+            then
+               Reader.Adopt (S, False);
+            end if;
+         end;
+      end if;
+   end Face;
+
    --  The bundled face first, then the host's fallback chain for codepoints it
    --  lacks. Layout and drawing use renderers initialized alike, so both
    --  resolve a codepoint through the same font. The atlas leaves room for a
@@ -847,16 +869,22 @@ package body Books.Rendering is
             if Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
                --  A spread of fixed pages: this page alone on the side read
                --  second, or this page and the next facing it.
-               if Reader.Alone_Second (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
-                  Page (True, S.Doc, S.Flow, S.Page);
-               else
-                  Page (False, S.Doc, S.Flow, S.Page);
-                  if Reader.Partner (S.all, Natural (S.Doc.Occurrence), Landscape (V)) /= 0
-                    and then Reader.Ready (S.all, True)
-                  then
-                     Page (True, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False);
+               declare
+                  Index : constant Natural := Natural (S.Doc.Occurrence);
+                  Pair : constant Reader.Spread_Pages := Reader.Spread_Of (S.all, Index, Landscape (V));
+               begin
+                  if Pair.Second = Index then
+                     Page (True, S.Doc, S.Flow, S.Page);
+                     if Pair.First /= 0 and then Reader.Ready (S.all, False) then
+                        Page (False, S.Behind.Doc, S.Behind.Flow, 1, Own => False);
+                     end if;
+                  else
+                     Page (False, S.Doc, S.Flow, S.Page);
+                     if Pair.Second /= 0 and then Reader.Ready (S.all, True) then
+                        Page (True, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False);
+                     end if;
                   end if;
-               end if;
+               end;
             else
                Page (False, S.Doc, S.Flow, S.Page);
             end if;

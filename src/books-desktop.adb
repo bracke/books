@@ -460,10 +460,12 @@ package body Books.Desktop is
       begin
          if Active /= null and then Two (V) and then Work = null and then not Active.Loading
            and then Active.Status = OK and then Active.Pending = Reader.Idle and then V.Input = Reading
-           and then Reader.Partner (Active.all, Natural (Active.Doc.Occurrence), Landscape (V)) /= 0
+           and then (Reader.Partner (Active.all, Natural (Active.Doc.Occurrence), Landscape (V)) /= 0
+                     or else Reader.Facing_Before (Active.all, Natural (Active.Doc.Occurrence), Landscape (V)) /= 0)
          then
             --  The page facing this one in a spread of fixed pages.
-            Reader.Look_Around (Active.all, True);
+            Reader.Look_Around
+              (Active.all, Reader.Partner (Active.all, Natural (Active.Doc.Occurrence), Landscape (V)) /= 0);
             if Active.Pending = Reader.Look_Around then
                Pump;
             end if;
@@ -1098,6 +1100,7 @@ package body Books.Desktop is
                            return;
                         end if;
                         if E.First_Drag then
+                           Face (V, S.all, AX);
                            Locate (V, S.all, AX, AY, A);
                            Reader.Drag (S.all, AX, AY, AX, AY, A, A);
                            Drag_Tab := (if S.Selection_End > S.Selection_Start then V.Current else 0);
@@ -1155,6 +1158,7 @@ package body Books.Desktop is
                         end if;
                         return;
                      end if;
+                     Face (V, S.all, AX);
                      Locate (V, S.all, AX, AY, A);
                      Locate (V, S.all, BX, BY, B);
                      if abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then

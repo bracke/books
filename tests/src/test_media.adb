@@ -562,6 +562,13 @@ begin
                  and then Partner (S, 3, False) = 0 and then Partner (S, 4, False) = 0
                  and then not In_Spreads (S, 5, False) and then Partner (S, 6, False) = 0
                  and then Spread_Start (S, 6, False) = 6, "spread partners");
+         --  Spreads follow on from the first page: 1 alone, 2-3, 4-5.
+         Fixtures.Write (File, Spine ("<itemref idref='c' properties='page-spread-right'/><itemref idref='c'/>"
+                                      & "<itemref idref='c'/><itemref idref='c'/><itemref idref='c'/>", ""));
+         Open (S, File, Font, 300, 400);
+         Assert (Partner (S, 3, False) = 0 and then Partner (S, 4, False) = 5 and then Facing_Before (S, 3, False) = 2
+                 and then Facing_Before (S, 2, False) = 0 and then Spread_Start (S, 5, False) = 4,
+                 "spreads in reading order");
          Fixtures.Write (File, Spine (Pages, "<meta property='rendition:spread'>landscape</meta>"));
          Open (S, File, Font, 300, 400);
          Assert (Partner (S, 2, False) = 0 and then Partner (S, 2, True) = 3 and then not Alone_Second (S, 1, False),
@@ -589,6 +596,23 @@ begin
          Assert (Natural (S.Doc.Occurrence) = 2 and then Ready (S, True), "the facing page laid out");
          Count;
          Assert (Quads = 2 and then Leftmost < Float (Wide.Width / 2), "a spread of two pages" & Quads'Image);
+         --  A click on the facing page makes it the session's own, the spread unchanged.
+         declare
+            X : Float := Float (Wide.Width) * 0.75;
+            Y : Float := Float (Top (Wide) + 10);
+            On : Positive;
+         begin
+            Face (Wide, S, Float (Wide.Width) * 0.25);
+            Assert (Natural (S.Doc.Occurrence) = 2, "a click on this page keeps it");
+            Face (Wide, S, X);
+            Assert (Natural (S.Doc.Occurrence) = 3 and then Ready (S, False), "the facing page adopted");
+            Count;
+            Assert (Quads = 2 and then Leftmost < Float (Wide.Width / 2), "the same spread" & Quads'Image);
+            Locate (Wide, S, X, Y, On);
+            Assert (On = 1 and then X >= 0.0 and then X < Float (Area_Width (Wide)), "located on the facing page");
+            Face (Wide, S, Float (Wide.Width) * 0.25);
+            Assert (Natural (S.Doc.Occurrence) = 2, "and back");
+         end;
          --  Turns go by spread: past the facing page, and back to a spread's first page.
          Assert (Turn_To (S, True, True, True) = 4 and then Turn_To (S, False, True, True) = 1
                  and then Turn_To (S, True, False, True) = 3, "turns by spread");
@@ -596,6 +620,15 @@ begin
          Execute (S, Font, Next_Chapter);
          Assert (Natural (S.Doc.Occurrence) = 4 and then Turn_To (S, False, True, True) = 2
                  and then Turn_To (S, False, False, True) = 3, "back to the spread's first page");
+         --  Opened on a facing page: its spread, the page before laid out to face it.
+         Jump_To (S, Font, (Spine => 3, others => <>));
+         Look_Around (S, False);
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (Natural (S.Doc.Occurrence) = 3 and then Ready (S, False), "the page before laid out");
+         Count;
+         Assert (Quads = 2 and then Leftmost < Float (Wide.Width / 2), "opened on a facing page" & Quads'Image);
       end;
       --  Reflowable in a fixed-layout package: reflowed, not fitted.
       Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>",
