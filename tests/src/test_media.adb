@@ -1,6 +1,7 @@
 with CryptoLib.Hashes;
 with Interfaces; use type Interfaces.Unsigned_8;
 with Ada.Directories;
+with Ada.Streams;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
@@ -11,8 +12,10 @@ with Books.Rendering; use Books.Rendering;
 with Books.Errors; use Books.Errors;
 with Fixtures;
 with Imagelib.Encoding;
+with Guikit.Utf8;
 with Guikit.Vulkan;
 with Textrender;
+with Textrender.Fonts;
 
 procedure Test_Media is
    Font : Textrender.Renderer;
@@ -146,6 +149,63 @@ begin
       end;
       Typeface ("image", "not a valid font file", False);
       Typeface ("https://example.org/font", "ignored", False);
+      --  Indic and Arabic text set in a book's own face is shaped with that
+      --  face: ki is drawn vowel sign first, and Arabic takes its joined forms.
+      declare
+         procedure Shaped_In_Book (Path : String; Text : String; Points : Natural; First, Second : Natural) is
+            use type Textrender.Fonts.Load_Result;
+            Data : constant String := To_String (Books.Files.Read (Path));
+            Raw : Textrender.Fonts.Font;
+            Bytes : Ada.Streams.Stream_Element_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length));
+            Nominal_First, Nominal_Second : Natural := 0;
+            Doc : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+              & "@font-face{font-family:'Book';src:url('image')}p{font-family:'Book'}</style></head>"
+              & "<body><p>" & Text & "</p></body></html>";
+            Shaped : Natural := 0;
+         begin
+            for I in Bytes'Range loop
+               Bytes (I) := Character'Pos (Data (Data'First - 1 + Natural (I)));
+            end loop;
+            Assert (Textrender.Fonts.Load_From_Memory (Raw, Bytes) = Textrender.Fonts.Loaded, "book face " & Path);
+            Assert (Textrender.Fonts.Glyph_Index_Of (Raw, First, Nominal_First)
+                    and then Textrender.Fonts.Glyph_Index_Of (Raw, Second, Nominal_Second), "nominal glyphs");
+            Textrender.Fonts.Reset (Raw);
+            Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Doc, Picture => Data));
+            Books.Reader.Open (S, File, Font, 450, 320);
+            Assert (S.Status = OK and then S.Doc.Fonts.Data.Contains (1) and then not S.Doc.Fonts.Shaped.Is_Empty,
+                    "book face kept for shaping " & S.Status'Image);
+            for G of S.Flow.Items loop
+               if G.Font_Index = Books.Embedded.Book_Font then
+                  Shaped := Shaped + 1;
+               end if;
+            end loop;
+            Assert (Shaped = Points, "glyphs from the book face" & Shaped'Image);
+            Draw (S'Access, V, Font, Frame);
+            Assert (Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height
+                    and then Frame.Glyph_Vertex_Count > 0, "book face glyphs drawn");
+            if First = 16#915# then
+               Assert (S.Flow.Items (1).Glyph_Index /= Nominal_First
+                       and then S.Flow.Items (2).Glyph_Index = Nominal_First
+                       and then S.Flow.Items (1).X < S.Flow.Items (2).X, "vowel sign i drawn before ka");
+            else
+               --  Seen, lam alef, meem: three glyphs, the first two letters in
+               --  neither their isolated form when joined.
+               Assert ((for all G of S.Flow.Items => G.Glyph_Index not in Nominal_First | Nominal_Second),
+                       "Arabic joined forms");
+            end if;
+         end Shaped_In_Book;
+         Devanagari : constant String := "/usr/share/fonts/truetype/noto/NotoSansDevanagari-Regular.ttf";
+         Arabic : constant String := "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf";
+      begin
+         if Ada.Directories.Exists (Devanagari) then
+            Shaped_In_Book (Devanagari, Guikit.Utf8.Encode (16#915#) & Guikit.Utf8.Encode (16#93F#), 2,
+                            16#915#, 16#93F#);
+         end if;
+         if Ada.Directories.Exists (Arabic) then
+            Shaped_In_Book (Arabic, Guikit.Utf8.Encode (16#633#) & Guikit.Utf8.Encode (16#644#)
+                            & Guikit.Utf8.Encode (16#627#) & Guikit.Utf8.Encode (16#645#), 3, 16#633#, 16#644#);
+         end if;
+      end;
    end;
    Ada.Directories.Delete_File (File);
 end Test_Media;

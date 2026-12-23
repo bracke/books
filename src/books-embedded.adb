@@ -3,6 +3,12 @@ with Ada.Streams;
 with Ada.Containers.Ordered_Sets;
 with Ada.Unchecked_Deallocation;
 with Guikit.Utf8;
+with Shaping.Arabic;
+with Shaping.Faces;
+with Shaping.Fonts;
+with Shaping.Indic;
+with Shaping.Results;
+with Shaping.Scripts;
 with Textrender.Fonts;
 with Textrender.Atlases;
 with Textrender.Rasterizer;
@@ -17,6 +23,16 @@ package body Books.Embedded is
    type Bitmap is access Textrender.Alpha_Buffer;
    procedure Free is new Ada.Unchecked_Deallocation (Stream_Element_Array, Bytes);
    procedure Free is new Ada.Unchecked_Deallocation (Textrender.Alpha_Buffer, Bitmap);
+   type Shaping_Bytes is access Shaping.Byte_Array;
+   procedure Free is new Ada.Unchecked_Deallocation (Shaping.Byte_Array, Shaping_Bytes);
+   package IDs is new Ada.Containers.Ordered_Sets (Natural);
+
+   function Script_Of (Point : Natural) return Shaping.Scripts.Script_ID is
+     (if Shaping.Arabic.Is_Arabic (Shaping.Code_Point (Point)) then Shaping.Scripts.Arabic_Script
+      else Shaping.Indic.Script_Of (Shaping.Code_Point (Point)));
+
+   function Complex (Point : Natural) return Boolean is
+     (Point < 16#110000# and then Shaping.Scripts."/=" (Script_Of (Point), Shaping.Scripts.Unknown_Script));
 
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
                   Output : in out Sheet; Valid : out Boolean) is
@@ -27,24 +43,30 @@ package body Books.Embedded is
       Scale : Float;
       I : Integer := Text'First;
       Point, Bottom : Natural := 0;
-      Pending : Glyphs.Map;
+      Pending, Pending_Shaped : Glyphs.Map;
       Placed : Pairs.Map;
       Seen : Points.Set;
+      Shaping_Data : Shaping_Bytes;
       procedure Release is
       begin
          Free (Raw);
+         Free (Shaping_Data);
          Free (Image);
          A.Reset (Atlas);
          F.Reset (Font);
       end Release;
 
-      procedure Record_Glyph is
+      --  Rasterize the glyph of Point, or the glyph ID when By_Index, into
+      --  Into under Entry_Key.
+      procedure Record_Glyph (By_Index : Boolean := False; ID : Natural := 0) is
          G : F.Glyph_Info;
          B : F.Glyph_Bounds renames G.Bounds;
          M : Textrender.Glyph_Metric := (X | Y | W | H => 0, others => 0.0);
          X, Y : Natural;
       begin
-         if F.Lookup_Glyph (Font, Point, G) /= F.Glyph_Found then
+         if (if By_Index then F.Lookup_Glyph_By_Index (Font, ID, G) else F.Lookup_Glyph (Font, Point, G))
+           /= F.Glyph_Found
+         then
             return;
          end if;
          M.Advance_X := Float (G.Advance_X) * Scale;
@@ -67,8 +89,92 @@ package body Books.Embedded is
             M.Bearing_Y := Float (B.Y_Max) * Scale;
             Bottom := Natural'Max (Bottom, Y + M.H + 2);
          end if;
-         Pending.Insert (Key (Face, Point), (M, Float (F.Ascent (Font)) * Scale, Float (F.Descent (Font)) * Scale));
+         if By_Index then
+            Pending_Shaped.Insert
+              (Glyph_Key (Face, ID), (M, Float (F.Ascent (Font)) * Scale, Float (F.Descent (Font)) * Scale));
+         else
+            Pending.Insert (Key (Face, Point), (M, Float (F.Ascent (Font)) * Scale, Float (F.Descent (Font)) * Scale));
+         end if;
       end Record_Glyph;
+
+      --  Shape each Indic or Arabic run of Text with the face, as layout
+      --  will, and rasterize the glyphs that gives. The bytes are kept when
+      --  any run shapes.
+      procedure Record_Shaped is
+         Face_Value : Shaping.Faces.Face;
+         Shaper : Shaping.Fonts.Font;
+         Used : IDs.Set;
+         Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
+         Count : Natural := 0;
+         Kind : Shaping.Scripts.Script_ID := Shaping.Scripts.Unknown_Script;
+         J : Integer := Text'First;
+         C : Natural;
+         procedure Flush;
+         procedure Flush is
+            use type Shaping.Scripts.Script_ID;
+            Glyphs_Out : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
+            Total : Natural := 0;
+            Good : Boolean;
+         begin
+            if Count = 0 then
+               return;
+            elsif Kind = Shaping.Scripts.Arabic_Script then
+               declare
+                  Logical : Shaping.Arabic.Shaped_Glyph_Array (1 .. Shaping.Arabic.Max_Text);
+               begin
+                  Good := Shaping.Results.Is_Success (Shaping.Arabic.Shape (Shaper, Scalars (1 .. Count), Logical,
+                                                                           Total));
+                  for K in 1 .. (if Good then Total else 0) loop
+                     Glyphs_Out (K).ID := Logical (K).ID;
+                  end loop;
+               end;
+            else
+               Good := Shaping.Results.Is_Success
+                 (Shaping.Indic.Shape (Shaper, Scalars (1 .. Count), Kind, Glyphs_Out, Total));
+            end if;
+            for K in 1 .. (if Good then Total else 0) loop
+               if Natural (Glyphs_Out (K).ID) /= 0 and then Natural (Used.Length) < 4_096 then
+                  Used.Include (Natural (Glyphs_Out (K).ID));
+               end if;
+            end loop;
+            Count := 0;
+         end Flush;
+         use type Shaping.Scripts.Script_ID;
+      begin
+         Shaping_Data := new Shaping.Byte_Array (1 .. Data'Length);
+         for K in Shaping_Data'Range loop
+            Shaping_Data (K) := Character'Pos (Data (Data'First + K - 1));
+         end loop;
+         if not Shaping.Results.Is_Success
+           (Shaping.Faces.From_Borrowed_Bytes (Shaping_Data.all'Unchecked_Access, Face_Value))
+         then
+            return;
+         end if;
+         Shaper := Shaping.Fonts.Create (Face_Value);
+         if not Shaping.Fonts.Is_Valid (Shaper) then
+            return;
+         end if;
+         while J <= Text'Last and then not Stop.Requested loop
+            Guikit.Utf8.Decode_Next_Codepoint (Text, J, C);
+            if Count > 0 and then (Count = Scalars'Last or else not (Continues (C) or else Script_Of (C) = Kind)) then
+               Flush;
+            end if;
+            if Count > 0 or else (Complex (C) and then (Script_Of (C) = Shaping.Scripts.Arabic_Script
+                                                        or else Shaping.Indic.Supports (Script_Of (C))))
+            then
+               if Count = 0 then
+                  Kind := Script_Of (C);
+               end if;
+               Count := Count + 1;
+               Scalars (Count) := Shaping.Code_Point (C);
+            end if;
+         end loop;
+         Flush;
+         for ID of Used loop
+            exit when Stop.Requested;
+            Record_Glyph (By_Index => True, ID => ID);
+         end loop;
+      end Record_Shaped;
       --  Kerning between neighbours, and marks on the base or mark before them,
       --  in the order Text stores them.
       procedure Record_Pairs is
@@ -148,6 +254,18 @@ package body Books.Embedded is
          if F.Has_Kerning (Font) or else F.Has_Mark_Attachment (Font) then
             Record_Pairs;
          end if;
+         declare
+            K : Integer := Text'First;
+            C : Natural;
+         begin
+            while K <= Text'Last loop
+               Guikit.Utf8.Decode_Next_Codepoint (Text, K, C);
+               if Complex (C) then
+                  Record_Shaped;
+                  exit;
+               end if;
+            end loop;
+         end;
          if Bottom > 0 and then not Stop.Requested then
             if Output.Pixels.Is_Empty then
                if not Budgets.Reserve (Output.Reservation, Budgets.Fonts, Limits.Size (Width * Height)) then
@@ -168,6 +286,22 @@ package body Books.Embedded is
             for C in Placed.Iterate loop
                Output.Positions.Include (Pairs.Key (C), Pairs.Element (C));
             end loop;
+            --  A failed reservation releases the earlier faces' too, so they go.
+            if not Pending_Shaped.Is_Empty and then Shaping_Data /= null then
+               if Budgets.Reserve (Output.Data_Reservation, Budgets.Fonts,
+                                   Limits.Size (Output.Data_Bytes + Shaping_Data'Length))
+               then
+                  Output.Data_Bytes := Output.Data_Bytes + Shaping_Data'Length;
+                  Output.Data.Include (Face, Font_Bytes.To_Holder (Shaping_Data.all));
+                  for C in Pending_Shaped.Iterate loop
+                     Output.Shaped.Include (Glyphs.Key (C), Glyphs.Element (C));
+                  end loop;
+               else
+                  Output.Data.Clear;
+                  Output.Shaped.Clear;
+                  Output.Data_Bytes := 0;
+               end if;
+            end if;
             Valid := True;
          end if;
       end if;

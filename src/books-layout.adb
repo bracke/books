@@ -378,6 +378,38 @@ package body Books.Layout is
 
       function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
+      --  Shaping fonts borrowing the bytes Doc keeps of its own faces, made
+      --  once for this layout: Doc is not changed while it runs.
+      Max_Book_Shapers : constant := 8;
+      Book_Shapers : array (1 .. Max_Book_Shapers) of Indic_Face;
+      Book_Shaper_IDs : array (1 .. Max_Book_Shapers) of Natural := [others => 0];
+      function Book_Shaper (Face_ID : Natural) return Indic_Face is
+      begin
+         for I in Book_Shaper_IDs'Range loop
+            if Book_Shaper_IDs (I) = Face_ID then
+               return Book_Shapers (I);
+            elsif Book_Shaper_IDs (I) = 0 then
+               Book_Shaper_IDs (I) := Face_ID;
+               if Face_ID /= 0 and then Doc.Fonts.Data.Contains (Face_ID) then
+                  declare
+                     Bytes : constant Embedded.Font_Bytes.Constant_Reference_Type :=
+                       Doc.Fonts.Data.Constant_Reference (Face_ID).Constant_Reference;
+                     Face : Shaping.Faces.Face;
+                  begin
+                     if Shaping.Results.Is_Success
+                       (Shaping.Faces.From_Borrowed_Bytes (Bytes.Element.all'Unrestricted_Access, Face))
+                     then
+                        Book_Shapers (I).Font := Shaping.Fonts.Create (Face);
+                        Book_Shapers (I).Valid := Shaping.Fonts.Is_Valid (Book_Shapers (I).Font);
+                     end if;
+                  end;
+               end if;
+               return Book_Shapers (I);
+            end if;
+         end loop;
+         return (others => <>);
+      end Book_Shaper;
+
       function Advance (Point : Natural; N : Positive; Index : Natural := 0; Font_Index : Natural := 0)
                         return Float is
          Style : Computed renames Doc.Info (N).Style;
@@ -390,6 +422,17 @@ package body Books.Layout is
          Down := Font.Descent;
          if Guikit.Utf8.Is_Required_Zero_Width_Codepoint (C) then
             return 0.0;
+         elsif Font_Index = Embedded.Book_Font then
+            if not Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Face_ID, Index)) then
+               raise Missing_Font;
+            end if;
+            declare
+               Entry_Data : Embedded.Character_Metrics renames Doc.Fonts.Shaped (Embedded.Glyph_Key (Face_ID, Index));
+            begin
+               Metric := Entry_Data.Metric;
+               Up := Entry_Data.Ascent;
+               Down := Entry_Data.Descent;
+            end;
          elsif Index /= 0 or else Font_Index /= 0 then
             if Font.Get_Glyph_By_Index (Index, Metric, Font_Index, Face) /= Textrender.Success then
                raise Missing_Font;
@@ -580,8 +623,10 @@ package body Books.Layout is
             end First_Of;
 
             --  The Indic script, or Arabic, of a cluster in the reader's fonts, else Unknown_Script.
+            --  Text in a book's own face is shaped with it when the face's bytes were kept.
             function Indic (P : Cluster) return Shaping.Scripts.Script_ID is
-              (if Doc.Info (P.Node).Face /= 0 then Shaping.Scripts.Unknown_Script
+              (if Doc.Info (P.Node).Face /= 0 and then not Doc.Fonts.Data.Contains (Doc.Info (P.Node).Face)
+               then Shaping.Scripts.Unknown_Script
                elsif Shaping.Arabic.Is_Arabic (Shaping.Code_Point (First_Of (P))) then Shaping.Scripts.Arabic_Script
                else Shaping.Indic.Script_Of (Shaping.Code_Point (First_Of (P))));
 
@@ -598,13 +643,16 @@ package body Books.Layout is
             --  read or shaping fails. The empty glyphs shapers keep for joiners
             --  are dropped.
             procedure Shape_Indic (A, B : Positive; Script : Shaping.Scripts.Script_ID; Source : Natural) is
-               Face : constant Indic_Face := Indic_Font (Font.Font_Path (Source));
+               Face : constant Indic_Face :=
+                 (if Source = Embedded.Book_Font then Book_Shaper (Doc.Info (Points (A).Node).Face)
+                  else Indic_Font (Font.Font_Path (Source)));
                Scalars : Shaping.Code_Point_Array (1 .. Shaping.Indic.Max_Text);
                Owner : array (1 .. Shaping.Indic.Max_Text) of Positive;
                Count, Total : Natural := 0;
                Glyphs : Shaping.Indic.Shaped_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
                Placed : Shaping.Positioning.Positioned_Glyph_Array (1 .. 3 * Shaping.Indic.Max_Text + 16);
-               Good : Boolean := Face.Valid and then Font.Glyph_Index_For (First_Of (Points (A))) /= 0;
+               Good : Boolean := Face.Valid and then
+                 (Source = Embedded.Book_Font or else Font.Glyph_Index_For (First_Of (Points (A))) /= 0);
                Backward : constant Boolean := Script = Shaping.Scripts.Arabic_Script;
                Units : Natural := 0;
             begin
@@ -669,6 +717,12 @@ package body Books.Layout is
                      end loop;
                      Total := Kept;
                   end;
+               end if;
+               --  A book face's glyphs are drawn only if all of them were rasterized.
+               if Good and then Source = Embedded.Book_Font then
+                  Good := (for all K in 1 .. Total =>
+                             Doc.Fonts.Shaped.Contains
+                               (Embedded.Glyph_Key (Doc.Info (Points (A).Node).Face, Natural (Glyphs (K).ID))));
                end if;
                --  Glyphs are grouped by the cluster that holds their scalar, so
                --  those clusters must come in order, the first one first.
@@ -738,12 +792,15 @@ package body Books.Layout is
                begin
                   if Indic (Head) /= Shaping.Scripts.Unknown_Script then
                      declare
-                        Source : constant Natural := Font.Font_Index_For (First_Of (Head));
+                        Source : constant Natural :=
+                          (if Doc.Info (Head.Node).Face /= 0 then Embedded.Book_Font
+                           else Font.Font_Index_For (First_Of (Head)));
                      begin
                         while Finish < Points.Last_Index and then Points (Finish + 1).Limit - Head.First < 500
                           and then Points (Finish + 1).Node = Head.Node
                           and then Indic (Points (Finish + 1)) = Indic (Head)
-                          and then Font.Font_Index_For (First_Of (Points (Finish + 1))) = Source
+                          and then (Source = Embedded.Book_Font
+                                    or else Font.Font_Index_For (First_Of (Points (Finish + 1))) = Source)
                         loop
                            Finish := Finish + 1;
                         end loop;

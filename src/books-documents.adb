@@ -293,6 +293,9 @@ package body Books.Documents is
                     and then N.Style.Weight = Faces (I).Weight
                   then
                      N.Face := I;
+                     if Length (Samples (I)) > 0 then
+                        Append (Samples (I), Character'Val (10));
+                     end if;
                      Append (Samples (I), Slice (Result.Visible, N.First + 1, N.Limit));
                      exit;
                   end if;

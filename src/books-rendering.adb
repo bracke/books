@@ -101,7 +101,15 @@ package body Books.Rendering is
       function Load_Document (C, Face, Index : Natural; Italic : Boolean; Source : Natural := 0) return Boolean is
          K : constant Natural := Embedded.Key (Face, C);
       begin
-         if Index /= 0 or else Source /= 0 then
+         if Source = Embedded.Book_Font then
+            if Face > 0 and then S.Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Face, Index)) then
+               M := S.Doc.Fonts.Shaped (Embedded.Glyph_Key (Face, Index)).Metric;
+               M.Y := M.Y + Font.Atlas_Height;
+               Used_Embedded := True;
+               return True;
+            end if;
+            return Load (C, Italic);
+         elsif Index /= 0 or else Source /= 0 then
             return Font.Get_Glyph_By_Index
               (Index, M, Source, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success;
          elsif Face > 0 and then S.Doc.Fonts.Items.Contains (K) then

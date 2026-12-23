@@ -4,6 +4,7 @@ with Ada.Containers.Indefinite_Holders;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Books.Jobs;
+with Shaping;
 with Textrender;
 
 package Books.Embedded is
@@ -32,9 +33,19 @@ package Books.Embedded is
       + Long_Long_Integer (Right));
    --  At most this many pairs a face records.
    Max_Pairs : constant := 8_192;
+   --  A face's bytes, kept when its text needs shaping: layout shapes Indic
+   --  and Arabic runs with the book's own font.
+   package Font_Bytes is new Ada.Containers.Indefinite_Holders (Shaping.Byte_Array, Shaping."=");
+   package Font_Data is new Ada.Containers.Ordered_Maps (Positive, Font_Bytes.Holder, "=" => Font_Bytes."=");
    type Sheet is record
       Reservation : Budgets.Lease;
       Items : Glyphs.Map;
+      --  Glyphs by glyph identifier, from shaping the face's text, under Glyph_Key.
+      Shaped : Glyphs.Map;
+      Data : Font_Data.Map;
+      --  The memory Data holds, reserved together.
+      Data_Reservation : Budgets.Lease;
+      Data_Bytes : Natural := 0;
       Positions : Pairs.Map;
       Used_Rows : Natural := 0;
       Pixels : Buffers.Holder;
@@ -43,9 +54,20 @@ package Books.Embedded is
    Height : constant := 512;
    Size : constant := 32;
    function Key (Face, Point : Natural) return Natural is (Face * 16#110000# + Point);
+   function Glyph_Key (Face, ID : Natural) return Natural is (Face * 16#10000# + ID);
+   --  The font index of a glyph shaped with its node's own face, kept in Shaped.
+   Book_Font : constant Natural := Natural'Last;
+   --  Whether a codepoint begins or continues a run shaped with a book font:
+   --  an Indic or Arabic letter, or a joiner or combining mark inside one.
+   function Complex (Point : Natural) return Boolean;
+   function Continues (Point : Natural) return Boolean is
+     (Point in 16#200C# | 16#200D# | 16#300# .. 16#36F# | 16#FE00# .. 16#FE0F# | 16#25CC#);
    --  Add the requested characters to the chapter atlas, and the kerning and
-   --  mark attachment between neighbours in Text. The font is released
-   --  before returning. Missing entries use the application's regular renderer.
+   --  mark attachment between neighbours in Text. Where Text, its nodes'
+   --  text separated by line feeds, has Indic or Arabic runs the font
+   --  shapes, the face's bytes are kept and the glyphs shaping gives those
+   --  runs are added too. The font is released before returning. Missing
+   --  entries use the application's regular renderer.
    procedure Add (Data, Text : String; Face : Positive; Stop : Jobs.Cancellation;
                   Output : in out Sheet; Valid : out Boolean);
 end Books.Embedded;

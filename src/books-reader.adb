@@ -664,7 +664,6 @@ package body Books.Reader is
       end if;
    end Go;
 
-
    procedure Drag_To (S : in out Session; Origin : Drag_Origin; X, Y : Float; Page : Positive) is
       Hit : constant Natural := Layout.Hit (S.Flow, Page, X, Y);
       A : constant Natural := (if Hit = 0 then Layout.First_Byte (S.Flow, Page) else S.Flow.Items (Hit).First);
