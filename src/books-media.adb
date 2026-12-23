@@ -12,18 +12,20 @@ package body Books.Media is
    procedure Free is new Ada.Unchecked_Deallocation (Imagelib.Byte_Array, Buffer);
    procedure Decode
      (Book : in out Containers.Source; Path : String; Stop : Jobs.Cancellation; Result : out Picture;
-      Status : out Errors.Code)
+      Status : out Errors.Code; Side : Positive := 768)
    is
       Data : constant Containers.Resource := Containers.Read (Book, Path, Stop, 8_388_608);
    begin
       Result := (others => <>);
       Status := Data.Status;
       if Status = OK then
-         Decode_Data (To_String (Data.Data), Stop, Result, Status);
+         Decode_Data (To_String (Data.Data), Stop, Result, Status, Side);
       end if;
    end Decode;
 
-   procedure Decode_Data (Bytes : String; Stop : Jobs.Cancellation; Result : out Picture; Status : out Errors.Code)
+   procedure Decode_Data
+     (Bytes : String; Stop : Jobs.Cancellation; Result : out Picture; Status : out Errors.Code;
+      Side : Positive := 768)
    is
       Bounds : constant Imagelib.Limits := (16_384, 8_388_608, 8_388_608);
       Raw : Buffer;
@@ -47,7 +49,7 @@ package body Books.Media is
          Status := Unsupported_Content;
          return;
       end if;
-      Imagelib.Decode (Raw.all, Source, Outcome, Max_Side => 768, Bounds => Bounds);
+      Imagelib.Decode (Raw.all, Source, Outcome, Max_Side => Natural'Min (Side, 2_048), Bounds => Bounds);
       Free (Raw);
       if Stop.Requested then
          Status := Stopped;

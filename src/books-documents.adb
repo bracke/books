@@ -78,6 +78,11 @@ package body Books.Documents is
       --  The preferences the chapter is styled at: Options, or a fixed
       --  page's (Fit_Page).
       Styled : Preferences := Options;
+      --  Pictures are decoded at the size they can be shown at, the page's
+      --  in pixels (at least 768, at most 2048), so a fixed page's artwork
+      --  and drawings stay sharp.
+      Picture_Side : constant Positive := Integer'Min (2_048, Integer'Max
+        (768, Integer'Max (Options.Area, Integer'Max (Options.Width, Options.Height))));
       function Position return Natural is (Length (Result.Visible));
 
       --  Table columns are placed in a grid of up to Max_Columns: a cell
@@ -593,9 +598,10 @@ package body Books.Documents is
                                  Code : Errors.Code;
                               begin
                                  if Drawn /= "" then
-                                    Media.Decode_Data (Drawn, Stop, Picture, Code);
+                                    Media.Decode_Data (Drawn, Stop, Picture, Code, Picture_Side);
                                  else
-                                    Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code);
+                                    Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code,
+                                                  Picture_Side);
                                  end if;
                                  if Code = OK then
                                     Image_Bytes := Image_Bytes + Picture.Width * Picture.Height * 4;

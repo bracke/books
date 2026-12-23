@@ -716,6 +716,10 @@ begin
       end;
       Assert (Near (S.Flow.Rows (2).Width, 40.0) and then Near (S.Flow.Rows (2).Height, 20.0)
               and then Index (S.Doc.Visible, "after") /= 0, "sized by its width and height");
+      --  Drawn at the page's size, past the 768 pixels of a small window.
+      Books.Reader.Open (S, File, Font, 1_200, 1_000);
+      Assert (S.Doc.Pictures.First_Element.Width = 1_200 and then S.Doc.Pictures.First_Element.Height = 600,
+              "drawn at the page's size" & S.Doc.Pictures.First_Element.Width'Image);
       Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Drawing
         ("<image width='160' height='80' xlink:href='image'/><text x='100' y='60' font-size='20'>Hi</text>",
          "width='160' height='80' viewBox='0 0 160 80'"), Picture => PNG));

@@ -47,7 +47,7 @@ responsiveness on large or hostile books still require qualification.
 Books.Media accepts any image bytes Imagelib detects (PNG, JPEG, GIF, WebP, SVG, TIFF,
 BMP, ICO, PNM and XPM) from local manifest entries with an image/* media type. It caps
 input at 8 MiB, source dimensions at 16,384 per side and area at 8,388,608 pixels.
-The output has a 768 pixel side limit. Chapter loading stops requesting images after
+The output's longest side is at most the page's in pixels, at least 768 and at most 2048. Chapter loading stops requesting images after
 16 attempts or after reaching 12 MiB of decoded buffers. The last buffer may cross
 that threshold. No external font or stylesheet location is fetched. The XHTML 1.1, XHTML 1.0
 Strict and Transitional, and NCX 2005-1 public and system identifiers must match literal text.
