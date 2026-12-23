@@ -295,4 +295,38 @@ package body Books.Styles is
       end if;
       return Result;
    end Defaults;
+   function On_First_Line (Style, Block, Line : Computed) return Computed is
+      Result : Computed := Style;
+   begin
+      if Style.Foreground = Block.Foreground then
+         Result.Foreground := Line.Foreground;
+      end if;
+      if Style.Size = Block.Size then
+         Result.Size := Line.Size;
+      end if;
+      if Style.Weight = Block.Weight then
+         Result.Weight := Line.Weight;
+      end if;
+      if Style.Italic = Block.Italic then
+         Result.Italic := Line.Italic;
+      end if;
+      if Style.Transform = Block.Transform then
+         Result.Transform := Line.Transform;
+      end if;
+      if Style.Caps = Block.Caps then
+         Result.Caps := Line.Caps;
+      end if;
+      if Style.Letter_Spacing = Block.Letter_Spacing then
+         Result.Letter_Spacing := Line.Letter_Spacing;
+      end if;
+      if Style.Word_Spacing = Block.Word_Spacing then
+         Result.Word_Spacing := Line.Word_Spacing;
+      end if;
+      if Style.Underline = Block.Underline and then Style.Strike = Block.Strike then
+         Result.Underline := Line.Underline;
+         Result.Strike := Line.Strike;
+      end if;
+      return Result;
+   end On_First_Line;
+
 end Books.Styles;

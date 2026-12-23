@@ -500,7 +500,11 @@ package body Books.Rendering is
                for I in Row.Start_Glyph .. Row.End_Glyph loop
                   declare
                      G : Layout.Glyph renames Flow.Items (I);
-                     Style : Styles.Computed renames Doc.Info (G.Node).Style;
+                     --  A glyph on a block's first line has its node as ::first-line styles it.
+                     function Node_For (Item : Layout.Glyph) return Documents.Nodes.Constant_Reference_Type is
+                       (if Item.Line_Style = 0 then Doc.Info.Constant_Reference (Item.Node)
+                        else Flow.Line_Nodes.Constant_Reference (Item.Line_Style));
+                     Style : Styles.Computed renames Node_For (G).Style;
                      X : constant Float := Float (L) + Row.X + G.X;
                      Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                      Link : constant Natural := Doc.Info (G.Node).Link_Node;

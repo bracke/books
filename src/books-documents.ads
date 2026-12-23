@@ -33,6 +33,8 @@ package Books.Documents is
       Span : Positive := 1;  --  How many table columns a cell spans.
       Link_Node : Natural := 0;
       Suppressed : Boolean := False;
+      --  A block's ::first-line style, in its chapter's First_Lines.
+      First_Line : Natural := 0;
    end record;
    package Nodes is new Ada.Containers.Vectors (Positive, Node);
    package Anchors is new Ada.Containers.Ordered_Maps (Unbounded_String, Natural);
@@ -43,6 +45,7 @@ package Books.Documents is
       Info : Nodes.Vector;
       IDs : Anchors.Map;
       Pictures : Media.Pictures.Map;
+      First_Lines : Styles.Table.Vector;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
       Scale : Float := 1.0;  --  Styles.Preferences.Scale it was styled at.

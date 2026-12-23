@@ -115,7 +115,7 @@ package body Books.CSS is
    end record;
    package Prefixes is new Ada.Containers.Vectors (Positive, Prefix);
    --  The element a rule styles, or one of its pseudo-elements.
-   type Element_Part is (Whole, Before_Part, After_Part, Letter_Part, Marker_Part);
+   type Element_Part is (Whole, Before_Part, After_Part, Letter_Part, Marker_Part, Line_Part);
    type Rule is record
       Chain : Parts.Vector;
       Specificity, Block : Natural := 0;
@@ -1377,13 +1377,14 @@ package body Books.CSS is
                            --  A pseudo-element ends a whole selector; ::first-line,
                            --  ::marker and the others are not drawn.
                            if Depth > 0 or else Stop_At <= S'Last or else Found_Part /= Whole
-                             or else Name not in "before" | "after" | "first-letter" | "marker"
+                             or else Name not in "before" | "after" | "first-letter" | "marker" | "first-line"
                              or else (Name = "marker" and then not Double)
                            then
                               raise Invalid;
                            end if;
                            Found_Part := (if Name = "before" then Before_Part elsif Name = "after" then After_Part
-                                          elsif Name = "marker" then Marker_Part else Letter_Part);
+                                          elsif Name = "marker" then Marker_Part
+                                          elsif Name = "first-line" then Line_Part else Letter_Part);
                            Weight := Weight + 1;
                            I := Stop_At;
                            Skip_Item := True;
@@ -2519,7 +2520,7 @@ package body Books.CSS is
          Text : Unbounded_String;
          Shown : Boolean := True;
       begin
-         if Part /= Styles.First_Letter then
+         if Part not in Styles.First_Letter | Styles.First_Line then
             Count (Style.Counter_Ops, Element, Pseudo_Element);
             Generate (To_String (Style.Content), Tree (Element), Style, Text, Shown);
          end if;
@@ -2597,7 +2598,7 @@ package body Books.CSS is
          Count (C.Counter_Ops, E.Parent, E);
          --  The pseudo-elements' styles inherit from the element's.
          if Has_Parts and then Options.Publisher and then C.Display /= Hidden then
-            for Part in Before_Part .. Marker_Part loop
+            for Part in Before_Part .. Line_Part loop
                declare
                   Chosen : Winners;
                   Any : Boolean := False;
@@ -2630,6 +2631,7 @@ package body Books.CSS is
                               Waiting.Append (Waiting_After'(I, Natural'Max (I, E.Last), P));
                            end if;
                         when Letter_Part => Add_Box (I, Styles.First_Letter, P);
+                        when Line_Part => Add_Box (I, Styles.First_Line, P);
                         when Marker_Part =>
                            --  The element keeps what its marker shows.
                            declare

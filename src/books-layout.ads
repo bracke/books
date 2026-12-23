@@ -15,6 +15,8 @@ package Books.Layout is
       Rise : Float := 0.0;  --  How far above the baseline it is drawn: a mark the font attaches.
       Font_Index : Natural := 0;  --  The font of the reader's chain Glyph_Index is in.
       Scale : Float := 1.0;  --  Its size relative to its node's: below 1 for a small capital.
+      --  On a block's first line, its node as ::first-line styles it, in Line_Nodes.
+      Line_Style : Natural := 0;
    end record;
    package Glyphs is new Ada.Containers.Vectors (Positive, Glyph);
    type Line is record
@@ -39,6 +41,7 @@ package Books.Layout is
       Items : Glyphs.Vector;
       Rows : Lines.Vector;
       Decorations : Boxes.Vector;
+      Line_Nodes : Documents.Nodes.Vector;
       Pages : Positive := 1;
    end record;
    Raster_Size : constant := 32;

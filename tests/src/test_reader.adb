@@ -597,6 +597,40 @@ begin
       V := Saved;
       Draw (S'Access, V, Font, Batch);
    end;
+   --  ::first-line restyles a block's first line only: larger, uppercase and
+   --  red, where its text inherits those; an em keeps its own color. The
+   --  line breaks for the larger text; the chapter's text is unchanged.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>p::first-line {font-size:2em;"
+     & "text-transform:uppercase;color:red} p {font-size:16px}</style></head><body><p>alpha <em style='color:blue'>"
+     & "beta</em> gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon"
+     & " phi chi psi omega</p></body></html>"));
+   Open (S, File, Font, 300, 600);
+   declare
+      Items : Books.Layout.Glyphs.Vector renames S.Flow.Items;
+      Rows : Books.Layout.Lines.Vector renames S.Flow.Rows;
+      First_Row_End : constant Natural := Rows (1).End_Glyph;
+      Lowered : Boolean := True;
+   begin
+      Assert (S.Status = OK and then Rows.Last_Index >= 3 and then Index (S.Doc.Visible, "alpha beta") /= 0,
+              "first-line laid out");
+      Assert (Items (1).Codepoint = Character'Pos ('A') and then Items (1).Line_Style /= 0
+              and then S.Flow.Line_Nodes (Items (1).Line_Style).Style.Size = 32.0
+              and then S.Flow.Line_Nodes (Items (1).Line_Style).Style.Foreground = "red", "first line restyled");
+      Assert (Items (7).Codepoint = Character'Pos ('B') and then Items (7).Line_Style /= 0
+              and then S.Flow.Line_Nodes (Items (7).Line_Style).Style.Foreground = "blue"
+              and then S.Flow.Line_Nodes (Items (7).Line_Style).Style.Size = 32.0, "own color kept");
+      for K in First_Row_End + 1 .. Items.Last_Index loop
+         Lowered := Lowered and then Items (K).Line_Style = 0 and then Items (K).Codepoint not in 65 .. 90;
+      end loop;
+      --  The first line fits at its own size, and the next fills its row at the normal one.
+      Assert (Rows (1).Width <= 300.0 and then Rows (2).Width > 250.0,
+              "lines broken for their sizes" & Rows (1).Width'Image & Rows (2).Width'Image);
+      Assert (Lowered and then Rows (1).Height > Rows (2).Height + 5.0, "later lines as before"
+              & Rows (1).Height'Image & Rows (2).Height'Image);
+   end;
+   Draw (S'Access, V, Font, Batch);
+   Assert (Batch.Glyph_Vertex_Count > 0, "first line drawn");
    --  Arabic is shaped with its font's GSUB, in whichever font of the chain
    --  draws it, and placed right to left: beh beh is an initial and a final
    --  form, lam alef one ligature.

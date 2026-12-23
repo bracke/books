@@ -385,6 +385,15 @@ package body Books.Layout is
 
       function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
+      --  While a block's first line is laid out, its nodes as ::first-line
+      --  styles them, by node, in Result.Line_Nodes.
+      package Line_Maps is new Ada.Containers.Ordered_Maps (Positive, Positive);
+      Line_Mode : Boolean := False;
+      Line_Map : Line_Maps.Map;
+      function Node_Of (N : Positive) return Documents.Nodes.Constant_Reference_Type is
+        (if Line_Mode and then Line_Map.Contains (N) then Result.Line_Nodes.Constant_Reference (Line_Map (N))
+         else Doc.Info.Constant_Reference (N));
+
       --  Shaping fonts borrowing the bytes Doc keeps of its own faces, made
       --  once for this layout: Doc is not changed while it runs.
       Max_Book_Shapers : constant := 8;
@@ -419,7 +428,7 @@ package body Books.Layout is
 
       function Advance (Point : Natural; N : Positive; Index : Natural := 0; Font_Index : Natural := 0)
                         return Float is
-         Style : Computed renames Doc.Info (N).Style;
+         Style : Computed renames Node_Of (N).Style;
          Face : constant Textrender.Font_Style := (if Style.Italic then Textrender.Italic else Textrender.Regular);
          C : constant Natural := (if Point = 9 then 32 else Point);
          Face_ID : constant Natural := Doc.Info (N).Face;
@@ -463,16 +472,16 @@ package body Books.Layout is
       --  Whether glyphs of two nodes come from one face at one size, weight,
       --  slant and baseline, so the face's pair positioning applies between them.
       function Same_Run (A, B : Positive) return Boolean is
-        (Doc.Info (A).Face = Doc.Info (B).Face and then Doc.Info (A).Style.Size = Doc.Info (B).Style.Size
-         and then Doc.Info (A).Style.Italic = Doc.Info (B).Style.Italic
-         and then Doc.Info (A).Style.Weight = Doc.Info (B).Style.Weight
-         and then Doc.Info (A).Style.Baseline = Doc.Info (B).Style.Baseline);
+        (Doc.Info (A).Face = Doc.Info (B).Face and then Node_Of (A).Style.Size = Node_Of (B).Style.Size
+         and then Node_Of (A).Style.Italic = Node_Of (B).Style.Italic
+         and then Node_Of (A).Style.Weight = Node_Of (B).Style.Weight
+         and then Node_Of (A).Style.Baseline = Node_Of (B).Style.Baseline);
 
       --  A publisher face's recorded pair positioning, in layout units.
       function Recorded (How : Embedded.Placement; Left, Right : Natural; N : Positive;
                          Found : out Boolean) return Embedded.Offset is
          K : constant Long_Long_Integer := Embedded.Pair_Key (Doc.Info (N).Face, How, Left, Right);
-         Scale : constant Float := Doc.Info (N).Style.Size / Float (Embedded.Size);
+         Scale : constant Float := Node_Of (N).Style.Size / Float (Embedded.Size);
       begin
          Found := Doc.Fonts.Positions.Contains (K);
          if Found then
@@ -489,7 +498,7 @@ package body Books.Layout is
       --  Pair kerning in layout units between two codepoints, or a shaped
       --  glyph index in place of either, of node N's face.
       function Kern (Left, Right : Natural; N : Positive; Left_Index, Right_Index : Natural := 0) return Float is
-         Scale : constant Float := Doc.Info (N).Style.Size / Float (Raster_Size);
+         Scale : constant Float := Node_Of (N).Style.Size / Float (Raster_Size);
          Found : Boolean;
       begin
          if Doc.Info (N).Face /= 0 then
@@ -514,7 +523,7 @@ package body Books.Layout is
         (Base, Base_Index, Previous : Natural; Previous_Is_Mark : Boolean; Previous_At : Embedded.Offset;
          C : Natural; N : Positive; Found : out Boolean; At_Point : out Embedded.Offset)
       is
-         Scale : constant Float := Doc.Info (N).Style.Size / Float (Raster_Size);
+         Scale : constant Float := Node_Of (N).Style.Size / Float (Raster_Size);
          DX, DY : Float;
          M : Embedded.Offset;
       begin
@@ -565,7 +574,7 @@ package body Books.Layout is
          Steps : Advances;
       end record;
       function Displayed (C : Natural; N : Positive; Pos : Positive; Index : Natural := 0) return Display_Of is
-         Style : Computed renames Doc.Info (N).Style;
+         Style : Computed renames Node_Of (N).Style;
          Result : Display_Of := ([C, 0, 0], 1, 0.0, 1.0, [others => 0.0]);
          Word_Start : constant Boolean :=
            Pos = 1 or else Pos > Text'Last + 1
@@ -773,6 +782,7 @@ package body Books.Layout is
          Opportunities : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Line);
          Points : Clusters.Vector;
          Shaped : Glyph_Lists.Vector;
+         Normal : Clusters.Vector;  --  The clusters as measured without ::first-line.
          Opportunity : Positive := 1;
          First : Positive := 1;
          Block : Natural;
@@ -1255,7 +1265,7 @@ package body Books.Layout is
             --  A shaped cluster's glyphs, each at the pen plus its offset.
             procedure Add_Shaped (J : Positive) is
                Part : Cluster renames Points (J);
-               Style : Computed renames Doc.Info (Part.Node).Style;
+               Style : Computed renames Node_Of (Part.Node).Style;
                Scale : constant Float := Style.Size / Float (Raster_Size);
                Pos : Integer := Part.First + 1;
                C : Natural;
@@ -1276,7 +1286,7 @@ package body Books.Layout is
                         Spacing := Result.Items.Last_Index + 1;
                      end if;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor + G.DX, G.Advance, G.ID,
-                                                 G.DY, Part.Font_Index, 1.0));
+                                                 G.DY, Part.Font_Index, 1.0, 0));
                      Cursor := Cursor + G.Advance;
                   end;
                end loop;
@@ -1291,7 +1301,7 @@ package body Books.Layout is
 
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
-               Style : Computed renames Doc.Info (Part.Node).Style;
+               Style : Computed renames Node_Of (Part.Node).Style;
                Shown_As : constant Display_Of := Displayed (C, Part.Node, Part.First + 1, Part.Glyph_Index);
                Step : constant Float := Shown_As.Step;
                Found : Boolean := False;
@@ -1304,7 +1314,7 @@ package body Books.Layout is
                   if Found then
                      Last_At := At_Point;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Base_X + At_Point.DX, 0.0,
-                                                 0, At_Point.DY, 0, 1.0));
+                                                 0, At_Point.DY, 0, 1.0, 0));
                      return;
                   end if;
                end if;
@@ -1313,7 +1323,7 @@ package body Books.Layout is
                   Cursor := Starts (Column);
                   Previous := 0;
                   if C = 32 then
-                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0));
+                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0));
                      return;
                   end if;
                end if;
@@ -1341,7 +1351,7 @@ package body Books.Layout is
                      Result.Items.Append (Glyph'(Shown_As.Drawn (K), Part.Node, Part.First, Part.Limit, At_X,
                                                  Shown_As.Steps (K),
                                                  (if Shown_As.Count = 1 then Part.Glyph_Index else 0), 0.0, 0,
-                                                 Shown_As.Scale));
+                                                 Shown_As.Scale, 0));
                      At_X := At_X + Shown_As.Steps (K);
                   end loop;
                end;
@@ -1509,6 +1519,32 @@ package body Books.Layout is
          Align_Cells;
          New_Page := New_Page or else Item.Break_Before;
          Enter (Block, Start);
+         --  A block's ::first-line: its nodes restyled, the clusters measured
+         --  again with those styles for its first line; the rest keep their
+         --  measures. Shaped complex-script clusters keep their style.
+         if Doc.Info (Block).First_Line /= 0 and then Points (1).First <= Doc.Info (Block).First
+           and then not (for some P of Points => P.Shaped_Count > 0)
+         then
+            Line_Map.Clear;
+            for N in Points.First_Element.Node .. Points.Last_Element.Node loop
+               if Doc.Info (N).Kind = Documents.Text_Node then
+                  declare
+                     Restyled : Documents.Node := Doc.Info (N);
+                  begin
+                     Restyled.Style := Styles.On_First_Line
+                       (Doc.Info (N).Style, Doc.Info (Block).Style, Doc.First_Lines (Doc.Info (Block).First_Line));
+                     Result.Line_Nodes.Append (Restyled);
+                     Line_Map.Insert (N, Result.Line_Nodes.Last_Index);
+                  end;
+               end if;
+            end loop;
+            Normal := Points;
+            Line_Mode := True;
+            for P of Points loop
+               Measure (P.First + 1, P.Limit + 1, P.Node, P.Advance, P.Tail);
+            end loop;
+            Kern_Clusters;
+         end if;
          while First <= Points.Last_Index loop
             declare
                Available : constant Float := W - Item.Margin.Left - Item.Margin.Right
@@ -1528,7 +1564,24 @@ package body Books.Layout is
                if Next <= Points.Last_Index and then Break_At >= First then
                   Next := Break_At + 1;
                end if;
-               Write_Line (First, Next - 1, Next > Points.Last_Index);
+               declare
+                  Placed : constant Positive := Result.Items.Last_Index + 1;
+               begin
+                  Write_Line (First, Next - 1, Next > Points.Last_Index);
+                  if Line_Mode then
+                     --  The first line is placed: its glyphs keep their restyled
+                     --  nodes, and the rest is measured as before.
+                     for K in Placed .. Result.Items.Last_Index loop
+                        if Line_Map.Contains (Result.Items (K).Node) then
+                           Result.Items.Reference (K).Line_Style := Line_Map (Result.Items (K).Node);
+                        end if;
+                     end loop;
+                     Line_Mode := False;
+                     for K in Next .. Points.Last_Index loop
+                        Points.Replace_Element (K, Normal (K));
+                     end loop;
+                  end if;
+               end;
                First := Next;
             end;
          end loop;
@@ -1568,7 +1621,7 @@ package body Books.Layout is
             Result.Pages := Result.Pages + 1;
          end if;
          New_Page := False;
-         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0));
+         Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
          Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages,
                                    (W - DX) / 2.0, Top, Top, DY, DX));
          Top := Top + DY;

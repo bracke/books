@@ -154,7 +154,7 @@ begin
          & "@supports (display: block) and (not (display: grid)) {#s1 {width:20px}}"
          & "@supports (display: grid) {#s2 {width:21px}}"
          & "@supports selector(li:nth-child(2)) or (bogus: 1) {#s3 {width:22px}}"
-         & "@supports not selector(p::first-line) {#s4 {width:23px}}"
+         & "@supports not selector(p::placeholder) {#s4 {width:23px}}"
          & "</style></head><body><ul><li id='l1'>1</li><li id='l2'>2</li><li id='l3'>3</li></ul>"
          & "<ol><li id='lo'>only</li></ol><section><p id='p1'>a</p><span id='sp'>s</span>"
          & "<p id='p2' class='x'>b</p><p id='p3'>c</p><div id='e'></div><div id='ne'> </div></section>"

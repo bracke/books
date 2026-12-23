@@ -66,6 +66,8 @@ package body Books.Documents is
    is
       Sheet : Styles.Table.Vector;
       Faces : Embedded.Faces.Vector;
+      --  The ::first-line styles, each with its element in Result.Tree.
+      Line_Boxes : Styles.Pseudo_Boxes.Vector;
       Pending : Character := ASCII.NUL;
       Current, Body_Index : Natural := 0;
       Invalid : exception;
@@ -376,6 +378,9 @@ package body Books.Documents is
             loop
                if Generated (G).Part = Styles.Before then
                   Add_Box (New_Index (K), "::before", To_String (Generated (G).Text), Generated (G).Style);
+               elsif Generated (G).Part = Styles.First_Line then
+                  Line_Boxes.Append (Generated (G));
+                  Line_Boxes.Reference (Line_Boxes.Last_Index).Element := New_Index (K);
                else
                   declare
                      T : constant Natural := First_Text (K);
@@ -729,6 +734,9 @@ package body Books.Documents is
             end;
          end loop;
          Recompute_Last;
+         for Box of Line_Boxes loop
+            Box.Element := New_Index (Box.Element);
+         end loop;
       end Split_By_Range;
 
       procedure Load_Faces is
@@ -859,6 +867,10 @@ package body Books.Documents is
       end loop;
       while Current /= 0 loop
          Close;
+      end loop;
+      for Box of Line_Boxes loop
+         Result.First_Lines.Append (Box.Style);
+         Result.Info (Box.Element).First_Line := Result.First_Lines.Last_Index;
       end loop;
       if Body_Index = 0 then
          raise Invalid;

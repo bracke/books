@@ -72,7 +72,7 @@ package Books.Styles is
    end record;
    --  A pseudo-element's box: ::before or ::after with the text its content
    --  generates, or ::first-letter, which styles the element's first letter.
-   type Pseudo_Part is (Before, After, First_Letter);
+   type Pseudo_Part is (Before, After, First_Letter, First_Line);
    type Pseudo_Box is record
       Element : Positive := 1;
       Part : Pseudo_Part := Before;
@@ -105,6 +105,10 @@ package Books.Styles is
    procedure Shown (C : Computed; Point : Natural; Word_Start : Boolean; Drawn : out Drawn_Points;
                     Count : out Positive; Scale : out Float);
    --  Whether any of them changes C's drawing.
+   --  Style as the first line of its block shows it: where Style has
+   --  what Block has, inherited, it has what Line, the block's
+   --  ::first-line, has instead.
+   function On_First_Line (Style, Block, Line : Computed) return Computed;
    function Transforms (C : Computed) return Boolean is
      (C.Transform /= No_Transform or else C.Caps /= Normal_Caps or else C.Letter_Spacing /= 0.0
       or else C.Word_Spacing /= 0.0);
