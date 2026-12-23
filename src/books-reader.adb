@@ -390,6 +390,20 @@ package body Books.Reader is
       end case;
    end Execute;
 
+   procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False) is
+   begin
+      S.Marks.Clear;
+      S.Current_Mark := 0;
+      S.Past.Clear;
+      S.Future.Clear;
+      for C of S.Pub.Spine loop
+         if C.Linear then
+            Go (S, Font, (Target => (C.ID, 0), others => <>), Defer);
+            return;
+         end if;
+      end loop;
+   end Start_Over;
+
    procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;
                      Defer : Boolean := False) is
    begin

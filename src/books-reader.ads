@@ -159,6 +159,9 @@ package Books.Reader is
                       Defer : Boolean := False);
    procedure Follow (S : in out Session; Font : in out Textrender.Renderer; Target : Navigation.Link;
                      Defer : Boolean := False);
+   --  Forget the book's marks and history and go to the start of its first
+   --  linear chapter, which the history does not record. Defer as for Follow.
+   procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False);
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0);
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
                        Web_Address : out Ada.Strings.Unbounded.Unbounded_String; Defer : Boolean := False);

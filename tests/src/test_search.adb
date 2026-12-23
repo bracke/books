@@ -235,6 +235,21 @@ begin
       Books.Reader.Collect (S, Stale);
       Assert (S.Doc.Occurrence = 3 and then S.Past.Last_Index = 3 and then Books.Containers.Ready (S.Book),
               "a later move drops the leap still on its way");
+      --  Starting over forgets marks and history at once and loads the
+      --  first chapter on the loader; arriving there adds no history.
+      Books.Reader.Execute (S, Font, Books.Reader.Bookmark);
+      Assert (not S.Marks.Is_Empty, "a mark to forget");
+      Books.Reader.Start_Over (S, Font, Defer => True);
+      Assert (S.Doc.Occurrence = 3 and then S.Marks.Is_Empty and then S.Past.Is_Empty and then S.Future.Is_Empty,
+              "starting over keeps the page while the first chapter loads");
+      Land;
+      Assert (S.Notice = OK and then S.Doc.Occurrence = 1 and then S.Page = 1 and then S.Past.Is_Empty,
+              "started over without history");
+      Books.Reader.Start_Over (S, Font, Defer => True);
+      Assert (S.Pending = Books.Reader.Idle and then not S.Queued and then S.Doc.Occurrence = 1
+              and then S.Past.Is_Empty, "starting over in the first chapter runs at once");
+      Books.Reader.Follow (S, Font, (Occurrence => 3, Accessible => True, others => <>), Defer => True);
+      Land;
       S.Pending := Books.Reader.List_Matches;
       S.Query := Ada.Strings.Unbounded.To_Unbounded_String ("one two");
       declare

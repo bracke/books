@@ -53,12 +53,13 @@
 - Reader.Turn, Reader.Restyle and Reader.Leap go through Start_Work, Process and Collect. A
   cancelled job returns the source without replacing the displayed document. Collect also
   checks the session generation and pending operation.
-- With Defer, Execute, Follow, Activate, Jump_To, Go_To_Result, Go_To_Page, Extend_Across and
+- With Defer, Execute, Follow, Start_Over, Activate, Jump_To, Go_To_Result, Go_To_Page, Extend_Across and
   Drag_Page run a move inside the current chapter at once. A move to another chapter sets
   Pending to Leap, stores its Route in Way and sets Queued, and leaves the page unchanged;
   the caller clears Queued and starts the job. Collect applies the route's history step,
   match, page, selection or mark state from Way once the chapter is adopted. Asking for the
-  leap already pending keeps it; a move run at once drops it. Drag_Page and Drag_To extend a pointer
+  leap already pending keeps it; a move run at once drops it. Start_Over clears marks and
+  history at once and goes to the first linear chapter without recording history. Drag_Page and Drag_To extend a pointer
   selection relative to the original occurrence and logical cluster.
 - Reader.Look_Around stages a Look_Around job for the next or previous linear chapter, laid out
   at the current options and height into Ahead or Behind; Collect fills only that Part, records

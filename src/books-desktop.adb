@@ -955,17 +955,7 @@ package body Books.Desktop is
                      V.Input := Reading;
                   end if;
                elsif V.Input = Confirm_Clear then
-                  S.Marks.Clear;
-                  S.Current_Mark := 0;
-                  S.Past.Clear;
-                  S.Future.Clear;
-                  for C of S.Pub.Spine loop
-                     if C.Linear then
-                        Reader.Follow (S.all, Font, (Occurrence => C.ID, Accessible => True, others => <>));
-                        exit;
-                     end if;
-                  end loop;
-                  S.Past.Clear;
+                  Reader.Start_Over (S.all, Font, Defer => True);
                   Changed (True, Reset => True);
                   V.Input := Reading;
                else
