@@ -19,6 +19,7 @@ with Ada.Calendar;
 with Ada.Directories;
 with I18N.Segmentation;
 with Books.Types;
+with Books.Layout;
 with Books.Rendering; use Books.Rendering;
 with Glfw.Input.Keys;
 with Glfw.Input.Mouse;
@@ -173,6 +174,9 @@ package body Books.Desktop is
       Win : Handle;
       Drag_Start : Reader.Drag_Origin;
       Drag_Tab : Natural := 0;
+      --  A drag held past the top or bottom of the text turns a page when Edge_Due comes.
+      Edge_Armed : Boolean := False;
+      Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
       use type Types.Generation;
@@ -1271,6 +1275,46 @@ package body Books.Desktop is
          end if;
       end Handle;
 
+      --  While a drag that began in the text is held past its top or bottom
+      --  edge, turn the page back or on as a wheel step does: first after a
+      --  short pause, then at a steady pace, so the selection runs on.
+      procedure Edge_Scroll (Now : Ada.Calendar.Time) is
+         X, Y : Glfw.Size;
+         Start_Y, Pointer_Y : Float;
+         Above, Below : Boolean;
+      begin
+         if Win = null or else not Win.Pressed or else Active = null or else V.Input /= Reading then
+            Edge_Armed := False;
+            return;
+         end if;
+         if Headless then
+            X := Glfw.Size (V.Width);
+            Y := Glfw.Size (V.Height);
+         else
+            Win.Get_Size (X, Y);
+         end if;
+         if X = 0 or else Y = 0 then
+            Edge_Armed := False;
+            return;
+         end if;
+         Start_Y := Win.Start_Y * Float (V.Height) / Float (Y);
+         Pointer_Y := Win.Y * Float (V.Height) / Float (Y);
+         Above := Pointer_Y < Float (Top (V));
+         Below := Pointer_Y >= Float (Top (V) + Height (V));
+         if Start_Y not in Float (Top (V)) .. Float (Top (V) + Height (V)) or else not (Above or else Below) then
+            Edge_Armed := False;
+         elsif not Edge_Armed then
+            Edge_Armed := True;
+            Edge_Due := Now + 0.3;
+         elsif Now >= Edge_Due then
+            Edge_Due := Now + 0.45;
+            Enqueue (Win, (Key => (if Below then K.Down else K.Up), Click => True, Dragging => True,
+                           First_Drag => not Win.Turned, X => Win.X, Y => Win.Y, Start_X => Win.Start_X,
+                           Start_Y => Win.Start_Y, others => <>));
+            Win.Turned := True;
+         end if;
+      end Edge_Scroll;
+
       --  A move to another chapter that an event staged runs on the loader, so the window stays live.
       procedure Dispatch (E : Event) is
       begin
@@ -1486,6 +1530,67 @@ package body Books.Desktop is
          Mouse_Position_Changed (Win, 2.0, 62.0);
          Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Pressed, (others => False));
          Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Released, (others => False));
+         Drain;
+         --  A drag from a glyph held below the text turns the page after a
+         --  pause and carries the selection on; inside the text it waits.
+         declare
+            use type Types.Occurrence_ID;
+            Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+            Spine : constant Types.Occurrence_ID := Active.Doc.Occurrence;
+            Page : constant Positive := Active.Page;
+            More : constant Boolean := Active.Page < Active.Flow.Pages
+              or else (for some I in Positive (Spine) + 1 .. Active.Pub.Spine.Last_Index =>
+                         Active.Pub.Spine (I).Linear);
+            GX, GY : Float := -1.0;
+         begin
+            Find :
+            for Row in 0 .. Height (V) / 3 loop
+               for Column in 0 .. Width (V) / 5 loop
+                  declare
+                     LX : Float := Float (Left (V) + 5 * Column);
+                     LY : Float := Float (Top (V) + 3 * Row);
+                     WX : constant Float := LX;
+                     WY : constant Float := LY;
+                     On : Positive;
+                  begin
+                     Locate (V, Active.all, LX, LY, On);
+                     if On = Active.Page and then Layout.Hit (Active.Flow, On, LX, LY) /= 0 then
+                        GX := WX;
+                        GY := WY;
+                        exit Find;
+                     end if;
+                  end;
+               end loop;
+            end loop Find;
+            if GY < 0.0 then
+               return False;
+            end if;
+            Mouse_Position_Changed (Win, Glfw.Input.Mouse.Coordinate (GX), Glfw.Input.Mouse.Coordinate (GY));
+            Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Pressed, (others => False));
+            Edge_Scroll (Now + 5.0);
+            Mouse_Position_Changed (Win, Glfw.Input.Mouse.Coordinate (GX),
+                                    Glfw.Input.Mouse.Coordinate (Top (V) + Height (V) + 4));
+            Edge_Scroll (Now);
+            if Win.Count /= 0 then
+               return False;
+            end if;
+            Edge_Scroll (Now + 0.31);
+            if Win.Count /= 1 then
+               return False;
+            end if;
+            Drain;
+            if Active.Selection_End <= Active.Selection_Start
+              or else (More and then Active.Doc.Occurrence = Spine and then Active.Page = Page)
+            then
+               return False;
+            end if;
+            Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Released, (others => False));
+            Drain;
+            Edge_Scroll (Now + 10.0);
+            if Win.Count /= 0 then
+               return False;
+            end if;
+         end;
          Press (K.F, True);
          Press (K.F4);
          Press (K.F5);
@@ -1704,6 +1809,7 @@ package body Books.Desktop is
          Service_Saves;
          Drain_Drops;
          Pump;
+         Edge_Scroll (Ada.Calendar.Clock);
          if Win.Overflow then
             V.Input := Reading;
             V.Overflow := True;

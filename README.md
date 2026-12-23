@@ -65,7 +65,7 @@ one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
 | Web link | Click to review the address, then Ctrl+Enter to open it in the default browser or Esc to cancel |
 | Search | Ctrl+F, type, Enter or Shift+Enter, then F3 or Shift+F3. F4 toggles case and F5 toggles accents while typing |
 | List matches | Ctrl+Enter in Find, then arrows and Enter. Results stop at 100 and indicate truncation |
-| Select and copy | Drag over text and turn the wheel while holding the button to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter, Ctrl+C to copy |
+| Select and copy | Drag over text; hold the pointer above or below the text, or turn the wheel while holding the button, to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter, Ctrl+C to copy |
 | Extend across chapters | Shift+Page Down or Shift+Page Up for a chapter at a time. Shift+arrows extend by cluster |
 | Bookmarks | B toggles the page bookmark, Shift+B jumps to the next |
 | Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color |
