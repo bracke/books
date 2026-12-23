@@ -1,7 +1,7 @@
 package Books.Errors with Pure is
    type Category is (Success, IO, Malformed, Unsupported, Limit, Cancelled, Stale, Persistence, Renderer);
    type Code is (OK, Read_Error, Invalid_Zip, Invalid_Path, Duplicate_Name, Integrity_Error,
-                 Encrypted, Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
+                 Encrypted, DRM_Protected, Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
                  Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Fixed_Layout, Unsupported_Content,
                  Save_Error, Layout_Error, Window_Error, No_Selection, No_Match);
 
@@ -15,6 +15,7 @@ package Books.Errors with Pure is
          when Duplicate_Name => "error.duplicate",
          when Integrity_Error => "error.integrity",
          when Encrypted => "error.encrypted",
+         when DRM_Protected => "error.drm",
          when Unsupported_Method => "error.method",
          when Too_Large => "error.limit",
          when Stopped => "error.cancelled",
@@ -36,7 +37,7 @@ package Books.Errors with Pure is
      (case Value is
          when OK => Success,
          when Read_Error => IO,
-         when Encrypted | Unsupported_Method | Fixed_Layout | Unsupported_Content => Unsupported,
+         when Encrypted | DRM_Protected | Unsupported_Method | Fixed_Layout | Unsupported_Content => Unsupported,
          when Too_Large => Limit,
          when Stopped => Cancelled,
          when Source_Changed => Stale,

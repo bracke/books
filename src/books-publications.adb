@@ -328,6 +328,35 @@ package body Books.Publications is
       Status := OK;
    end Obfuscations;
 
+   --  DRM_Protected when META-INF/encryption.xml names a key or encrypts with
+   --  any algorithm but the two font obfuscations, as Apple FairPlay, Adobe
+   --  ADEPT and Readium LCP do: told before anything else is read, since such
+   --  a book's other files need not parse. Otherwise OK, and Obfuscations
+   --  judges the file against the manifest.
+   function Protection (Book : in out Containers.Source; Stop : Jobs.Cancellation) return Code is
+      Tree : XML.Elements.Vector;
+      Status : Code;
+   begin
+      if not Containers.Contains (Book, "META-INF/encryption.xml") then
+         return OK;
+      end if;
+      XML.Load (Book, "META-INF/encryption.xml", Stop, Tree, Status, Mixed => False);
+      if Status in Stopped | Source_Changed then
+         return Status;
+      elsif Status /= OK then
+         return OK;
+      end if;
+      for E of Tree loop
+         if E.URI = ENC and then (E.Name = "EncryptedKey"
+                                  or else (E.Name = "EncryptionMethod"
+                                           and then XML.Get (E, "Algorithm") not in IDPF_Method | Adobe_Method))
+         then
+            return DRM_Protected;
+         end if;
+      end loop;
+      return OK;
+   end Protection;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False)
@@ -337,6 +366,10 @@ package body Books.Publications is
       Candidate : Publication;
    begin
       Result := (others => <>);
+      Status := Protection (Book, Stop);
+      if Status /= OK then
+         return;
+      end if;
       XML.Load (Book, "META-INF/container.xml", Stop, Tree, Status, Mixed => False);
       if Status /= OK then
          return;

@@ -70,7 +70,13 @@ begin
    Fixtures.Write (Name, Fixtures.Build (Fixtures.DRM));
    Books.Containers.Open (Book, Name, Stop, Status);
    Load (Book, Stop, P, Status);
-   Assert (Status = Encrypted, "encryption");
+   Assert (Status = DRM_Protected, "encryption");
+   --  A DRM-protected book is told as one before its other files are read.
+   Fixtures.Write (Name, Fixtures.Build (Fixtures.DRM, Package_XML => "<package"));
+   Books.Containers.Open (Book, Name, Stop, Status);
+   Assert (Status = OK, "open a DRM book with an unreadable package");
+   Load (Book, Stop, P, Status);
+   Assert (Status = DRM_Protected, "DRM told before the package " & Status'Image);
    --  Obfuscated fonts are read; any other encryption is not.
    declare
       Font_OPF : constant String := Ada.Strings.Fixed.Insert
@@ -88,10 +94,10 @@ begin
       Encrypt (Fixtures.Encryption_XML ("one.xhtml", "http://www.idpf.org/2008/embedding"), Encrypted,
                Fixtures.OPF);
       Encrypt (Fixtures.Encryption_XML ("absent.otf", "http://ns.adobe.com/pdf/enc#RC"), OK, Fixtures.OPF);
-      Encrypt (Fixtures.Encryption_XML ("image", "http://www.w3.org/2001/04/xmlenc#aes256-cbc"), Encrypted,
+      Encrypt (Fixtures.Encryption_XML ("image", "http://www.w3.org/2001/04/xmlenc#aes256-cbc"), DRM_Protected,
                Fixtures.OPF);
       Encrypt ("<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
-               & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedKey/></encryption>", Encrypted,
+               & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedKey/></encryption>", DRM_Protected,
                Fixtures.OPF);
       Encrypt ("<other/>", Encrypted, Fixtures.OPF);
       Encrypt (Fixtures.Encryption_XML ("image", "http://www.idpf.org/2008/embedding"), OK);
