@@ -155,6 +155,7 @@ package body Books.Containers is
    function Build_Index (Book : in out Source; Path : String; Stop : Jobs.Cancellation) return Code is
       function Cancelled return Boolean is (Stop.Requested);
       Total : Size := 0;
+      Resident : Size := 0;
    begin
       if Stop.Requested then
          return Stopped;
@@ -173,6 +174,7 @@ package body Books.Containers is
          for Item of Result.Entries loop
             declare
                Name : constant String := To_String (Item.Original_Path);
+               Cost : constant Size := Index_Entry + 2 * Name'Length + Size (Length (Item.Format_Metadata));
             begin
                if Stop.Requested then
                   return Stopped;
@@ -191,13 +193,17 @@ package body Books.Containers is
                   return Invalid_Zip;
                elsif Item.Uncompressed.Value > Archive.Types.Uncompressed_Size (Max_Resource)
                  or else not Fits (Total, Size (Item.Uncompressed.Value), Max_Expanded)
+                 or else not Fits (Resident, Cost, Max_Index)
                then
                   return Too_Large;
                elsif Name = "mimetype" and then (Item.Method /= Zip_Stored or else Item.Data_Offset.Value /= 38) then
                   return Invalid_Mimetype;
                end if;
                Total := Total + Size (Item.Uncompressed.Value);
-               Book.Index.Insert (Name, Item);
+               Resident := Resident + Cost;
+               --  Keep only what reading needs; comments and display fields go.
+               Book.Index.Insert (Name, (Item with delta Display_Name | Comment | Owner_Name | Group_Name
+                                         | Permissions | Modified_Time | Link_Target => Null_Unbounded_String));
             end;
          end loop;
       end;

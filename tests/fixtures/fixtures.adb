@@ -87,6 +87,17 @@ package body Fixtures is
       if Kind = Duplicate then
          Add ("one.xhtml", "duplicate");
       end if;
+      --  Within the entry, directory and name limits, but past the decoded
+      --  index budget: 3000 names of 4000 bytes.
+      if Kind = Long_Names then
+         for I in 1 .. 3_000 loop
+            declare
+               Image : constant String := Integer'Image (10_000 + I);
+            begin
+               Add ("pad/" & Image (Image'First + 1 .. Image'Last) & [1 .. 3_991 => 'a'], "");
+            end;
+         end loop;
+      end if;
       declare
          Start : constant Number := Number (Length (Content));
          Bytes : constant Number := Number (Length (Index));

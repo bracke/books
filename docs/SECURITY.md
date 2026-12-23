@@ -17,7 +17,7 @@ not an atomic filesystem snapshot against concurrent in-place writes and restora
 | Budget | Enforcement |
 |---|---|
 | File | 2 GiB minus one byte, the upstream Natural offset limit |
-| Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path |
+| Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path; 16 MiB of decoded index kept per book, each entry charged 512 bytes plus its name twice and its format metadata, with comments and display fields dropped |
 | Output | 64 MiB per member, 4 GiB declared aggregate, 512 MiB cumulative reads per open including retries |
 | XML and XHTML | 512 KiB per document to bound GNAT UTF conversion scratch space, 20,000 elements, depth 256 |
 | XML names | 256 bytes per name, 64 attributes including bindings per element, 512 bytes per binding URI, one million namespace comparisons |

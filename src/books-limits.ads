@@ -5,6 +5,11 @@ package Books.Limits with Pure, SPARK_Mode is
    Max_File : constant Size := 2 ** 31 - 1;
    Max_Entries : constant := 50_000;
    Max_Path : constant := 4_096;
+   --  The decoded ZIP index a book keeps: each entry is charged Index_Entry
+   --  bytes for its record, map node and string headers, plus its name twice
+   --  (key and path) and its format metadata.
+   Max_Index : constant Size := 16 * MiB;
+   Index_Entry : constant Size := 512;
    Max_Resource : constant Size := 64 * MiB;
    Max_Expanded : constant Size := 4_096 * MiB;
    Max_Work : constant Size := 512 * MiB;

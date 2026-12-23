@@ -1,7 +1,7 @@
 package Fixtures is
    type Variant is (Basic, Descriptor, Zip64, Bad_CRC, Truncated, Duplicate, Unsafe, Encrypted,
                     Bad_Offset, Oversized, Bad_Mime, Bad_Size, DRM, No_Container,
-                    Wrong_Method, Many, Long_Mime, Deflated_Mime);
+                    Wrong_Method, Many, Long_Mime, Deflated_Mime, Long_Names);
    Chapter : constant String :=
      "<html xmlns=""http://www.w3.org/1999/xhtml""><head><title>One</title></head>"
      & "<body><h1 id=""one"">One</h1><p>Hello, reader.</p></body></html>";

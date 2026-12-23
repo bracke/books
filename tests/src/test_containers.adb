@@ -66,6 +66,7 @@ begin
    Open (Fixtures.No_Container, Missing);
    Open (Fixtures.Wrong_Method, Unsupported_Method);
    Open (Fixtures.Many, Too_Large);
+   Open (Fixtures.Long_Names, Too_Large);
    Open (Fixtures.Deflated_Mime, Invalid_Mimetype);
    Open (Fixtures.Long_Mime, Too_Large);
    Open (Fixtures.Basic);
