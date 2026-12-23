@@ -169,7 +169,8 @@ package body Books.Containers is
       end if;
       declare
          Result : constant Zip.Zip_Index_Result :=
-           Zip.Index_File (Path, Max_Entries, 16 * MiB, Max_Path, Cancelled'Access);
+           Zip.Index_File (Path, Max_Entries, Natural (Max_Directory), Max_Path, Cancelled'Access,
+                           Max_Resident => Natural (Max_Index_Scan));
       begin
          if Result.Status = Results.Limit_Exceeded then
             return Too_Large;

@@ -17,7 +17,7 @@ not an atomic filesystem snapshot against concurrent in-place writes and restora
 | Budget | Enforcement |
 |---|---|
 | File | 2 GiB minus one byte, the upstream Natural offset limit |
-| Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path; 16 MiB of decoded index kept per book, each entry charged 512 bytes plus its name twice and its format metadata, with comments and display fields dropped |
+| Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path; 16 MiB of decoded index kept per book, each entry charged 512 bytes plus its name twice and its format metadata, with comments and display fields dropped; 40 MiB for the entry list Archive builds before Books trims it, by Archive's Zip.Resident_Bytes |
 | Output | 64 MiB per member, 4 GiB declared aggregate, 512 MiB cumulative reads per open including retries |
 | XML and XHTML | 512 KiB per document to bound GNAT UTF conversion scratch space, 20,000 elements, depth 256 |
 | XML names | 256 bytes per name, 64 attributes including bindings per element, 512 bytes per binding URI, one million namespace comparisons |
@@ -25,8 +25,8 @@ not an atomic filesystem snapshot against concurrent in-place writes and restora
 
 Cancellation is checked between hash chunks, central directory entries, payload callbacks,
 and XML events. Archive checks the entry count and directory byte limit before building
-the index. This bounds encoded metadata. Decoded strings and index records have additional
-allocation costs. Repeated hashing costs are outside the expanded-byte budget. Books.Budgets charges
+the index, and the memory of the entry list it builds, record, strings and allocation
+headers, against 40 MiB (Limits.Max_Index_Scan) before each entry is added. Repeated hashing costs are outside the expanded-byte budget. Books.Budgets charges
 retained pixel data, embedded font atlases and glyph and line vector capacity against
 the process-wide Books.Limits pools of 128, 64 and 256 MiB respectively. It also charges
 every open book's ZIP index (see Index above) against a 64 MiB pool, and every parsed

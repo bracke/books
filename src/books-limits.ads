@@ -10,6 +10,13 @@ package Books.Limits with Pure, SPARK_Mode is
    --  (key and path) and its format metadata.
    Max_Index : constant Size := 16 * MiB;
    Index_Entry : constant Size := 512;
+   --  The central directory a book's index is read from, and the entry list
+   --  Archive builds from it before Books trims it, by Archive's own measure
+   --  (Zip.Resident_Bytes). That list holds about 24 bytes an entry more than
+   --  Books charges, plus display names and comments, which the directory
+   --  bounds; so a book within Max_Index stays well within Max_Index_Scan.
+   Max_Directory : constant Size := 16 * MiB;
+   Max_Index_Scan : constant Size := 40 * MiB;
    Max_Resource : constant Size := 64 * MiB;
    Max_Expanded : constant Size := 4_096 * MiB;
    Max_Work : constant Size := 512 * MiB;
