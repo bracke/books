@@ -1,6 +1,7 @@
 with Ada.Characters.Handling;
 with Ada.Containers;
 with Ada.Containers.Ordered_Maps;
+with Ada.Containers.Ordered_Sets;
 with Books.Files;
 with Hostkit.Resources;
 with Books.Complex_Scripts;
@@ -294,11 +295,29 @@ package body Books.Layout is
       package Exclusions is new Ada.Containers.Vectors (Positive, Exclusion);
       Floats : Exclusions.Vector;
       Float_Root : Natural := 0;  --  The float being laid out; 0 when none.
-      Float_Stop : Natural := 0;  --  Its parent: margins inside it stop there.
+      Column_Stop : Natural := 0;  --  A float's parent, or a multi-column box: margins inside stop there.
       Float_On_Left, Float_Shrinks : Boolean := False;
       Float_X, Float_Width, Float_Top, Saved_Top : Float := 0.0;
       Float_Page : Positive := 1;
       Float_First_Row, Float_First_Box : Positive := 1;
+
+      --  Multi-column layout. Multi_Root's content is laid out in Multi_Count
+      --  columns Multi_Step apart from Multi_X, from Multi_Top on this page,
+      --  filling Multi_Col; a full column goes on in the next, the last on the
+      --  next page. The columns' rows on this page start at Multi_Page_First,
+      --  and the last page's are balanced. A column-span: all box (Span_Node)
+      --  pauses them (Paused_Root) and they start again below it.
+      Multi_Root, Paused_Root, Span_Node : Natural := 0;
+      Multi_Count, Multi_Col : Positive := 1;
+      Multi_X, Multi_Step, Multi_Gap, Multi_Top, Saved_W, Saved_X : Float := 0.0;
+      Multi_Page_First : Positive := 1;
+      Multi_Balance : Boolean := True;
+      New_Column : Boolean := False;
+      package Float_Vectors is new Ada.Containers.Vectors (Positive, Float);
+      --  Rows a column break (break-before or -after: column) starts a column
+      --  with: balancing keeps them there.
+      package Row_Sets is new Ada.Containers.Ordered_Sets (Positive);
+      Forced_Rows : Row_Sets.Set;
 
       --  The padding and borders the cloned boxes among the outermost Count
       --  open ones repeat at a page's top, or reserve at its bottom.
@@ -350,7 +369,7 @@ package body Books.Layout is
       function Intrusion (Y : Float; On_Left : Boolean) return Float is
          Amount : Float := 0.0;
       begin
-         if Float_Root = 0 then
+         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 then
             for E of Floats loop
                if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom and then Y + 1.0 > E.Top
                then
@@ -411,7 +430,7 @@ package body Books.Layout is
          end loop;
          Width_Of := Float'Min (Width_Of, Page_W);
          Float_Root := A;
-         Float_Stop := Doc.Tree (A).Parent;
+         Column_Stop := Doc.Tree (A).Parent;
          Float_On_Left := S.Floating = Float_Left;
          Float_Shrinks := not Explicit;
          Float_X := (if Float_On_Left then Left_In else Float'Max (0.0, Page_W - Right_In - Width_Of));
@@ -465,7 +484,7 @@ package body Books.Layout is
             Right_Edge : constant Float := Left_Edge + Float_Width - Spare;
          begin
             Float_Root := 0;
-            Float_Stop := 0;
+            Column_Stop := 0;
             Column_X := 0.0;
             W := Page_W;
             if Result.Pages = Float_Page then
@@ -485,7 +504,7 @@ package body Books.Layout is
          Total : Float := (if Left then Doc.Info (A).Style.Margin.Left else Doc.Info (A).Style.Margin.Right);
          P : Natural := Doc.Tree (A).Parent;
       begin
-         while P /= 0 and then P /= Float_Stop loop
+         while P /= 0 and then P /= Column_Stop loop
             declare
                S : Computed renames Doc.Info (P).Style;
             begin
@@ -496,6 +515,249 @@ package body Books.Layout is
          end loop;
          return Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Total));
       end Inset;
+
+      --  Where a column's or a page's content starts: content there breaks
+      --  nowhere.
+      function Fresh return Float is (if Multi_Root /= 0 then Multi_Top else Restart);
+
+      --  The lowest bottom of the columns' rows on this page.
+      function Rows_Bottom return Float is
+         Bottom : Float := Multi_Top;
+      begin
+         for I in Multi_Page_First .. Result.Rows.Last_Index loop
+            Bottom := Float'Max (Bottom, Result.Rows (I).Y + Result.Rows (I).Height);
+         end loop;
+         return Bottom;
+      end Rows_Bottom;
+
+      --  The column rules between the columns used on this page, down to
+      --  Bottom. A row not below the one before it starts a column.
+      procedure Add_Rules (Bottom : Float) is
+         S : Computed renames Doc.Info (Multi_Root).Style;
+         Used : Positive := 1;
+      begin
+         if not S.Rule_On or else S.Rule_Width <= 0.0 or else Multi_Page_First > Result.Rows.Last_Index
+           or else Bottom <= Multi_Top
+         then
+            return;
+         end if;
+         for I in Multi_Page_First + 1 .. Result.Rows.Last_Index loop
+            if Result.Rows (I).Y <= Result.Rows (I - 1).Y then
+               Used := Used + 1;
+            end if;
+         end loop;
+         for C in 1 .. Natural'Min (Used, Multi_Count) - 1 loop
+            Result.Rules.Append
+              (Rule'(Multi_Root, Result.Pages, Multi_X + Float (C) * Multi_Step - Multi_Gap / 2.0,
+                     Float'Min (S.Rule_Width, Float'Max (1.0, Multi_Gap)), Multi_Top, Bottom));
+         end loop;
+      end Add_Rules;
+
+      --  Spread the columns' rows on this page over the columns as evenly as
+      --  they go (column-fill: balance), keeping their order and spacing; a
+      --  column's first row loses the space above it. The columns' bottom.
+      function Balance_Columns return Float is
+         First : constant Positive := Multi_Page_First;
+         Gaps, Heights, Moves : Float_Vectors.Vector;
+         Old_Columns : Float_Vectors.Vector;
+         Bottom : Float := Multi_Top;
+         Low, High, Used, Y : Float := 0.0;
+         Column : Positive := 1;
+         function Forced (K : Positive) return Boolean is (Forced_Rows.Contains (First + K - 1));
+         function Columns_For (Limit : Float) return Positive is
+            Count : Positive := 1;
+            Filled : Float := 0.0;
+         begin
+            for K in 1 .. Heights.Last_Index loop
+               if Filled > 0.0 and then (Forced (K) or else Filled + Gaps (K) + Heights (K) > Limit) then
+                  Count := Count + 1;
+                  Filled := Heights (K);
+               else
+                  Filled := Filled + (if Filled > 0.0 then Gaps (K) else 0.0) + Heights (K);
+               end if;
+            end loop;
+            return Count;
+         end Columns_For;
+      begin
+         if First > Result.Rows.Last_Index then
+            return Multi_Top;
+         end if;
+         for I in First .. Result.Rows.Last_Index loop
+            declare
+               Row : Line renames Result.Rows (I);
+               Starts : constant Boolean := I = First or else Row.Y <= Result.Rows (I - 1).Y;
+            begin
+               if Starts and then I > First then
+                  Column := Column + 1;
+               end if;
+               Gaps.Append (if Starts then 0.0
+                            else Float'Max (0.0, Row.Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)));
+               Heights.Append (Row.Height);
+               Old_Columns.Append (Float (Column));
+               Bottom := Float'Max (Bottom, Row.Y + Row.Height);
+               Low := Float'Max (Low, Row.Height);
+               High := High + Gaps.Last_Element + Row.Height;
+            end;
+         end loop;
+         if not Multi_Balance then
+            return Bottom;
+         end if;
+         for Step in 1 .. 40 loop
+            declare
+               Middle : constant Float := (Low + High) / 2.0;
+            begin
+               if Columns_For (Middle) <= Multi_Count then
+                  High := Middle;
+               else
+                  Low := Middle;
+               end if;
+            end;
+         end loop;
+         Column := 1;
+         Bottom := Multi_Top;
+         for K in 1 .. Heights.Last_Index loop
+            declare
+               Row : Line renames Result.Rows (First + K - 1);
+               Move : Float;
+            begin
+               if Used > 0.0 and then (Forced (K) or else Used + Gaps (K) + Heights (K) > High + 0.001) then
+                  Column := Column + 1;
+                  Used := 0.0;
+               end if;
+               Y := Multi_Top + Used + (if Used > 0.0 then Gaps (K) else 0.0);
+               Used := Y - Multi_Top + Heights (K);
+               Move := (Float (Column) - Old_Columns (K)) * Multi_Step;
+               Moves.Append (Move);
+               Row.X := Row.X + Move;
+               Row.Baseline := Y + (Row.Baseline - Row.Y);
+               Row.Y := Y;
+               Bottom := Float'Max (Bottom, Y + Heights (K));
+            end;
+         end loop;
+         --  Boxes inside the columns move with their first row.
+         for I in reverse 1 .. Result.Decorations.Last_Index loop
+            declare
+               D : Box renames Result.Decorations.Reference (I);
+            begin
+               exit when D.First_Row < First;
+               if D.First_Row - First + 1 <= Moves.Last_Index then
+                  D.X := D.X + Moves (D.First_Row - First + 1);
+               end if;
+            end;
+         end loop;
+         return Bottom;
+      end Balance_Columns;
+
+      --  A break: to the next column, or to the next page (Whole, or after
+      --  the last column), where the columns start again at its top.
+      procedure Break_Page (Whole : Boolean := False) is
+      begin
+         if Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
+            Multi_Col := Multi_Col + 1;
+            Column_X := Multi_X + Float (Multi_Col - 1) * Multi_Step;
+            Top := Multi_Top;
+         else
+            if Multi_Root /= 0 then
+               Add_Rules (Rows_Bottom);
+            end if;
+            Result.Pages := Result.Pages + 1;
+            Top := Restart;
+            if Multi_Root /= 0 then
+               Multi_Col := 1;
+               Column_X := Multi_X;
+               Multi_Top := Top;
+               Multi_Page_First := Result.Rows.Last_Index + 1;
+            end if;
+         end if;
+      end Break_Page;
+
+      --  Lay A's content out in columns: column-count of them, or as many of
+      --  column-width as fit (at most column-count), sharing its content box
+      --  with column-gap between them. Fewer than two leave it a block.
+      procedure Start_Multi (A : Positive) is
+         S : Computed renames Doc.Info (A).Style;
+         Left_Edge : constant Float := Inset (A, True) + S.Border.Left + S.Padding.Left;
+         Content : constant Float :=
+           Float'Max (1.0, W - Left_Edge - Inset (A, False) - S.Border.Right - S.Padding.Right);
+         Gap : constant Float := Float'Min (Content / 2.0, (if S.Column_Gap >= 0.0 then S.Column_Gap else S.Size));
+         Count : Natural := S.Columns;
+      begin
+         if S.Column_Width > 0.0 then
+            Count := Natural'Max
+              (1, Natural (Float'Floor (Float'Min (64.0, (Content + Gap) / (S.Column_Width + Gap)))));
+            if S.Columns > 0 then
+               Count := Natural'Min (Count, S.Columns);
+            end if;
+         end if;
+         Count := Natural'Min (Count, Natural (Float'Floor (Float'Min (64.0, (Content + Gap) / (1.0 + Gap)))));
+         if Count < 2 then
+            return;
+         end if;
+         Flush;
+         Multi_Root := A;
+         Multi_Count := Count;
+         Multi_Col := 1;
+         Multi_Gap := Gap;
+         Multi_Step := (Content - Float (Count - 1) * Gap) / Float (Count) + Gap;
+         Multi_X := Column_X + Left_Edge;
+         Multi_Top := Top;
+         Multi_Page_First := Result.Rows.Last_Index + 1;
+         Multi_Balance := not S.Fill_Auto;
+         Saved_W := W;
+         Saved_X := Column_X;
+         W := Multi_Step - Gap;
+         Column_X := Multi_X;
+         Column_Stop := A;
+         Previous_First := 0;
+      end Start_Multi;
+
+      --  The columns end: balanced on their last page, the box's content
+      --  ending below them.
+      procedure End_Multi is
+         Bottom : Float;
+      begin
+         Run := 0.0;
+         Bottom := Balance_Columns;
+         Add_Rules (Bottom);
+         W := Saved_W;
+         Column_X := Saved_X;
+         Column_Stop := 0;
+         Multi_Root := 0;
+         Top := Bottom;
+         Previous_First := 0;
+      end End_Multi;
+
+      --  column-span: all: the columns so far end, balanced, and A takes the
+      --  box's whole content width below them.
+      procedure Pause_Columns (A : Positive) is
+         Bottom : Float;
+      begin
+         Run := 0.0;
+         Bottom := Balance_Columns;
+         Add_Rules (Bottom);
+         Top := Bottom;
+         Paused_Root := Multi_Root;
+         Span_Node := A;
+         Multi_Root := 0;
+         W := Float (Multi_Count) * Multi_Step - Multi_Gap;
+         Column_X := Multi_X;
+         Previous_First := 0;
+      end Pause_Columns;
+
+      --  The columns start again below the spanning box.
+      procedure Resume_Columns is
+      begin
+         Flush;
+         Multi_Root := Paused_Root;
+         Paused_Root := 0;
+         Span_Node := 0;
+         Multi_Col := 1;
+         Multi_Top := Top;
+         Multi_Page_First := Result.Rows.Last_Index + 1;
+         W := Multi_Step - Multi_Gap;
+         Column_X := Multi_X;
+         Previous_First := 0;
+      end Resume_Columns;
 
       --  break-inside: avoid on a box: one that runs onto a later page from a
       --  page it shares with what precedes it starts the next page instead,
@@ -515,7 +777,7 @@ package body Books.Layout is
            (if I > First and then Result.Rows (I).Page = Result.Rows (I - 1).Page
             then Float'Max (0.0, Result.Rows (I).Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)) else 0.0);
       begin
-         if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page then
+         if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page or else Multi_Root /= 0 then
             return;
          end if;
          for I in First .. Last loop
@@ -547,6 +809,9 @@ package body Books.Layout is
          E : constant Open_Box := Open (Open_Count);
          S : Computed renames Doc.Info (E.Node).Style;
       begin
+         if E.Node = Multi_Root then
+            End_Multi;
+         end if;
          if S.Padding.Bottom + S.Border.Bottom > 0.0 then
             Flush;
             Top := Top + S.Padding.Bottom + S.Border.Bottom;
@@ -568,6 +833,8 @@ package body Books.Layout is
          Collapse (S.Margin.Bottom);
          if E.Node = Float_Root then
             End_Float;
+         elsif E.Node = Span_Node then
+            Resume_Columns;
          end if;
       end Leave;
 
@@ -596,10 +863,14 @@ package body Books.Layout is
                S : Computed renames Doc.Info (A).Style;
             begin
                if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
-                  if S.Clearing /= No_Clear and then Float_Root = 0 then
+                  if S.Span_All and then Multi_Root /= 0 then
+                     Pause_Columns (A);
+                  end if;
+                  if S.Clearing /= No_Clear and then Float_Root = 0 and then Multi_Root = 0 then
                      Clear_Past (S.Clearing);
                   end if;
-                  if S.Floating /= No_Float and then Float_Root = 0 then
+                  if S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
+                  then
                      Start_Float (A);
                   end if;
                   Collapse (S.Margin.Top);
@@ -615,6 +886,11 @@ package body Books.Layout is
                   if S.Padding.Top + S.Border.Top > 0.0 then
                      Flush;
                      Top := Top + S.Padding.Top + S.Border.Top;
+                  end if;
+                  if (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
+                    and then Float_Root = 0
+                  then
+                     Start_Multi (A);
                   end if;
                end if;
             end;
@@ -1359,6 +1635,7 @@ package body Books.Layout is
             Page : Positive;
          begin
             if not (Previous_Avoid or else Item.Avoid_Before) or else P = 0 or else P >= Initial_Row
+              or else Multi_Root /= 0
               or else Initial_Row > Final
               or else Result.Rows (Initial_Row).Page /= Result.Rows (Initial_Row - 1).Page + 1
               or else Result.Rows (P).Page /= Result.Rows (Initial_Row - 1).Page or else Result.Rows (P).Y <= 0.0
@@ -1429,7 +1706,7 @@ package body Books.Layout is
                end loop;
             end Place;
          begin
-            if First_Page = Result.Pages then
+            if First_Page = Result.Pages or else Multi_Root /= 0 then
                return;
             end if;
             while Split < Final and then Result.Rows (Split).Page = First_Page loop
@@ -1681,12 +1958,17 @@ package body Books.Layout is
             elsif Item.Align = Right or else (Item.Align = Styles.Start and then Item.Flow = RTL) then
                Row.X := X + Float'Max (0.0, Available - Cursor);
             end if;
-            Row.X := Row.X + Column_X;
-            if Top > Restart and then (New_Page or else Top + Row.Height > Page_End) then
-               Result.Pages := Result.Pages + 1;
-               Top := Restart;
+            if Top > Fresh
+              and then (New_Page or else (New_Column and then Multi_Root /= 0) or else Top + Row.Height > Page_End)
+            then
+               if New_Column and then Multi_Root /= 0 and then not New_Page and then Multi_Col < Multi_Count then
+                  Forced_Rows.Include (Result.Rows.Last_Index + 1);
+               end if;
+               Break_Page (Whole => New_Page);
             end if;
             New_Page := False;
+            New_Column := False;
+            Row.X := Row.X + Column_X;
             Row.Page := Result.Pages;
             Row.Y := Top;
             Row.Baseline := Top + Ascent + (Row.Height - Ascent - Descent) / 2.0;
@@ -1732,13 +2014,16 @@ package body Books.Layout is
          --  Entered first: a float this paragraph opens sets the column its
          --  margins are measured in.
          New_Page := New_Page or else Item.Break_Before;
+         New_Column := New_Column or else Item.Column_Before;
          Enter (Block, Start);
          declare
             Parent : Natural := Doc.Tree (Block).Parent;
-            Left : Float := Item.Margin.Left + Item.Padding.Left + Item.Border.Left;
-            Right : Float := Item.Margin.Right + Item.Padding.Right + Item.Border.Right;
+            --  A multi-column box's own edges are outside its columns.
+            Own : constant Boolean := Block /= Multi_Root;
+            Left : Float := (if Own then Item.Margin.Left + Item.Padding.Left + Item.Border.Left else 0.0);
+            Right : Float := (if Own then Item.Margin.Right + Item.Padding.Right + Item.Border.Right else 0.0);
          begin
-            while Parent /= 0 and then Parent /= Float_Stop loop
+            while Parent /= 0 and then Parent /= Column_Stop loop
                declare
                   P : Computed renames Doc.Info (Parent).Style;
                begin
@@ -1756,7 +2041,7 @@ package body Books.Layout is
             Item.Margin.Right := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Right));
             Item.Padding.Left := 0.0;
             Item.Padding.Right := 0.0;
-            if Item.Width > 0.0 and then W <= 4096.0 then
+            if Item.Width > 0.0 and then W <= 4096.0 and then Own then
                Item.Margin.Right := Float'Max (Item.Margin.Right, W - Item.Margin.Left - Item.Width);
             end if;
             Item.Indent := Float'Max (-Item.Margin.Left, Float'Min (Item.Indent, W * 0.2));
@@ -1857,6 +2142,7 @@ package body Books.Layout is
             Leave;
          end loop;
          New_Page := Item.Break_After;
+         New_Column := Item.Column_After;
          Previous_First := Initial_Row;
          Previous_Avoid := Item.Avoid_After;
          Previous_Gap := Item.Margin.Bottom;
@@ -1882,17 +2168,18 @@ package body Books.Layout is
             DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
             DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
             N : constant Positive := Result.Items.Last_Index + 1;
-            --  In a float the image keeps to its content's left edge, which
-            --  the float shrinks to; elsewhere it is centered.
-            X : constant Float := Column_X +
-              (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
+            X : Float;
          begin
             Flush;
-            if Top > Restart and then (New_Page or else Top + DY > Page_End) then
-               Top := Restart;
-               Result.Pages := Result.Pages + 1;
+            if Top > Fresh and then (New_Page or else Top + DY > Page_End) then
+               Break_Page (Whole => New_Page);
             end if;
             New_Page := False;
+            New_Column := False;
+            --  In a float the image keeps to its content's left edge, which
+            --  the float shrinks to; elsewhere it is centered.
+            X := Column_X +
+              (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
             Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages, X, Top, Top, DY,
                                       DX));
@@ -1930,9 +2217,8 @@ package body Books.Layout is
                   Paragraph (Start, I, I <= Text'Last);
                end if;
             elsif I <= Text'Last then
-               if Top > 0.0 and then Top + 20.0 > H then
-                  Top := 0.0;
-                  Result.Pages := Result.Pages + 1;
+               if Top > Fresh and then Top + 20.0 > Page_End then
+                  Break_Page;
                end if;
                Result.Rows.Append (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0));
                Top := Top + 20.0;
@@ -1947,7 +2233,8 @@ package body Books.Layout is
         (Result.Reservation, Budgets.Layouts,
          Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
          Limits.Size (Result.Rows.Capacity) * (Line'Size / 8) +
-         Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8))
+         Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8) +
+         Limits.Size (Result.Rules.Capacity) * (Rule'Size / 8))
       then
          raise Overflow;
       end if;

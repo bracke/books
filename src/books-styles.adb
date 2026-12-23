@@ -240,6 +240,16 @@ package body Books.Styles is
       Result.Clone := False;
       Result.Floating := No_Float;
       Result.Clearing := No_Clear;
+      Result.Columns := 0;
+      Result.Column_Width := 0.0;
+      Result.Column_Gap := -1.0;
+      Result.Rule_On := False;
+      Result.Rule_Width := 3.0;
+      Result.Rule_Ink := Null_Unbounded_String;
+      Result.Span_All := False;
+      Result.Fill_Auto := False;
+      Result.Column_Before := False;
+      Result.Column_After := False;
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
       Result.Height := 0.0;

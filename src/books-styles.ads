@@ -64,6 +64,17 @@ package Books.Styles is
       Clone : Boolean := False;
       Floating : Float_Kind := No_Float;
       Clearing : Clear_Kind := No_Clear;
+      --  Multi-column layout: column-count (0 for auto), column-width (0
+      --  for auto), column-gap (negative for normal, 1em), column-rule,
+      --  column-span: all, column-fill: auto, and breaks before and after
+      --  for column.
+      Columns : Natural := 0;
+      Column_Width : Pixels := 0.0;
+      Column_Gap : Pixels := -1.0;
+      Rule_On : Boolean := False;
+      Rule_Width : Pixels := 3.0;
+      Rule_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      Span_All, Fill_Auto, Column_Before, Column_After : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

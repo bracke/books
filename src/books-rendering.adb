@@ -483,6 +483,14 @@ package body Books.Rendering is
          end Boxes;
       begin
          Boxes;
+         --  Column rules, in the rule's color or the border color.
+         for R of Flow.Rules loop
+            if R.Page = Number then
+               Fill (L + Integer (R.X - R.Width / 2.0), Base + Integer (R.Top), Integer'Max (1, Integer (R.Width)),
+                     Integer (R.Bottom - R.Top),
+                     Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+            end if;
+         end loop;
          for Row of Flow.Rows loop
             exit when Row.Page > Number;
             if Row.Page = Number and then Base + Integer (Row.Y + Row.Height) > Top (V)

@@ -56,7 +56,8 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
-                     Float_P, Clear_P, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Float_P, Clear_P, Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
+                     Col_Span, Col_Fill, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
@@ -424,6 +425,22 @@ package body Books.CSS is
          return Fragments;
       elsif Name = "float" then
          return Float_P;
+      elsif Name = "column-count" then
+         return Col_Count;
+      elsif Name = "column-width" then
+         return Col_Width;
+      elsif Name in "column-gap" | "gap" then
+         return Col_Gap;
+      elsif Name = "column-rule-style" then
+         return Rule_Style;
+      elsif Name = "column-rule-width" then
+         return Rule_Width;
+      elsif Name = "column-rule-color" then
+         return Rule_Ink;
+      elsif Name = "column-span" then
+         return Col_Span;
+      elsif Name = "column-fill" then
+         return Col_Fill;
       elsif Name = "clear" then
          return Clear_P;
       elsif Name = "widows" then
@@ -559,6 +576,14 @@ package body Books.CSS is
                when Fragments => C.Clone := Source.Clone;
                when Float_P => C.Floating := Source.Floating;
                when Clear_P => C.Clearing := Source.Clearing;
+               when Col_Count => C.Columns := Source.Columns;
+               when Col_Width => C.Column_Width := Source.Column_Width;
+               when Col_Gap => C.Column_Gap := Source.Column_Gap;
+               when Rule_Style => C.Rule_On := Source.Rule_On;
+               when Rule_Width => C.Rule_Width := Source.Rule_Width;
+               when Rule_Ink => C.Rule_Ink := Source.Rule_Ink;
+               when Col_Span => C.Span_All := Source.Span_All;
+               when Col_Fill => C.Fill_Auto := Source.Fill_Auto;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style =>
@@ -677,15 +702,64 @@ package body Books.CSS is
                if K = Page_Before then
                   C.Break_Before := Forced;
                   C.Avoid_Before := Avoided;
+                  C.Column_Before := S = "column";
                else
                   C.Break_After := Forced;
                   C.Avoid_After := Avoided;
+                  C.Column_After := S = "column";
                end if;
             end;
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
          when Fragments =>
             if S in "clone" | "slice" then
                C.Clone := S = "clone";
+            end if;
+         when Col_Count =>
+            if S = "auto" then
+               C.Columns := 0;
+            elsif S'Length in 1 .. 4 and then (for all Ch of S => Ch in '0' .. '9') and then Natural'Value (S) >= 1 then
+               C.Columns := Natural'Min (64, Natural'Value (S));
+            else
+               raise Invalid;
+            end if;
+         when Col_Width =>
+            if S = "auto" then
+               C.Column_Width := 0.0;
+            elsif Fixed.Index (S, "%") /= 0 then
+               raise Invalid;
+            else
+               C.Column_Width := Length (S, C.Size, Base, 0.0);
+               if C.Column_Width < 0.0 then
+                  raise Invalid;
+               end if;
+            end if;
+         when Col_Gap =>
+            C.Column_Gap := (if S = "normal" then -1.0 else Float'Max (0.0, Length_Value));
+         when Rule_Style =>
+            if S in "none" | "hidden" then
+               C.Rule_On := False;
+            elsif S in "solid" | "dotted" | "dashed" | "double" | "groove" | "ridge" | "inset" | "outset" then
+               C.Rule_On := True;
+            else
+               raise Invalid;
+            end if;
+         when Rule_Width =>
+            C.Rule_Width :=
+              (if S = "thin" then 1.0 * Options.Scale elsif S = "medium" then 3.0 * Options.Scale
+               elsif S = "thick" then 5.0 * Options.Scale elsif Fixed.Index (S, "%") /= 0 then raise Invalid
+               else Float'Max (0.0, Length (S, C.Size, Base, 0.0)));
+         when Rule_Ink => C.Rule_Ink := (if S = "currentcolor" then Null_Unbounded_String else U (S));
+         when Col_Span =>
+            if S in "all" | "none" then
+               C.Span_All := S = "all";
+            else
+               raise Invalid;
+            end if;
+         when Col_Fill =>
+            if S in "auto" | "balance" | "balance-all" then
+               C.Fill_Auto := S = "auto";
+            else
+               raise Invalid;
             end if;
          --  inline-start and inline-end as in left-to-right text.
          when Float_P =>
@@ -1070,6 +1144,57 @@ package body Books.CSS is
             Font_Shorthand (List, Value, Strong);
          elsif Name in "border" | "border-top" | "border-right" | "border-bottom" | "border-left" then
             Border_Shorthand (List, Name, Value, Strong);
+         elsif Name = "columns" then
+            --  A count, a width, or both, in either order; auto for either.
+            declare
+               W : constant Parts_Of := Words (Value);
+               Count_Value, Width_Value : Unbounded_String;
+            begin
+               if W.Count not in 1 .. 2 then
+                  raise Invalid;
+               end if;
+               for I in 1 .. W.Count loop
+                  declare
+                     Item : constant String := To_String (W.Items (I));
+                  begin
+                     if Item /= "auto" and then (for all Ch of Item => Ch in '0' .. '9') then
+                        Count_Value := W.Items (I);
+                     elsif Item /= "auto" then
+                        Width_Value := W.Items (I);
+                     end if;
+                  end;
+               end loop;
+               List.Append (Declaration'(Col_Count, (if Count_Value = "" then U ("auto") else Count_Value), Strong));
+               List.Append (Declaration'(Col_Width, (if Width_Value = "" then U ("auto") else Width_Value), Strong));
+            end;
+         elsif Name = "column-rule" then
+            --  A width, a style and a color in any order.
+            declare
+               W : constant Parts_Of := Words (Value);
+               Width_Value, Style_Value, Ink : Unbounded_String;
+            begin
+               if W.Count not in 1 .. 3 then
+                  raise Invalid;
+               end if;
+               for I in 1 .. W.Count loop
+                  declare
+                     Item : constant String := To_String (W.Items (I));
+                  begin
+                     if Item in "none" | "hidden" | "solid" | "dotted" | "dashed" | "double" | "groove" | "ridge"
+                              | "inset" | "outset"
+                     then
+                        Style_Value := W.Items (I);
+                     elsif Item in "thin" | "medium" | "thick" or else Item (Item'First) in '0' .. '9' | '.' then
+                        Width_Value := W.Items (I);
+                     else
+                        Ink := W.Items (I);
+                     end if;
+                  end;
+               end loop;
+               List.Append (Declaration'(Rule_Style, (if Style_Value = "" then U ("none") else Style_Value), Strong));
+               List.Append (Declaration'(Rule_Width, (if Width_Value = "" then U ("medium") else Width_Value), Strong));
+               List.Append (Declaration'(Rule_Ink, (if Ink = "" then U ("currentcolor") else Ink), Strong));
+            end;
          elsif Name = "list-style" then
             declare
                W : constant Parts_Of := Words (Value);

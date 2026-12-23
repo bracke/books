@@ -39,11 +39,20 @@ package Books.Layout is
       Edge_Top, Edge_Bottom : Float := 0.0;
    end record;
    package Boxes is new Ada.Containers.Vectors (Positive, Box);
+   --  A column rule: the line between two columns of a multi-column box
+   --  (Node) on a page, from Top to Bottom, centered on X.
+   type Rule is record
+      Node : Positive;
+      Page : Positive := 1;
+      X, Width, Top, Bottom : Float := 0.0;
+   end record;
+   package Rule_Vectors is new Ada.Containers.Vectors (Positive, Rule);
    type Flow is record
       Reservation : Budgets.Lease;
       Items : Glyphs.Vector;
       Rows : Lines.Vector;
       Decorations : Boxes.Vector;
+      Rules : Rule_Vectors.Vector;
       Line_Nodes : Documents.Nodes.Vector;
       Pages : Positive := 1;
    end record;

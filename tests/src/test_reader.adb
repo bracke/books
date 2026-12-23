@@ -1004,6 +1004,82 @@ begin
                  "text after a split float follows it beside its last part");
       end;
    end;
+   --  Multi-column layout: a box's content in columns of its content box,
+   --  balanced on its last page, a full column going on in the next and
+   --  the last on the next page; column-span: all, column-fill: auto,
+   --  column breaks and column rules.
+   declare
+      function Paragraphs (Count : Positive; Style : String := "") return String is
+        ((if Count > 1 then Paragraphs (Count - 1) else "") & "<p style='margin:0" & Style & "'>p</p>");
+      function Columns (Box_Style, Inside : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><div style='margin:0;" & Box_Style
+         & "'>" & Inside & "</div></body></html>");
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.01);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px", Paragraphs (6))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 6 and then (for all R in 1 .. 3 => Row (R).X = 0.0)
+              and then (for all R in 4 .. 6 => Near (Row (R).X, 160.0)) and then Row (4).Y = Row (1).Y
+              and then Row (6).Y = Row (3).Y, "two balanced columns" & Row (4).X'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-width:80px;column-gap:10px",
+                                                                     Paragraphs (6))));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (3).X, 310.0 / 3.0) and then Near (Row (5).X, 620.0 / 3.0) and then Row (5).Y = Row (1).Y,
+              "as many columns as column-width allows" & Row (3).X'Image & Row (5).X'Image);
+      --  Three rows to a page: two full columns, then four rows balanced.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+                                                                     Paragraphs (10))));
+      Open (S, File, Font, 300, Positive (3.5 * Row (1).Height));
+      Assert (Row (3).Page = 1 and then Near (Row (4).X, 160.0) and then Row (4).Y = Row (1).Y
+              and then Row (6).Page = 1 and then Row (7).Page = 2 and then Row (7).X = 0.0
+              and then Row (8).X = 0.0 and then Near (Row (9).X, 160.0) and then Row (9).Y = Row (7).Y,
+              "columns over two pages");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        Paragraphs (2) & "<h2 style='margin:0;column-span:all'>head</h2>" & Paragraphs (2))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Near (Row (2).X, 160.0) and then Row (2).Y = Row (1).Y
+              and then Row (3).X = 0.0 and then Row (3).Y >= Row (1).Y + Row (1).Height
+              and then Row (4).Y >= Row (3).Y + Row (3).Height and then Row (4).X = 0.0
+              and then Near (Row (5).X, 160.0) and then Row (5).Y = Row (4).Y, "column-span: all");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-fill:auto",
+                                                                     Paragraphs (4))));
+      Open (S, File, Font, 300, 600);
+      Assert ((for all R in 1 .. 4 => Row (R).X = 0.0), "column-fill: auto fills the first column");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        Paragraphs (1) & Paragraphs (1, ";break-before:column") & Paragraphs (1))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Pages = 1 and then Row (1).X = 0.0 and then Near (Row (2).X, 160.0)
+              and then Near (Row (3).X, 160.0),
+              "break-before: column, kept by balancing" & Row (2).X'Image & Row (3).X'Image);
+      --  One paragraph's lines run on in the next column.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0;column-count:2;"
+        & "column-gap:20px'>aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa aa</p>"
+        & "</body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index >= 2 and then Row (1).X = 0.0 and then Near (S.Flow.Rows.Last_Element.X, 160.0)
+              and then (for all R of S.Flow.Rows => R.Width <= 140.0 + 0.01), "a paragraph in columns");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+        ("column-count:2;column-gap:20px;column-rule:2px solid", Paragraphs (4))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rules.Last_Index = 1 and then Near (S.Flow.Rules (1).X, 150.0)
+              and then Near (S.Flow.Rules (1).Width, 2.0) and then S.Flow.Rules (1).Top = Row (1).Y
+              and then Near (S.Flow.Rules (1).Bottom, Row (2).Y + Row (2).Height), "column rule");
+      S.Page := 1;
+      Draw (S'Access, V, Font, Batch);
+      declare
+         Ruled : Natural := 0;
+         use type Guikit.Draw.Render_Color;
+      begin
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            if Batch.Vertices (I).Color = Guikit.Draw.Border_Color then
+               Ruled := Ruled + 1;
+            end if;
+         end loop;
+         Assert (Ruled > 0, "column rule drawn");
+      end;
+   end;
    --  text-transform, small caps and spacing change what is drawn, never
    --  the chapter's text.
    declare
