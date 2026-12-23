@@ -265,7 +265,11 @@ package body Books.Rendering is
             B : constant Integer := Integer'Min (Y + Integer (Row.Height), Top (V) + Height (V));
             W : constant Integer := Integer'Min (L + Width (V) - X, Integer (Row.Width));
             First : constant Boolean := Row.First <= N.First + 1;
-            Edge : constant Natural := Integer (Style.Border);
+            Edge_Top : constant Natural := Natural (Style.Border.Top);
+            Edge_Right : constant Natural := Natural (Style.Border.Right);
+            Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
+            Edge_Left : constant Natural := Natural (Style.Border.Left);
+            Ink : constant Render_Color := Colors.Resolve (Style.Border_Ink, V.Theme, Border_Color);
          begin
             --  Block boxes are drawn whole from the layout's decorations.
             if Style.Display /= Styles.Block_Box and then Length (Style.Background) > 0 then
@@ -277,16 +281,21 @@ package body Books.Rendering is
                   end if;
                end;
             end if;
-            if Style.Display /= Styles.Block_Box and then Edge > 0 and then X >= L + Edge
-              and then X + W + Edge <= L + Width (V)
+            --  An inline box's left border on its first row, its right on its last.
+            if Style.Display /= Styles.Block_Box and then Edge_Top + Edge_Right + Edge_Bottom + Edge_Left > 0
+              and then X >= L + Edge_Left and then X + W + Edge_Right <= L + Width (V)
             then
-               Fill (X - Edge, A, Edge, B - A, Border_Color);
-               Fill (X + W, A, Edge, B - A, Border_Color);
-               if First and then A = Y then
-                  Fill (X, A, W, Edge, Border_Color);
+               if First and then Edge_Left > 0 then
+                  Fill (X - Edge_Left, A, Edge_Left, B - A, Ink);
                end if;
-               if Row.Limit >= N.Limit and then B = Y + Integer (Row.Height) then
-                  Fill (X, B - Edge, W, Edge, Border_Color);
+               if Row.Limit >= N.Limit and then Edge_Right > 0 then
+                  Fill (X + W, A, Edge_Right, B - A, Ink);
+               end if;
+               if Edge_Top > 0 and then A = Y then
+                  Fill (X, A, W, Edge_Top, Ink);
+               end if;
+               if Edge_Bottom > 0 and then B = Y + Integer (Row.Height) then
+                  Fill (X, B - Edge_Bottom, W, Edge_Bottom, Ink);
                end if;
             end if;
             if First and then N.Kind = Documents.List_Item and then N.Ordinal > 0 and then Style.Marker /= Styles.None
@@ -339,7 +348,11 @@ package body Books.Rendering is
                      Style : Styles.Computed renames Doc.Info (D.Node).Style;
                      Lo : constant Positive := Positive'Max (D.First_Row, Start);
                      Hi : Positive := D.Last_Row;
-                     Edge : constant Natural := Natural (Float'Min (64.0, Style.Border));
+                     Edge_Top : constant Natural := Natural (Style.Border.Top);
+                     Edge_Right : constant Natural := Natural (Style.Border.Right);
+                     Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
+                     Edge_Left : constant Natural := Natural (Style.Border.Left);
+                     Ink : constant Render_Color := Colors.Resolve (Style.Border_Ink, V.Theme, Border_Color);
                   begin
                      while Hi > Lo and then Flow.Rows (Hi).Page > Number loop
                         Hi := Hi - 1;
@@ -367,14 +380,19 @@ package body Books.Rendering is
                                     end if;
                                  end;
                               end if;
-                              if Edge > 0 and then W > 2 * Edge then
-                                 Fill (X, A, Edge, B - A, Border_Color);
-                                 Fill (X + W - Edge, A, Edge, B - A, Border_Color);
-                                 if Lo = D.First_Row and then A = Y0 then
-                                    Fill (X, A, W, Edge, Border_Color);
+                              if W > Edge_Left + Edge_Right then
+                                 if Edge_Left > 0 then
+                                    Fill (X, A, Edge_Left, B - A, Ink);
                                  end if;
-                                 if Hi = D.Last_Row and then B = Y1 then
-                                    Fill (X, B - Edge, W, Edge, Border_Color);
+                                 if Edge_Right > 0 then
+                                    Fill (X + W - Edge_Right, A, Edge_Right, B - A, Ink);
+                                 end if;
+                                 --  The top on the box's first page, the bottom on its last.
+                                 if Edge_Top > 0 and then Lo = D.First_Row and then A = Y0 then
+                                    Fill (X, A, W, Edge_Top, Ink);
+                                 end if;
+                                 if Edge_Bottom > 0 and then Hi = D.Last_Row and then B = Y1 then
+                                    Fill (X, B - Edge_Bottom, W, Edge_Bottom, Ink);
                                  end if;
                               end if;
                            end if;

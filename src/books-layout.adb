@@ -300,8 +300,8 @@ package body Books.Layout is
             declare
                S : Computed renames Doc.Info (P).Style;
             begin
-               Total := Total + S.Border + (if Left then S.Margin.Left + S.Padding.Left
-                                            else S.Margin.Right + S.Padding.Right);
+               Total := Total + (if Left then S.Border.Left + S.Margin.Left + S.Padding.Left
+                                 else S.Border.Right + S.Margin.Right + S.Padding.Right);
             end;
             P := Doc.Tree (P).Parent;
          end loop;
@@ -314,9 +314,9 @@ package body Books.Layout is
          E : constant Open_Box := Open (Open_Count);
          S : Computed renames Doc.Info (E.Node).Style;
       begin
-         if S.Padding.Bottom + S.Border > 0.0 then
+         if S.Padding.Bottom + S.Border.Bottom > 0.0 then
             Flush;
-            Top := Top + S.Padding.Bottom + S.Border;
+            Top := Top + S.Padding.Bottom + S.Border.Bottom;
          end if;
          if E.Index /= 0 then
             declare
@@ -360,15 +360,15 @@ package body Books.Layout is
                   Collapse (S.Margin.Top);
                   Open_Count := Open_Count + 1;
                   Open (Open_Count) := (Node => A, others => <>);
-                  if Length (S.Background) > 0 or else S.Border > 0.0 then
+                  if Length (S.Background) > 0 or else S.Border /= (others => 0.0) then
                      Result.Decorations.Append
                        (Box'(A, Result.Rows.Last_Index + 1, 0, Inset (A, True),
                              Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0));
                      Open (Open_Count).Index := Result.Decorations.Last_Index;
                   end if;
-                  if S.Padding.Top + S.Border > 0.0 then
+                  if S.Padding.Top + S.Border.Top > 0.0 then
                      Flush;
-                     Top := Top + S.Padding.Top + S.Border;
+                     Top := Top + S.Padding.Top + S.Border.Top;
                   end if;
                end if;
             end;
@@ -1205,15 +1205,15 @@ package body Books.Layout is
          Item := Doc.Info (Block).Style;
          declare
             Parent : Natural := Doc.Tree (Block).Parent;
-            Left : Float := Item.Margin.Left + Item.Padding.Left + Item.Border;
-            Right : Float := Item.Margin.Right + Item.Padding.Right + Item.Border;
+            Left : Float := Item.Margin.Left + Item.Padding.Left + Item.Border.Left;
+            Right : Float := Item.Margin.Right + Item.Padding.Right + Item.Border.Right;
          begin
             while Parent /= 0 loop
                declare
                   P : Computed renames Doc.Info (Parent).Style;
                begin
-                  Left := Left + P.Margin.Left + P.Padding.Left + P.Border;
-                  Right := Right + P.Margin.Right + P.Padding.Right + P.Border;
+                  Left := Left + P.Margin.Left + P.Padding.Left + P.Border.Left;
+                  Right := Right + P.Margin.Right + P.Padding.Right + P.Border.Right;
                   if Doc.Info (Parent).Kind = Documents.List and then Item.Marker /= None then
                      Left := Left + 2.0 * Item.Size;
                   end if;

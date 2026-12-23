@@ -1,6 +1,14 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 
 package body Books.Styles is
+   procedure Settle_Border (C : in out Computed) is
+      function Width (S : Side; W : Pixels) return Pixels is
+        (if C.Lines (S) then Float'Max (0.0, Float'Min (64.0, W)) else 0.0);
+   begin
+      C.Border := (Top => Width (Top, C.Line_Width.Top), Right => Width (Right, C.Line_Width.Right),
+                   Bottom => Width (Bottom, C.Line_Width.Bottom), Left => Width (Left, C.Line_Width.Left));
+   end Settle_Border;
+
    function Defaults (E : XML.Element; Parent : Computed) return Computed is
       Tag : constant String := To_String (E.Name);
       Result : Computed := Parent;
@@ -14,7 +22,10 @@ package body Books.Styles is
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
       Result.Height := 0.0;
-      Result.Border := 0.0;
+      Result.Border := (others => 0.0);
+      Result.Line_Width := (others => 3.0);
+      Result.Lines := [others => False];
+      Result.Border_Ink := Null_Unbounded_String;
       Result.Display := Inline_Box;
       if Dir = "rtl" then
          Result.Flow := RTL;

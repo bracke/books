@@ -31,7 +31,19 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Widows, Orphans,
-                     List_Style, Border, Vertical);
+                     List_Style, Vertical, Border_Ink,
+                     Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L);
+   subtype Line_Style is Property range Line_T .. Line_L;
+   subtype Line_Width is Property range Width_T .. Width_L;
+   --  The side a border property is for.
+   function Side_Of (K : Property) return Styles.Side is
+     (Styles.Side'Val (if K in Line_Style then Property'Pos (K) - Property'Pos (Line_T)
+                       else Property'Pos (K) - Property'Pos (Width_T)));
+   type Word_List is array (1 .. 8) of Unbounded_String;
+   type Parts_Of is record
+      Items : Word_List;
+      Count : Natural := 0;
+   end record;
    type Declaration is record
       Key : Property;
       Value : Unbounded_String;
@@ -369,8 +381,26 @@ package body Books.CSS is
          return Orphans;
       elsif Name in "list-style" | "list-style-type" then
          return List_Style;
-      elsif Name in "border" | "border-width" then
-         return Border;
+      elsif Name in "border-color" | "border-top-color" | "border-right-color" | "border-bottom-color"
+                  | "border-left-color"
+      then
+         return Border_Ink;
+      elsif Name = "border-top-style" then
+         return Line_T;
+      elsif Name = "border-right-style" then
+         return Line_R;
+      elsif Name = "border-bottom-style" then
+         return Line_B;
+      elsif Name = "border-left-style" then
+         return Line_L;
+      elsif Name = "border-top-width" then
+         return Width_T;
+      elsif Name = "border-right-width" then
+         return Width_R;
+      elsif Name = "border-bottom-width" then
+         return Width_B;
+      elsif Name = "border-left-width" then
+         return Width_L;
       elsif Name = "vertical-align" then
          return Vertical;
       else
@@ -463,7 +493,12 @@ package body Books.CSS is
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style => C.Marker := Source.Marker;
-               when Border => C.Border := Source.Border;
+               when Border_Ink => C.Border_Ink := Source.Border_Ink;
+               when Line_Style => C.Lines (Side_Of (K)) := Source.Lines (Side_Of (K));
+               when Width_T => C.Line_Width.Top := Source.Line_Width.Top;
+               when Width_R => C.Line_Width.Right := Source.Line_Width.Right;
+               when Width_B => C.Line_Width.Bottom := Source.Line_Width.Bottom;
+               when Width_L => C.Line_Width.Left := Source.Line_Width.Left;
                --  Baseline carries the parent's shift: initial is the parent's baseline.
                when Vertical => C.Baseline := Parent.Baseline;
                when Margin_T => C.Margin.Top := Source.Margin.Top;
@@ -546,9 +581,34 @@ package body Books.CSS is
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
          when List_Style =>
             C.Marker := (if S in "circle" | "square" then Disc else Marker_Kind'Value (S));
-         when Border =>
-            C.Border := (if S = "none" then 0.0 else
-                           Length (S (S'First .. Find (S, S'First, " ") - 1), C.Size, Base, Float (Options.Width)));
+         when Border_Ink => C.Border_Ink := U (S);
+         when Line_Style =>
+            if S in "none" | "hidden" then
+               C.Lines (Side_Of (K)) := False;
+            elsif S in "solid" | "dotted" | "dashed" | "double" | "groove" | "ridge" | "inset" | "outset" then
+               --  Every style that draws one is drawn solid.
+               C.Lines (Side_Of (K)) := True;
+            else
+               raise Invalid;
+            end if;
+         when Line_Width =>
+            declare
+               V : constant Float :=
+                 (if S = "thin" then 1.0 * Options.Scale elsif S = "medium" then 3.0 * Options.Scale
+                  elsif S = "thick" then 5.0 * Options.Scale
+                  elsif Fixed.Index (S, "%") /= 0 then raise Invalid
+                  else Length (S, C.Size, Base, 0.0));
+            begin
+               if V < 0.0 then
+                  raise Invalid;
+               end if;
+               case Side_Of (K) is
+                  when Styles.Top => C.Line_Width.Top := V;
+                  when Styles.Right => C.Line_Width.Right := V;
+                  when Styles.Bottom => C.Line_Width.Bottom := V;
+                  when Styles.Left => C.Line_Width.Left := V;
+               end case;
+            end;
          when Vertical =>
             --  Down is positive. Lengths and percentages of the line height raise.
             C.Baseline := Parent.Baseline +
@@ -668,6 +728,98 @@ package body Books.CSS is
          end loop;
       end Font_Shorthand;
 
+      --  The words of a value, spaces apart outside parentheses and strings.
+      function Words (Value : String) return Parts_Of is
+         Result : Parts_Of;
+         I : Positive := Value'First;
+         J : Positive;
+      begin
+         loop
+            while I <= Value'Last and then Value (I) in Space loop
+               I := I + 1;
+            end loop;
+            exit when I > Value'Last;
+            J := Find (Value, I, " " & ASCII.HT & ASCII.LF & ASCII.CR);
+            if Result.Count = Result.Items'Last then
+               raise Invalid;
+            end if;
+            Result.Count := Result.Count + 1;
+            Result.Items (Result.Count) := U (Value (I .. J - 1));
+            I := J;
+         end loop;
+         return Result;
+      end Words;
+
+      --  One to four values for top, right, bottom and left, from First on.
+      procedure Four_Sides (List : in out Declarations.Vector; First : Property; Value : String;
+                            Strong : Boolean) is
+         W : constant Parts_Of := Words (Value);
+         Index : constant array (1 .. 4, 1 .. 4) of Positive :=
+           [[1, 1, 1, 1], [1, 2, 1, 2], [1, 2, 3, 2], [1, 2, 3, 4]];
+      begin
+         if W.Count not in 1 .. 4 then
+            raise Invalid;
+         end if;
+         for J in 1 .. 4 loop
+            List.Append (Declaration'(Property'Val (Property'Pos (First) + J - 1), W.Items (Index (W.Count, J)),
+                                      Strong));
+         end loop;
+      end Four_Sides;
+
+      --  border and border-<side>: a width, a style and a color in any order,
+      --  each returning to its initial value when left out.
+      procedure Border_Shorthand (List : in out Declarations.Vector; Name, Value : String; Strong : Boolean) is
+         W : constant Parts_Of := Words (Value);
+         Width_Value, Style_Value, Ink : Unbounded_String;
+         Kept : constant Natural := Natural (List.Length);
+         First, Last : Natural;
+      begin
+         if W.Count not in 1 .. 3 then
+            raise Invalid;
+         end if;
+         for I in 1 .. W.Count loop
+            declare
+               Item : constant String := To_String (W.Items (I));
+            begin
+               if Item in "none" | "hidden" | "solid" | "dotted" | "dashed" | "double" | "groove" | "ridge"
+                        | "inset" | "outset"
+               then
+                  if Style_Value /= "" then
+                     raise Invalid;
+                  end if;
+                  Style_Value := W.Items (I);
+               elsif Item in "thin" | "medium" | "thick" or else Item (Item'First) in '0' .. '9' | '.' then
+                  if Width_Value /= "" then
+                     raise Invalid;
+                  end if;
+                  Width_Value := W.Items (I);
+               else
+                  if Ink /= "" then
+                     raise Invalid;
+                  end if;
+                  Ink := W.Items (I);
+               end if;
+            end;
+         end loop;
+         First := (if Name = "border-right" then 2 elsif Name = "border-bottom" then 3
+                   elsif Name = "border-left" then 4 else 1);
+         Last := (if Name = "border" then 4 else First);
+         for J in First .. Last loop
+            List.Append (Declaration'(Property'Val (Property'Pos (Line_T) + J - 1),
+                                      (if Style_Value = "" then U ("none") else Style_Value), Strong));
+            List.Append (Declaration'(Property'Val (Property'Pos (Width_T) + J - 1),
+                                      (if Width_Value = "" then U ("medium") else Width_Value), Strong));
+         end loop;
+         --  One color serves every side: a side's shorthand sets it only when it names one.
+         if Name = "border" or else Ink /= "" then
+            List.Append (Declaration'(Border_Ink, (if Ink = "" then U ("currentcolor") else Ink), Strong));
+         end if;
+      exception
+         when Invalid =>
+            List.Set_Length (Ada.Containers.Count_Type (Kept));
+            raise;
+      end Border_Shorthand;
+
       procedure Add_Declaration (List : in out Declarations.Vector; Name, Value : String; Strong : Boolean) is
          Values : array (1 .. 4) of Unbounded_String;
          Count : Natural := 0;
@@ -679,6 +831,10 @@ package body Books.CSS is
          end if;
          if Name = "font" then
             Font_Shorthand (List, Value, Strong);
+         elsif Name in "border" | "border-top" | "border-right" | "border-bottom" | "border-left" then
+            Border_Shorthand (List, Name, Value, Strong);
+         elsif Name in "border-width" | "border-style" then
+            Four_Sides (List, (if Name = "border-width" then Width_T else Line_T), Value, Strong);
          elsif Name in "margin" | "padding" then
             while I <= Value'Last loop
                if Count = 4 then
@@ -1674,6 +1830,7 @@ package body Books.CSS is
                end if;
             end loop;
          end if;
+         Styles.Settle_Border (C);
          Sheet.Append (C);
       end Style_Node;
    begin

@@ -12,6 +12,8 @@ package Books.Styles is
    type Edges is record
       Top, Right, Bottom, Left : Pixels := 0.0;
    end record;
+   type Side is (Top, Right, Bottom, Left);
+   type Sides is array (Side) of Boolean;
    type Computed is record
       Display : Display_Mode := Inline_Box;
       Align : Alignment := Start;
@@ -22,7 +24,13 @@ package Books.Styles is
       Weight : Integer range 100 .. 900 := 400;
       Widows, Orphans : Positive := 2;
       Marker : Marker_Kind := Unspecified;
-      Border : Float range 0.0 .. 64.0 := 0.0;
+      --  Each side's border as drawn: its width, or 0 when its style is none
+      --  or hidden. Lines records the sides whose style draws one, Line_Width
+      --  their declared widths (medium is 3 pixels), Border_Ink their color.
+      Border : Edges;
+      Line_Width : Edges := (others => 3.0);
+      Lines : Sides := [others => False];
+      Border_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
@@ -36,6 +44,9 @@ package Books.Styles is
       --  images' natural sizes are multiplied by it.
       Scale : Float range 1.0 .. 8.0 := 1.0;
    end record;
+
+   --  Border's widths from Lines and Line_Width, at most 64 pixels each.
+   procedure Settle_Border (C : in out Computed);
 
    --  Apply HTML defaults after inheriting the typographic properties of Parent.
    function Defaults (E : XML.Element; Parent : Computed) return Computed;

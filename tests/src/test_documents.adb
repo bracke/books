@@ -99,7 +99,7 @@ begin
    Assert (Doc.Unsupported = 2 and then Doc.Visible = "a & b", "invalid property recovery");
    Read (Prefix & "<body><p id='a' style='font-size:24px;font-size:nonsense;display:block;"
          & "display:unrecognized;border:2px solid;list-style-type:none'>ok</p></body></html>");
-   Assert (Item ("a").Style.Size = 24.0 and then Item ("a").Style.Border = 2.0
+   Assert (Item ("a").Style.Size = 24.0 and then Item ("a").Style.Border = (2.0, 2.0, 2.0, 2.0)
            and then Item ("a").Style.Marker = None and then Doc.Unsupported = 2, "previous valid CSS wins");
    Read (Prefix & "<head><style>@import 'missing.css';:root {font-size:1rem} body > p:first-child {"
          & "font-family:serif;font-weight:600;line-height:1.75;direction:rtl;white-space:pre-line;"
@@ -228,6 +228,21 @@ begin
               and then Item ("f14").Style.Weight = 700 and then Item ("f15").Style.Weight = 400,
               "size keywords, bolder and lighter" & Item ("f13").Style.Size'Image);
    end;
+   --  Borders side by side: a style that draws, a width, one color.
+   Read (Prefix & "<body><p id='b1' style='border:1px dashed red;border-left:none'>1</p>"
+         & "<p id='b2' style='border-width:2px 4px;border-style:solid none'>2</p>"
+         & "<p id='b3' style='border-bottom:thick double'>3</p><p id='b4' style='border:solid'>4</p>"
+         & "<p id='b5' style='border-style:solid;border-top-width:thin'>5</p>"
+         & "<p id='b6' style='border:2px solid;border:bogus thing here more'>6</p>"
+         & "<p id='b7' style='border-width:7px'>7</p><p id='b8' style='border:2px solid;border-width:3%'>8</p>"
+         & "</body></html>");
+   Assert (Item ("b1").Style.Border = (1.0, 1.0, 1.0, 0.0) and then Item ("b1").Style.Border_Ink = "red",
+           "border, then a side");
+   Assert (Item ("b2").Style.Border = (2.0, 0.0, 2.0, 0.0) and then Item ("b3").Style.Border = (0.0, 0.0, 5.0, 0.0)
+           and then Item ("b4").Style.Border = (3.0, 3.0, 3.0, 3.0)
+           and then Item ("b5").Style.Border = (1.0, 3.0, 3.0, 3.0), "widths and styles per side");
+   Assert (Item ("b6").Style.Border = (2.0, 2.0, 2.0, 2.0) and then Item ("b7").Style.Border = (0.0, 0.0, 0.0, 0.0)
+           and then Item ("b8").Style.Border = (2.0, 2.0, 2.0, 2.0), "invalid shorthands, no style, no percentages");
    Read ("<html/>", Invalid_XML);
    Read (Prefix & "<body/><body/></html>", Invalid_XML);
    Read (Prefix & "<body><figure xml:lang='da' id='fig'><img src='local'/></figure><hr id='rule'/>"

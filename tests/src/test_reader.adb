@@ -752,6 +752,38 @@ begin
                  and then S.Flow.Decorations (1).Last_Row <= S.Flow.Rows.Last_Index, "reflowed boxes");
       end;
    end;
+   --  Borders are drawn side by side: one rectangle for a bottom border alone,
+   --  four for a box bordered all round, whose top border moves its first row
+   --  down by its width.
+   declare
+      function Edges_Drawn (Style : String; First_Y : out Float) return Natural is
+         Count : Natural := 0;
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body><div style='" & Style & "'><p>a</p></div>"
+           & "</body></html>"));
+         Open (S, File, Font, 300, 600);
+         Draw (S'Access, V, Font, Batch);
+         First_Y := S.Flow.Rows (1).Y;
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            declare
+               use type Guikit.Draw.Render_Color;
+            begin
+               if Batch.Vertices (I).Color = Guikit.Draw.Border_Color then
+                  Count := Count + 1;
+               end if;
+            end;
+         end loop;
+         return Count;
+      end Edges_Drawn;
+      None_Y, Bottom_Y, All_Y : Float;
+      None : constant Natural := Edges_Drawn ("margin:0", None_Y);
+      Bottom : constant Natural := Edges_Drawn ("border-bottom:4px solid", Bottom_Y) - None;
+      Around : constant Natural := Edges_Drawn ("border:4px solid", All_Y) - None;
+   begin
+      Assert (Bottom > 0 and then Around = 4 * Bottom, "border sides drawn" & Bottom'Image & Around'Image);
+      Assert (Bottom_Y = None_Y and then abs (All_Y - (None_Y + 4.0)) < 0.01, "a top border moves the first row");
+   end;
    --  Spanning cells: a rowspan covers its column in the next row, whose
    --  cells move past it, and a cell spanning every column fits text wider
    --  than one column.
@@ -790,6 +822,17 @@ begin
               "publisher tints");
       Assert (Color ("purple") = Color ("fuchsia") and then Color ("orange", True) = Diff_Removed_Color
               and then Color ("yellow") = Color ("gold") and then Color ("grey") = Color ("gray"), "palette roles");
+      Assert (Color ("rgb(255, 0, 0)", True) = Diff_Removed_Color
+              and then Color ("rgb(100% 0% 0% / 0.5)", True) = Diff_Removed_Color
+              and then Color ("rgb(300,0,0)", True) = Diff_Removed_Color
+              and then Color ("hsl(0, 100%, 50%)", True) = Diff_Removed_Color
+              and then Color ("hsl(120deg 100% 25%)", True) = Diff_Added_Color
+              and then Color ("#f00f", True) = Diff_Removed_Color
+              and then Color ("#ff000080", True) = Diff_Removed_Color
+              and then Color ("forestgreen", True) = Diff_Added_Color, "functional, alpha hex and named colors");
+      Assert (Color ("#ff000010", True) = Text_Color and then Color ("rgba(255,0,0,0)", True) = Text_Color
+              and then Color ("rgb(1, 2)", True) = Text_Color and then Color ("hsl(x, 1%, 1%)", True) = Text_Color,
+              "transparent and malformed colors");
    end;
    Books.Reader.Resize (S, Font, 42, 320);
    Assert (S.Flow.Rows.Last_Element.Width <= 42.0, "table reflow");
