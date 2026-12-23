@@ -55,6 +55,8 @@ package Books.Rendering is
    function First_Row (V : View) return Positive;
    function Menu_Start (V : View) return Positive;
    function Two (V : View) return Boolean;
+   --  Whether the window is wider than tall, for rendition:spread landscape.
+   function Landscape (V : View) return Boolean;
    function Button_Width (V : View) return Positive;
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
    function Width (V : View) return Positive;

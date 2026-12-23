@@ -907,6 +907,67 @@ package body Books.Reader is
       return 0;
    end Neighbour;
 
+   function Linear_After (S : Session; Index : Natural; Forward : Boolean) return Natural is
+      Step : constant Integer := (if Forward then 1 else -1);
+      I : Integer := Index + Step;
+   begin
+      while Index /= 0 and then I in 1 .. S.Pub.Spine.Last_Index loop
+         if S.Pub.Spine (I).Linear then
+            return I;
+         end if;
+         I := I + Step;
+      end loop;
+      return 0;
+   end Linear_After;
+
+   function In_Spreads (S : Session; Index : Natural; Landscape : Boolean) return Boolean is
+      use Publications;
+   begin
+      return Index in 1 .. S.Pub.Spine.Last_Index and then S.Pub.Spine (Index).Fixed
+        and then (case S.Pub.Spine (Index).Spread is
+                     when Spread_None => False,
+                     when Spread_Landscape => Landscape,
+                     when Spread_Auto | Spread_Both => True);
+   end In_Spreads;
+
+   --  The side a spread is read from first: left, or right in a
+   --  right-to-left book.
+   function First_Side (S : Session) return Publications.Spread_Side is
+     (if S.Pub.RTL then Publications.Right_Side else Publications.Left_Side);
+   function Second_Side (S : Session) return Publications.Spread_Side is
+     (if S.Pub.RTL then Publications.Left_Side else Publications.Right_Side);
+
+   function Alone_Second (S : Session; Index : Natural; Landscape : Boolean) return Boolean is
+     (In_Spreads (S, Index, Landscape) and then Publications."=" (S.Pub.Spine (Index).Side, Second_Side (S)));
+
+   function Partner (S : Session; Index : Natural; Landscape : Boolean) return Natural is
+      use type Publications.Spread_Side;
+      Next : constant Natural := Linear_After (S, Index, True);
+   begin
+      if not In_Spreads (S, Index, Landscape) or else Alone_Second (S, Index, Landscape)
+        or else S.Pub.Spine (Index).Side = Publications.Center_Side
+        or else not In_Spreads (S, Next, Landscape)
+        or else S.Pub.Spine (Next).Side in Publications.Center_Side | First_Side (S)
+      then
+         return 0;
+      end if;
+      return Next;
+   end Partner;
+
+   function Spread_Start (S : Session; Index : Natural; Landscape : Boolean) return Natural is
+      Before : constant Natural := Linear_After (S, Index, False);
+   begin
+      return (if Before /= 0 and then Partner (S, Before, Landscape) = Index then Before else Index);
+   end Spread_Start;
+
+   function Turn_To (S : Session; Forward, Two : Boolean; Landscape : Boolean) return Natural is
+      Here_Index : constant Positive := Positive (S.Doc.Occurrence);
+      Facing : constant Natural := (if Two and then Forward then Partner (S, Here_Index, Landscape) else 0);
+      Target : constant Natural := Linear_After (S, (if Facing /= 0 then Facing else Here_Index), Forward);
+   begin
+      return (if Two and then Target /= 0 then Spread_Start (S, Target, Landscape) else Target);
+   end Turn_To;
+
    function Ready (S : Session; Forward : Boolean) return Boolean is
       N : constant Natural := Neighbour (S, Forward);
       function Fits (P : Part) return Boolean is

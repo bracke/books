@@ -510,6 +510,90 @@ begin
       Books.Reader.Open (S, File, Font, 300, 400);
       Assert (S.Status = OK and then S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 400,
               "a page without a viewport fills the page area");
+      --  Spreads of fixed pages: a page alone on the side read second, a
+      --  pair, a centred page and one never in spreads; landscape only;
+      --  right to left.
+      declare
+         function Spine (Items, Meta : String; RTL : Boolean := False) return String is
+           (Fixtures.Build
+              (Package_XML => Ada.Strings.Fixed.Replace_Slice
+                 (Ada.Strings.Fixed.Replace_Slice
+                    (Ada.Strings.Fixed.Insert
+                       (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>"), Picture_Item),
+                     Ada.Strings.Fixed.Index (Fixtures.OPF, "</metadata>"),
+                     Ada.Strings.Fixed.Index (Fixtures.OPF, "</metadata>") + 10,
+                     "<meta property='rendition:layout'>pre-paginated</meta>" & Meta & "</metadata>"),
+                  Ada.Strings.Fixed.Index (Fixtures.OPF, "<spine>") + Picture_Item'Length + Meta'Length + 54,
+                  Ada.Strings.Fixed.Index (Fixtures.OPF, "</spine>") + Picture_Item'Length + Meta'Length + 54 + 7,
+                  "<spine" & (if RTL then " page-progression-direction='rtl'" else "") & ">" & Items & "</spine>"),
+               Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><head>" & Viewport & "</head>"
+               & "<body style='margin:0'><svg xmlns='http://www.w3.org/2000/svg' "
+               & "xmlns:xlink='http://www.w3.org/1999/xlink' width='600' height='800'>"
+               & "<image width='600' height='800' xlink:href='image'/></svg></body></html>",
+               Picture => PNG));
+         Pages : constant String := "<itemref idref='c' properties='page-spread-right'/><itemref idref='c'/>"
+           & "<itemref idref='c'/><itemref idref='c' properties='rendition:page-spread-center'/>"
+           & "<itemref idref='c' properties='rendition:spread-none'/><itemref idref='c'/>";
+         Wide : View := V;
+         Worker : Books.Reader.Session;
+         Quads : Natural;
+         Leftmost : Float;
+         procedure Count is
+         begin
+            Draw (S'Access, Wide, Font, Frame);
+            Quads := Frame.Icon_Quad_Count;
+            Leftmost := Float'Last;
+            for I in 1 .. Frame.Vertices.Last_Index loop
+               if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Icon_Atlas) then
+                  Leftmost := Float'Min (Leftmost, (Frame.Vertices (I).X + 1.0) / 2.0 * Float (Frame.Width));
+               end if;
+            end loop;
+         end Count;
+         use Books.Reader;
+      begin
+         Fixtures.Write (File, Spine (Pages, ""));
+         Open (S, File, Font, 300, 400);
+         Assert (S.Status = OK and then S.Pub.Spine.Last_Index = 6, "a spine of fixed pages" & S.Status'Image);
+         Assert (Alone_Second (S, 1, False) and then Partner (S, 1, False) = 0 and then Partner (S, 2, False) = 3
+                 and then Spread_Start (S, 3, False) = 2 and then Spread_Start (S, 2, False) = 2
+                 and then Partner (S, 3, False) = 0 and then Partner (S, 4, False) = 0
+                 and then not In_Spreads (S, 5, False) and then Partner (S, 6, False) = 0
+                 and then Spread_Start (S, 6, False) = 6, "spread partners");
+         Fixtures.Write (File, Spine (Pages, "<meta property='rendition:spread'>landscape</meta>"));
+         Open (S, File, Font, 300, 400);
+         Assert (Partner (S, 2, False) = 0 and then Partner (S, 2, True) = 3 and then not Alone_Second (S, 1, False),
+                 "spreads in a landscape window only");
+         Fixtures.Write (File, Spine ("<itemref idref='c' properties='page-spread-left'/><itemref idref='c'/>"
+                                      & "<itemref idref='c' properties='page-spread-right'/>", "", RTL => True));
+         Open (S, File, Font, 300, 400);
+         Assert (Alone_Second (S, 1, False) and then Partner (S, 2, False) = 0 and then Partner (S, 3, False) = 0,
+                 "right to left: left is read second");
+         --  Drawn: the first page alone on the right, then a pair.
+         Fixtures.Write (File, Spine (Pages, ""));
+         Wide.Width := 1200;
+         Wide.Height := 600;
+         Wide.Display := Spread;
+         Open (S, File, Font, Width (Wide), Height (Wide));
+         Resize (S, Font, Width (Wide), Height (Wide), Area_Width (Wide));
+         Count;
+         Assert (Two (Wide) and then Quads = 1 and then Leftmost >= Float (Wide.Width / 2),
+                 "alone on the second page" & Quads'Image & Leftmost'Image);
+         Execute (S, Font, Next_Chapter);
+         Look_Around (S, True);
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (Natural (S.Doc.Occurrence) = 2 and then Ready (S, True), "the facing page laid out");
+         Count;
+         Assert (Quads = 2 and then Leftmost < Float (Wide.Width / 2), "a spread of two pages" & Quads'Image);
+         --  Turns go by spread: past the facing page, and back to a spread's first page.
+         Assert (Turn_To (S, True, True, True) = 4 and then Turn_To (S, False, True, True) = 1
+                 and then Turn_To (S, True, False, True) = 3, "turns by spread");
+         Execute (S, Font, Next_Chapter);
+         Execute (S, Font, Next_Chapter);
+         Assert (Natural (S.Doc.Occurrence) = 4 and then Turn_To (S, False, True, True) = 2
+                 and then Turn_To (S, False, False, True) = 3, "back to the spread's first page");
+      end;
       --  Reflowable in a fixed-layout package: reflowed, not fitted.
       Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>",
                                         "properties='rendition:layout-reflowable'", Viewport));

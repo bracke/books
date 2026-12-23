@@ -17,6 +17,13 @@ package Books.Publications is
       Obfuscated : Obfuscation := None;
    end record;
    package Manifest_Maps is new Ada.Containers.Ordered_Maps (Text, Item);
+   --  Which page of a spread a fixed page takes (page-spread-left, -right
+   --  or -center), and when its pages are shown in spreads
+   --  (rendition:spread): auto and both always, landscape in a landscape
+   --  window, none never.
+   type Spread_Side is (Any_Side, Left_Side, Right_Side, Center_Side);
+   type Spread_Rule is (Spread_Auto, Spread_None, Spread_Landscape, Spread_Both);
+
    type Chapter is record
       ID : Types.Occurrence_ID;
       Reference : Text;
@@ -24,6 +31,8 @@ package Books.Publications is
       --  Laid out as one fixed page (rendition:layout pre-paginated), not
       --  reflowed.
       Fixed : Boolean := False;
+      Side : Spread_Side := Any_Side;
+      Spread : Spread_Rule := Spread_Auto;
    end record;
    package Chapters is new Ada.Containers.Vectors (Positive, Chapter);
 
@@ -36,6 +45,7 @@ package Books.Publications is
       --  rendition:viewport gives fixed pages without one of their own
       --  (zero when it gives none).
       Fixed_Default : Boolean := False;
+      Spread_Default : Spread_Rule := Spread_Auto;
       Viewport_Width, Viewport_Height : Natural := 0;
       Alternatives : Natural := 0;
       Missing_Images : Natural := 0;

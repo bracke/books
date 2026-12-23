@@ -168,6 +168,22 @@ package body Books.Publications is
          end if;
       end Add_Item;
 
+      function Side_Of (Properties : String) return Spread_Side is
+        (if XML.Token (Properties, "page-spread-left") or else XML.Token (Properties, "rendition:page-spread-left")
+         then Left_Side
+         elsif XML.Token (Properties, "page-spread-right")
+           or else XML.Token (Properties, "rendition:page-spread-right") then Right_Side
+         elsif XML.Token (Properties, "rendition:page-spread-center") then Center_Side
+         else Any_Side);
+
+      function Spread_Of (Properties : String) return Spread_Rule is
+        (if XML.Token (Properties, "rendition:spread-none") then Spread_None
+         elsif XML.Token (Properties, "rendition:spread-landscape") then Spread_Landscape
+         elsif XML.Token (Properties, "rendition:spread-both")
+           or else XML.Token (Properties, "rendition:spread-portrait") then Spread_Both
+         elsif XML.Token (Properties, "rendition:spread-auto") then Spread_Auto
+         else P.Spread_Default);
+
       procedure Add_Chapter (E : XML.Element) is
          ID : Text := To_Unbounded_String (XML.Get (E, "idref"));
          Linear : constant String := XML.Get (E, "linear");
@@ -185,7 +201,8 @@ package body Books.Publications is
          P.Spine.Append (Chapter'(Types.Occurrence_ID (P.Spine.Last_Index + 1), ID, Linear /= "no",
                                   XML.Token (Properties, "rendition:layout-pre-paginated")
                                   or else (P.Fixed_Default
-                                           and then not XML.Token (Properties, "rendition:layout-reflowable"))));
+                                           and then not XML.Token (Properties, "rendition:layout-reflowable")),
+                                  Side_Of (Properties), Spread_Of (Properties)));
       end Add_Chapter;
    begin
       P := (others => <>);
@@ -241,6 +258,15 @@ package body Books.Publications is
               and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:layout"
             then
                P.Fixed_Default := XML.Token (To_String (E.Content), "pre-paginated");
+            elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
+              and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:spread"
+            then
+               P.Spread_Default :=
+                 (if XML.Token (To_String (E.Content), "none") then Spread_None
+                  elsif XML.Token (To_String (E.Content), "landscape") then Spread_Landscape
+                  elsif XML.Token (To_String (E.Content), "both") or else XML.Token (To_String (E.Content), "portrait")
+                  then Spread_Both
+                  else Spread_Auto);
             elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
               and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:viewport"
             then

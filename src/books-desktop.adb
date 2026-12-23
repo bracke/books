@@ -458,7 +458,16 @@ package body Books.Desktop is
       --  when its edge is in view, so scrolling runs on into it.
       procedure Prefetch is
       begin
-         if Active /= null and then V.Display = Continuous and then Work = null and then not Active.Loading
+         if Active /= null and then Two (V) and then Work = null and then not Active.Loading
+           and then Active.Status = OK and then Active.Pending = Reader.Idle and then V.Input = Reading
+           and then Reader.Partner (Active.all, Natural (Active.Doc.Occurrence), Landscape (V)) /= 0
+         then
+            --  The page facing this one in a spread of fixed pages.
+            Reader.Look_Around (Active.all, True);
+            if Active.Pending = Reader.Look_Around then
+               Pump;
+            end if;
+         elsif Active /= null and then V.Display = Continuous and then Work = null and then not Active.Loading
            and then Active.Status = OK and then Active.Pending = Reader.Idle and then V.Input = Reading
          then
             if Active.Page = Active.Flow.Pages then
@@ -705,17 +714,13 @@ package body Books.Desktop is
                        and then not (Flowing and then Reader.Ready (S.all, False)))
             then
                declare
-                  Delta_Index : constant Integer := (if C in Reader.Next | Reader.Next_Chapter then 1 else -1);
-                  I : Integer := Positive (S.Doc.Occurrence) + Delta_Index;
+                  I : constant Natural :=
+                    Reader.Turn_To (S.all, C in Reader.Next | Reader.Next_Chapter, Two (V), Landscape (V));
                begin
-                  while I in 1 .. S.Pub.Spine.Last_Index loop
-                     if S.Pub.Spine (I).Linear then
-                        S.Destination := (S.Pub.Spine (I).ID, (if C = Reader.Previous then Natural'Last else 0));
-                        Queue_Operation (Reader.Turn);
-                        return;
-                     end if;
-                     I := I + Delta_Index;
-                  end loop;
+                  if I /= 0 then
+                     S.Destination := (S.Pub.Spine (I).ID, (if C = Reader.Previous then Natural'Last else 0));
+                     Queue_Operation (Reader.Turn);
+                  end if;
                   return;
                end;
             end if;

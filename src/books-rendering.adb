@@ -38,6 +38,7 @@ package body Books.Rendering is
    function Button_Width (V : View) return Positive is (Integer'Max (1, V.Width / (Tool'Pos (Tool'Last) + 1)));
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
+   function Landscape (V : View) return Boolean is (V.Width > V.Height);
    function Area_Width (V : View) return Positive is
      (Integer'Max (1, (V.Width - Sidebar (V) - 2 * V.Margin - (if Two (V) then 32 else 0))
                       / (if Two (V) then 2 else 1)));
@@ -58,6 +59,12 @@ package body Books.Rendering is
             Second := True;
             Y := Y - Float (Height (V));
          end if;
+      end if;
+      if Two (V) and then Reader.Alone_Second (S, Natural (S.Doc.Occurrence), Landscape (V)) then
+         --  The page alone on the second side: the first slot is empty.
+         X := X - Float (Area_Origin (V, S.Pub.RTL, True));
+         Page := S.Page + (if Second then 0 else 1);
+         return;
       end if;
       X := X - Float (if S.Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second));
       Page := S.Page + Boolean'Pos (Second);
@@ -837,8 +844,25 @@ package body Books.Rendering is
                   end loop;
                end;
             end if;
-            Page (False, S.Doc, S.Flow, S.Page);
-            if V.Display = Continuous and then V.Scroll > 0 and then S.Page = S.Flow.Pages
+            if Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
+               --  A spread of fixed pages: this page alone on the side read
+               --  second, or this page and the next facing it.
+               if Reader.Alone_Second (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
+                  Page (True, S.Doc, S.Flow, S.Page);
+               else
+                  Page (False, S.Doc, S.Flow, S.Page);
+                  if Reader.Partner (S.all, Natural (S.Doc.Occurrence), Landscape (V)) /= 0
+                    and then Reader.Ready (S.all, True)
+                  then
+                     Page (True, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False);
+                  end if;
+               end if;
+            else
+               Page (False, S.Doc, S.Flow, S.Page);
+            end if;
+            if Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
+               null;
+            elsif V.Display = Continuous and then V.Scroll > 0 and then S.Page = S.Flow.Pages
               and then Reader.Ready (S.all, True)
             then
                --  The next chapter runs on below the last page.

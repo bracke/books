@@ -131,6 +131,28 @@ package Books.Reader is
    function Neighbour (S : Session; Forward : Boolean) return Natural;
    --  The neighbour on that side is laid out for the current options and height.
    function Ready (S : Session; Forward : Boolean) return Boolean;
+
+   --  Spreads of fixed pages, when the window shows two pages. Landscape
+   --  is whether the window is wider than tall (rendition:spread
+   --  landscape). The linear spine item after (or before) Index, or 0.
+   function Linear_After (S : Session; Index : Natural; Forward : Boolean) return Natural;
+   --  Whether fixed page Index is shown in spreads.
+   function In_Spreads (S : Session; Index : Natural; Landscape : Boolean) return Boolean;
+   --  Whether Index is shown alone on a spread's second page: its
+   --  page-spread side is the one read second.
+   function Alone_Second (S : Session; Index : Natural; Landscape : Boolean) return Boolean;
+   --  The page facing Index on its spread's second page, or 0: the next
+   --  linear page, when both are shown in spreads, Index is not alone on
+   --  the second page or centred, and the next is not centred or on the
+   --  side read first.
+   function Partner (S : Session; Index : Natural; Landscape : Boolean) return Natural;
+   --  The spread's first page of Index: the page before it when Index is
+   --  that page's partner, else Index.
+   function Spread_Start (S : Session; Index : Natural; Landscape : Boolean) return Natural;
+   --  The linear spine item a chapter turn goes to, forward or back, or 0:
+   --  with Two pages shown, past the page facing this one and onto the
+   --  first page of the target's spread.
+   function Turn_To (S : Session; Forward, Two : Boolean; Landscape : Boolean) return Natural;
    --  Make that neighbour the current chapter, at its first page (Forward) or
    --  last; the chapter left becomes the neighbour on the other side.
    procedure Adopt (S : in out Session; Forward : Boolean) with Pre => Ready (S, Forward);
