@@ -1,8 +1,9 @@
-with Ada.Strings.Fixed;
+with Ada.IO_Exceptions;
 with Hostkit.Regular_Files;
 package body Books.Handles is
    package OS renames GNAT.OS_Lib;
    use type OS.File_Descriptor;
+   use type OS.Large_File_Size;
 
    procedure Close (File : in out Handle) is
    begin
@@ -24,9 +25,10 @@ package body Books.Handles is
       Close (File);
    end Finalize;
 
-   function Reader_Path (File : Handle) return String is
-     ("/proc/self/fd/" & Ada.Strings.Fixed.Trim (File.FD'Image, Ada.Strings.Left));
+   function Is_Open (File : Handle) return Boolean is (File.FD /= OS.Invalid_FD);
 
+   --  Hostkit's open is itself the check that this is a regular file: it asks
+   --  the descriptor it opened, never the path again.
    function Acquire (File : in out Handle; Path : String) return Boolean is
       Supported : Boolean;
    begin
@@ -35,10 +37,51 @@ package body Books.Handles is
          return False;
       end if;
       File.FD := Hostkit.Regular_Files.Open_Read (Path, Follow_Links => True, Supported => Supported);
-      if not Supported or else File.FD = OS.Invalid_FD or else not OS.Is_Regular_File (Reader_Path (File)) then
+      if not Supported or else File.FD = OS.Invalid_FD then
          Close (File);
          return False;
       end if;
       return True;
    end Acquire;
+
+   overriding function Size (Input : in out Handle) return Ada.Directories.File_Size is
+      Length : OS.Large_File_Size;
+   begin
+      if Input.FD = OS.Invalid_FD then
+         raise Ada.IO_Exceptions.Use_Error with "no open book";
+      end if;
+      Length := OS.File_Length64 (Input.FD);
+      if Length < 0 then
+         raise Ada.IO_Exceptions.Use_Error with "book length unknown";
+      end if;
+      return Ada.Directories.File_Size (Length);
+   end Size;
+
+   overriding procedure Read
+     (Input  : in out Handle;
+      Offset : Natural;
+      Bytes  : out Zlib.Byte_Array;
+      Status : out Archive.Archives.Errors.Error_Code)
+   is
+      Done : Natural := 0;
+      Got : Integer;
+   begin
+      Bytes := [others => 0];
+      Status := Archive.Archives.Errors.Read_Failed;
+      if Input.FD = OS.Invalid_FD then
+         return;
+      elsif Bytes'Length = 0 then
+         Status := Archive.Archives.Errors.Ok;
+         return;
+      end if;
+      OS.Lseek (Input.FD, Long_Integer (Offset), OS.Seek_Set);
+      while Done < Bytes'Length loop
+         Got := OS.Read (Input.FD, Bytes (Bytes'First + Done)'Address, Bytes'Length - Done);
+         exit when Got <= 0;
+         Done := Done + Got;
+      end loop;
+      if Done = Bytes'Length then
+         Status := Archive.Archives.Errors.Ok;
+      end if;
+   end Read;
 end Books.Handles;

@@ -2,7 +2,8 @@
 
 - Books.Containers.Open resets its source even on failure. Ready permits Fingerprint.
   Serialize Open and Read on the owner. Only the cancellation token is thread-safe.
-  A stale read invalidates the source. Scope exit releases the descriptor.
+  A stale read invalidates the source. Scope exit releases the descriptor. Books.Handles
+  is the Archive byte source over that descriptor: Size and Read seek and read it.
 - A successful Resource owns its unbounded byte string. Access Data only on OK.
   The caller supplies a maximum that may lower the per-member ceiling.
 - Books.URIs.Resolve accepts an already canonical base path and one encoded reference.

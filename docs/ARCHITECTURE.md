@@ -1,8 +1,10 @@
 # Architecture and ownership
 
 The synchronous CLI owns one limited Books.Containers.Source per argument. Books.Handles
-acquires a read-only Linux descriptor. The Archive ZIP reader indexes through a path
-bound to that descriptor. Zlib checks the declared member count before indexing.
+acquires a read-only descriptor through Hostkit.Regular_Files on Linux, macOS or Windows
+and is the Archive byte source for the book: the ZIP reader indexes and streams through
+Zip.Index_Source and Zip.Stream_Payload_Source (archive 9fe1a19), seeking and reading that descriptor, and
+never reopens the book by name. Zlib checks the declared member count before indexing.
 The ordered name map owns copies of validated entries.
 
 Books.Publications.Load requests container.xml and OPF resources. Books.XML builds a

@@ -7,6 +7,7 @@ project Archive_Zip is
       "archive.ads", "archive-types.ads",
       "archive-archives.ads", "archive-archives-entries.ads",
       "archive-archives-errors.ads", "archive-archives-errors.adb",
+      "archive-archives-byte_sources.ads", "archive-archives-byte_sources.adb",
       "archive-archives-paths.ads", "archive-archives-paths.adb",
       "archive-archives-streams.ads", "archive-archives-streams.adb",
       "archive-archives-readers.ads", "archive-archives-readers-zip.ads", "archive-archives-readers-zip.adb",

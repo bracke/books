@@ -8,8 +8,9 @@ only pop an existing container path component. No result can open a host resourc
 
 Initial open and source checks use Hostkit.Regular_Files.Open_Read to validate the
 opened descriptor and reject devices, FIFOs and directories. The original source
-descriptor stays open across all Archive requests via /proc/self/fd.
-A missing descriptor filesystem prevents opening the publication. The selected file's
+descriptor stays open across all Archive requests, which read it as a byte source
+(Archive.Archives.Byte_Sources) by seeking and reading, with no descriptor filesystem
+such as /proc/self/fd on any host. The selected file's
 SHA-256 is checked at resource boundaries. This is expensive on large books.
 A path change to different bytes or disappearance invalidates the source. This is
 not an atomic filesystem snapshot against concurrent in-place writes and restoration.

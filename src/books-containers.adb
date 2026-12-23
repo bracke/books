@@ -1,7 +1,6 @@
-with Hostkit.Fs;
+with Ada.Streams;
 with Ada.Directories;
 with Ada.Strings.Fixed;
-with Ada.Streams.Stream_IO;
 with Books.URIs;
 with Archive.Archives.Readers.Zip;
 with Archive.Archives.Errors;
@@ -30,7 +29,6 @@ package body Books.Containers is
    package Results renames Archive.Archives.Errors;
    subtype Failure is Code range Read_Error .. Layout_Error;
    function Failed (Status : Failure) return Resource is (Status => Status);
-   use type Ada.Directories.File_Kind;
    use type Results.Error_Code;
 
    function Ready (Book : Source) return Boolean is (Book.Valid);
@@ -38,45 +36,44 @@ package body Books.Containers is
    function Contains (Book : Source; Name : String) return Boolean is
      (Book.Valid and then Book.Index.Contains (Name));
 
+   --  The SHA-256 of the whole open file, read through its handle.
    function Digest
-     (Path : String; Stop : Jobs.Cancellation; ID : out Types.Publication_ID) return Code
+     (File : in out Handles.Handle; Stop : Jobs.Cancellation; ID : out Types.Publication_ID) return Code
    is
-      use Ada.Streams;
-      package IO renames Ada.Streams.Stream_IO;
       package Hash renames CryptoLib.Hashes;
       Context : Hash.SHA256_Context;
-      File : IO.File_Type;
-      Chunk : Stream_Element_Array (1 .. 65_536);
-      Last : Stream_Element_Offset;
-      Total : Size := 0;
+      Chunk : Zlib.Byte_Array (1 .. 65_536);
+      Length, Offset : Size := 0;
+      Status : Results.Error_Code;
    begin
       if Stop.Requested then
          return Stopped;
-      elsif Ada.Directories.Kind (Path) /= Ada.Directories.Ordinary_File then
-         return Read_Error;
-      elsif Size (Ada.Directories.Size (Path)) > Max_File then
+      end if;
+      Length := Size (File.Size);
+      if Length > Max_File then
          return Too_Large;
       end if;
-      Hostkit.Fs.Open_Stream (File, IO.In_File, Path);
       Hash.Initialize_SHA256 (Context);
-      while not IO.End_Of_File (File) loop
+      while Offset < Length loop
          if Stop.Requested then
             return Stopped;
          end if;
-         IO.Read (File, Chunk, Last);
-         if Last = 0 then
-            return Read_Error;
-         elsif not Fits (Total, Size (Last), Max_File) then
-            return Too_Large;
-         end if;
-         Total := Total + Size (Last);
-         Hash.Update (Context, Chunk (1 .. Last));
+         declare
+            Part : Zlib.Byte_Array renames Chunk (1 .. Natural (Size'Min (Chunk'Length, Length - Offset)));
+         begin
+            File.Read (Natural (Offset), Part, Status);
+            if Status /= Results.Ok then
+               return Read_Error;
+            end if;
+            Hash.Update (Context, Ada.Streams.Stream_Element_Array'
+              [for B of Part => Ada.Streams.Stream_Element (B)]);
+            Offset := Offset + Part'Length;
+         end;
       end loop;
-      IO.Close (File);
       ID := [for B of Hash.Finalize (Context) => Interfaces.Unsigned_8 (B)];
       return OK;
    exception
-      when Ada.Directories.Name_Error | Ada.Directories.Use_Error | IO.Device_Error => return Read_Error;
+      when Ada.Directories.Use_Error | Ada.Directories.Name_Error => return Read_Error;
    end Digest;
 
    function Check (Book : in out Source; Stop : Jobs.Cancellation) return Code is
@@ -84,7 +81,7 @@ package body Books.Containers is
       Current : Handles.Handle;
       Status : constant Code := (if Stop.Requested then Stopped
                                  elsif Handles.Acquire (Current, To_String (Book.Path))
-                                 then Digest (Handles.Reader_Path (Current), Stop, ID)
+                                 then Digest (Current, Stop, ID)
                                  else Read_Error);
    begin
       if Status = Stopped then
@@ -136,7 +133,7 @@ package body Books.Containers is
             return Failed (Status);
          end if;
          Book.Work := Book.Work + Expected;
-         Result := Zip.Stream_Payload_File (Handles.Reader_Path (Book.File), Item, Collect'Access);
+         Result := Zip.Stream_Payload_Source (Book.File, Item, Collect'Access);
       end;
       if Status = OK then
          Status := Check (Book, Stop);
@@ -159,7 +156,7 @@ package body Books.Containers is
      (Length (Item.Original_Path) >= Folder'Length
       and then Slice (Item.Original_Path, 1, Folder'Length) = Folder);
 
-   function Build_Index (Book : in out Source; Path : String; Stop : Jobs.Cancellation) return Code is
+   function Build_Index (Book : in out Source; Stop : Jobs.Cancellation) return Code is
       function Cancelled return Boolean is (Stop.Requested);
       Total : Size := 0;
       Resident : Size := 0;
@@ -169,8 +166,8 @@ package body Books.Containers is
       end if;
       declare
          Result : constant Zip.Zip_Index_Result :=
-           Zip.Index_File (Path, Max_Entries, Natural (Max_Directory), Max_Path, Cancelled'Access,
-                           Max_Resident => Natural (Max_Index_Scan));
+           Zip.Index_Source (Book.File, Max_Entries, Natural (Max_Directory), Max_Path, Cancelled'Access,
+                             Max_Resident => Natural (Max_Index_Scan));
       begin
          if Result.Status = Results.Limit_Exceeded then
             return Too_Large;
@@ -258,11 +255,11 @@ package body Books.Containers is
       elsif not Handles.Acquire (Book.File, Path) then
          Status := Read_Error;
       else
-         Status := Digest (Handles.Reader_Path (Book.File), Stop, Book.ID);
+         Status := Digest (Book.File, Stop, Book.ID);
       end if;
       if Status = OK then
          Book.Path := To_Unbounded_String (Ada.Directories.Full_Name (Path));
-         Status := Build_Index (Book, Handles.Reader_Path (Book.File), Stop);
+         Status := Build_Index (Book, Stop);
       end if;
       if Status = OK then
          Book.Valid := True;

@@ -6,7 +6,7 @@ pin gnat_native 15.2.1. Books uses that release in all three manifests. Its gnat
 
 | Owner | HEAD | Inspected capability and boundary |
 |---|---|---|
-| archive | fb8be97 | T02 Archive.Archives.Readers.Zip.Index_File with Max_Resident, Resident_Bytes and Stream_Payload_File, CRC and DEFLATE completion. Path-based reads. |
+| archive | 9fe1a19 | T02 Archive.Archives.Byte_Sources and Archive.Archives.Readers.Zip.Index_Source with Max_Resident, Resident_Bytes and Stream_Payload_Source, CRC and DEFLATE completion. Reads through the book's own descriptor. |
 | files | 783b05a936094021eaf86871658b23d370cc14ee | Companion app settings and packaging conventions. |
 | guikit | 21b8f0c | T03 Bidi.Resolve_Levels, Visual_Order, Lay_Out. Fonts.Fallback_Font_Paths lists the host fallback chain, with the Noto Sans Indic faces (247380d) and those of Sinhala, Khmer, Myanmar, Tibetan and the other complex scripts (21b8f0c). Draw.Glyph_Command has positioned atlas quads. Icon_Command accepts shared pixels and aspect-specific dimensions. Clip_Bottom alone is insufficient for arbitrary page clips. Text.Build_Glyphs uses cells. |
 | textrender | 3f6ccd7 | T03 Fonts.Load_From_Memory, Ascent, Descent, Advance_Width, Glyph_Index_Of, Kerning, Mark_Offset and Rasterizer.Rasterize_Glyph. Renderer Add_Fallback_Font, Can_Draw, Font_Index_For, Glyph_Index_For, Kerning, Kerning_By_Index (GPOS pair adjustment or legacy kern, 6c8ad5e), Mark_Offset (GPOS mark attachment, e7b8c09; abvm, blwm and dist, 0e904e5), Font_Path (a106576), Get_Glyph_By_Index from any font of the chain, and Cursive (GPOS curs anchors, 3f6ccd7). |
@@ -36,8 +36,8 @@ submissions. Hostkit supplies input streams, resource paths, host detection and 
 ## Remaining shared work
 
 * T02 uses the bounded, cancellable Index_File overload added in Archive c860cd2.
-  Index_File reads each header by reopening the path. Books supplies a descriptor-backed path
-  on Linux. A portable handle API is still needed.
+  Books reads the book through Zip.Index_Source and Zip.Stream_Payload_Source, over its own
+  open descriptor as an Archive.Archives.Byte_Sources.Byte_Source, on every host.
 * T03 uses the default Latin language system and explicit liga. The probe checks the
   DejaVu Sans fi glyph ID and a restricted cluster range. Full GSUB and GPOS remain open. Guikit Arabic presentation forms work on a pair of beh letters.
   This does not establish general Arabic shaping. Candidate verification set before layout

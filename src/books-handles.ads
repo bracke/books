@@ -1,16 +1,32 @@
 private with Ada.Finalization;
 private with GNAT.OS_Lib;
+with Ada.Directories;
+with Archive.Archives.Byte_Sources;
+with Archive.Archives.Errors;
+with Zlib;
 
---  Owns a read-only descriptor until Close or finalization.
+--  Owns a read-only descriptor until Close or finalization, and is the byte
+--  source Archive reads the book through: every read seeks and reads that
+--  descriptor, on any host, and the file is never reopened by name.
+--  A caller serializes access, as Containers.Source requires.
 private package Books.Handles is
-   type Handle is limited private;
+   type Handle is limited new Archive.Archives.Byte_Sources.Byte_Source with private;
    procedure Close (File : in out Handle);
    procedure Move (From, Into : in out Handle);
    function Acquire (File : in out Handle; Path : String) return Boolean;
-   --  Path for the upstream seek-based reader, valid only while File is open.
-   function Reader_Path (File : Handle) return String;
+   function Is_Open (File : Handle) return Boolean;
+
+   --  The open file's length. Raises Ada.IO_Exceptions.Use_Error when no
+   --  file is open or the host cannot tell.
+   overriding function Size (Input : in out Handle) return Ada.Directories.File_Size;
+   overriding procedure Read
+     (Input  : in out Handle;
+      Offset : Natural;
+      Bytes  : out Zlib.Byte_Array;
+      Status : out Archive.Archives.Errors.Error_Code);
 private
-   type Handle is new Ada.Finalization.Limited_Controlled with record
+   type Handle is limited new Ada.Finalization.Limited_Controlled and Archive.Archives.Byte_Sources.Byte_Source
+     with record
       FD : GNAT.OS_Lib.File_Descriptor := GNAT.OS_Lib.Invalid_FD;
    end record;
    overriding procedure Finalize (File : in out Handle);
