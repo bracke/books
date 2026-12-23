@@ -1008,6 +1008,49 @@ begin
                  "text after a split float follows it beside its last part");
       end;
    end;
+   --  Positioned boxes: absolute ones out of the flow at their offsets in
+   --  their containing block (the page, or the nearest positioned box),
+   --  shrunk to their content from the right, never broken across pages;
+   --  relative ones moved by their offsets.
+   declare
+      function Chapter (Inside : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>" & Inside & "</body></html>");
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.01);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0'>a</p><p style='margin:0;position:absolute;top:100px;left:50px;width:80px'>abs</p>"
+         & "<p style='margin:0'>b</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 3 and then Near (Row (2).X, 50.0)
+              and then Near (Row (2).Y, 100.0) and then Near (Row (3).Y, Row (1).Y + Row (1).Height)
+              and then Row (3).X = 0.0, "absolute: placed, out of the flow" & Row (2).X'Image & Row (2).Y'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0;position:absolute;right:10px;bottom:20px;height:30px'>r</p>"
+         & "<p style='margin:0;position:absolute;top:50%;left:0'>half</p>"
+         & "<p style='margin:0;position:absolute;top:0;right:10px;width:50px'>w</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (1).X + Row (1).Width, 290.0) and then Near (Row (1).Y, 550.0) and then Near (Row (2).Y, 300.0)
+              and then Near (Row (3).X, 240.0),
+              "absolute: right, bottom and a percentage" & Row (1).X'Image & Row (1).Y'Image & Row (2).Y'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0'>a</p><div style='position:relative;margin:200px 0 0 40px'><p style='margin:0'>x</p>"
+         & "<p style='margin:0;position:absolute;top:10px;left:5px'>in</p></div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (3).X, 45.0) and then Near (Row (3).Y, Row (1).Height + 210.0),
+              "absolute in a positioned box" & Row (3).X'Image & Row (3).Y'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0;position:relative;top:7px;left:9px'>rel</p><p style='margin:0'>next</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (1).X, 9.0) and then Near (Row (1).Y, 7.0)
+              and then Near (Row (2).Y, Row (1).Height) and then Row (2).X = 0.0, "relative: moved, its space kept");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<p style='margin:0'>a</p><p style='margin:0;position:absolute;top:60px;left:0;width:40px'>"
+         & "ab cd ef gh ij kl mn op</p>")));
+      Open (S, File, Font, 300, 100);
+      Assert (S.Flow.Rows.Last_Index > 3 and then S.Flow.Pages = 1
+              and then (for all R of S.Flow.Rows => R.Page = 1), "absolute: never broken across pages");
+   end;
    --  Multi-column layout: a box's content in columns of its content box,
    --  balanced on its last page, a full column going on in the next and
    --  the last on the next page; column-span: all, column-fill: auto,

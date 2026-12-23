@@ -22,6 +22,8 @@ package Books.Styles is
    --  float, and the floats clear moves a box below.
    type Float_Kind is (No_Float, Float_Left, Float_Right);
    type Clear_Kind is (No_Clear, Clear_Left, Clear_Right, Clear_Both);
+   --  position: fixed is laid out as absolute, sticky as static.
+   type Position_Kind is (Static_Position, Relative_Position, Absolute_Position);
    --  How a border side is drawn.
    type Line_Kind is (Solid, Dotted, Dashed, Double, Groove, Ridge, Inset, Outset);
    type Side_Kinds is array (Side) of Line_Kind;
@@ -64,6 +66,11 @@ package Books.Styles is
       Clone : Boolean := False;
       Floating : Float_Kind := No_Float;
       Clearing : Clear_Kind := No_Clear;
+      --  position, and its top, right, bottom and left offsets: those
+      --  Placed are set, the others auto.
+      Position : Position_Kind := Static_Position;
+      Offset : Edges;
+      Placed : Sides := [others => False];
       --  Multi-column layout: column-count (0 for auto), column-width (0
       --  for auto), column-gap (negative for normal, 1em), column-rule,
       --  column-span: all, column-fill: auto, and breaks before and after

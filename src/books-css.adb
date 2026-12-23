@@ -56,7 +56,8 @@ package body Books.CSS is
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
                      Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
-                     Float_P, Clear_P, Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
+                     Float_P, Clear_P, Position_P, Inset_T, Inset_R, Inset_B, Inset_L,
+                     Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
                      Col_Span, Col_Fill, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
@@ -425,6 +426,16 @@ package body Books.CSS is
          return Fragments;
       elsif Name = "float" then
          return Float_P;
+      elsif Name = "position" then
+         return Position_P;
+      elsif Name = "top" then
+         return Inset_T;
+      elsif Name = "right" then
+         return Inset_R;
+      elsif Name = "bottom" then
+         return Inset_B;
+      elsif Name = "left" then
+         return Inset_L;
       elsif Name = "column-count" then
          return Col_Count;
       elsif Name = "column-width" then
@@ -576,6 +587,19 @@ package body Books.CSS is
                when Fragments => C.Clone := Source.Clone;
                when Float_P => C.Floating := Source.Floating;
                when Clear_P => C.Clearing := Source.Clearing;
+               when Position_P => C.Position := Source.Position;
+               when Inset_T =>
+                  C.Offset.Top := Source.Offset.Top;
+                  C.Placed (Top) := Source.Placed (Top);
+               when Inset_R =>
+                  C.Offset.Right := Source.Offset.Right;
+                  C.Placed (Right) := Source.Placed (Right);
+               when Inset_B =>
+                  C.Offset.Bottom := Source.Offset.Bottom;
+                  C.Placed (Bottom) := Source.Placed (Bottom);
+               when Inset_L =>
+                  C.Offset.Left := Source.Offset.Left;
+                  C.Placed (Left) := Source.Placed (Left);
                when Col_Count => C.Columns := Source.Columns;
                when Col_Width => C.Column_Width := Source.Column_Width;
                when Col_Gap => C.Column_Gap := Source.Column_Gap;
@@ -772,6 +796,34 @@ package body Books.CSS is
             else
                raise Invalid;
             end if;
+         when Position_P =>
+            if S in "static" | "sticky" then
+               C.Position := Static_Position;
+            elsif S = "relative" then
+               C.Position := Relative_Position;
+            elsif S in "absolute" | "fixed" then
+               C.Position := Absolute_Position;
+            else
+               raise Invalid;
+            end if;
+         --  Offsets: a percentage of the page's width, or of its height for
+         --  top and bottom.
+         when Inset_T | Inset_R | Inset_B | Inset_L =>
+            declare
+               Where : constant Side := Side'Val (Property'Pos (K) - Property'Pos (Inset_T));
+               Value : constant Float :=
+                 (if S = "auto" then 0.0
+                  else Length (S, C.Size, Base,
+                               Float (if Where in Top | Bottom then Options.Height else Options.Width)));
+            begin
+               C.Placed (Where) := S /= "auto";
+               case Where is
+                  when Top => C.Offset.Top := Value;
+                  when Right => C.Offset.Right := Value;
+                  when Bottom => C.Offset.Bottom := Value;
+                  when Left => C.Offset.Left := Value;
+               end case;
+            end;
          when Clear_P =>
             if S in "left" | "inline-start" then
                C.Clearing := Clear_Left;
@@ -1221,7 +1273,7 @@ package body Books.CSS is
          elsif Name in "border-width" | "border-style" | "border-color" then
             Four_Sides (List, (if Name = "border-width" then Width_T elsif Name = "border-style" then Line_T
                                else Ink_T), Value, Strong);
-         elsif Name in "margin" | "padding" then
+         elsif Name in "margin" | "padding" | "inset" then
             while I <= Value'Last loop
                if Count = 4 then
                   raise Invalid;
@@ -1247,7 +1299,8 @@ package body Books.CSS is
             end if;
             for J in 1 .. 4 loop
                List.Append (Declaration'
-                 (Property'Val (Property'Pos (if Name = "margin" then Margin_T else Padding_T) + J - 1),
+                 (Property'Val (Property'Pos (if Name = "margin" then Margin_T elsif Name = "inset" then Inset_T
+                                              else Padding_T) + J - 1),
                   Values (J), Strong));
             end loop;
          else

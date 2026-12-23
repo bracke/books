@@ -240,6 +240,9 @@ package body Books.Styles is
       Result.Clone := False;
       Result.Floating := No_Float;
       Result.Clearing := No_Clear;
+      Result.Position := Static_Position;
+      Result.Offset := (others => 0.0);
+      Result.Placed := [others => False];
       Result.Columns := 0;
       Result.Column_Width := 0.0;
       Result.Column_Gap := -1.0;

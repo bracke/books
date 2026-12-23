@@ -272,6 +272,9 @@ package body Books.Layout is
          Waiting : Boolean := True;  --  Its top is where the pending margins end.
          Y : Float := 0.0;
          Page : Positive := 1;
+         --  Its border box's left edge and width, and its first decoration.
+         X, Width : Float := 0.0;
+         First_Box : Positive := 1;
       end record;
       --  The previous text block's first row, 0 after anything else, and
       --  whether a page break after it is avoided.
@@ -301,6 +304,14 @@ package body Books.Layout is
       Float_X, Float_Width, Float_Top, Saved_Top : Float := 0.0;
       Float_Page : Positive := 1;
       Float_First_Row, Float_First_Box : Positive := 1;
+
+      --  The absolutely positioned box being laid out (0 when none), where
+      --  and how wide it is, and the flow's state it goes on from.
+      Abs_Root : Natural := 0;
+      Abs_Right, Abs_Shrinks, Abs_Saved_Avoid : Boolean := False;
+      Abs_Width, Abs_Saved_Top, Abs_Saved_W, Abs_Saved_X : Float := 0.0;
+      Abs_Saved_Stop, Abs_Saved_First : Natural := 0;
+      Abs_First_Row, Abs_First_Box : Positive := 1;
 
       --  Multi-column layout. Multi_Root's content is laid out in Multi_Count
       --  columns Multi_Step apart from Multi_X, from Multi_Top on this page,
@@ -370,7 +381,7 @@ package body Books.Layout is
       function Intrusion (Y : Float; On_Left : Boolean) return Float is
          Amount : Float := 0.0;
       begin
-         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 then
+         if Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0 and then Abs_Root = 0 then
             for E of Floats loop
                if E.Page = Result.Pages and then E.On_Left = On_Left and then Y < E.Bottom and then Y + 1.0 > E.Top
                then
@@ -653,7 +664,10 @@ package body Books.Layout is
       --  the last column), where the columns start again at its top.
       procedure Break_Page (Whole : Boolean := False) is
       begin
-         if Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
+         if Abs_Root /= 0 then
+            --  An absolutely positioned box breaks nowhere.
+            return;
+         elsif Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
             Multi_Col := Multi_Col + 1;
             Column_X := Multi_X + Float (Multi_Col - 1) * Multi_Step;
             Top := Multi_Top;
@@ -778,7 +792,9 @@ package body Books.Layout is
            (if I > First and then Result.Rows (I).Page = Result.Rows (I - 1).Page
             then Float'Max (0.0, Result.Rows (I).Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)) else 0.0);
       begin
-         if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page or else Multi_Root /= 0 then
+         if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page or else Multi_Root /= 0
+           or else Abs_Root /= 0
+         then
             return;
          end if;
          for I in First .. Last loop
@@ -803,6 +819,145 @@ package body Books.Layout is
          Result.Pages := Page + 1;
          Top := Y + Below;
       end Keep_Whole;
+
+      --  The containing block of a positioned box: the padding box of the
+      --  nearest positioned box around it, where it is on this page, or
+      --  the page.
+      procedure Containing (X, Y, Width, Height : out Float) is
+      begin
+         for I in reverse 1 .. Open_Count loop
+            declare
+               S : Computed renames Doc.Info (Open (I).Node).Style;
+            begin
+               if S.Position /= Static_Position then
+                  X := Open (I).X + S.Border.Left;
+                  Y := (if Open (I).Page = Result.Pages then Open (I).Y + S.Border.Top else 0.0);
+                  Width := Float'Max (0.0, Open (I).Width - S.Border.Left - S.Border.Right);
+                  Height := (if S.Height > 0.0 then S.Height + S.Padding.Top + S.Padding.Bottom
+                             else Float'Max (0.0, H - Y));
+                  return;
+               end if;
+            end;
+         end loop;
+         X := 0.0;
+         Y := 0.0;
+         Width := Page_W;
+         Height := H;
+      end Containing;
+
+      --  Open the absolutely positioned box A: out of the flow, at its
+      --  offsets in its containing block, or where it would have stood for
+      --  those that are auto; as wide as its width, or as both horizontal
+      --  offsets leave, or shrunk to its content. It does not break across
+      --  pages.
+      procedure Start_Absolute (A : Positive) is
+         S : Computed renames Doc.Info (A).Style;
+         Margins : constant Float := S.Margin.Left + S.Margin.Right;
+         Edges_Of : constant Float := S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right;
+         Static_X : Float;
+         CX, CY, CW, CH, Left_Edge, Width_Of, Y : Float;
+      begin
+         Flush;
+         Static_X := Column_X + Inset (A, True) - S.Margin.Left;
+         Containing (CX, CY, CW, CH);
+         Left_Edge := (if S.Placed (Left) then CX + S.Offset.Left elsif S.Placed (Right) then CX else Static_X);
+         Abs_Shrinks := S.Width <= 0.0 and then not (S.Placed (Left) and then S.Placed (Right));
+         Width_Of :=
+           (if S.Width > 0.0 then S.Width + Edges_Of + Margins
+            elsif S.Placed (Left) and then S.Placed (Right) then CW - S.Offset.Left - S.Offset.Right
+            else CX + CW - Left_Edge - (if S.Placed (Right) then S.Offset.Right else 0.0));
+         Width_Of := Float'Max (1.0, Width_Of);
+         Abs_Right := S.Placed (Right) and then not S.Placed (Left);
+         if Abs_Right then
+            Left_Edge := CX + CW - S.Offset.Right - Width_Of;
+         end if;
+         Y := (if S.Placed (Styles.Top) then CY + S.Offset.Top
+               elsif S.Placed (Bottom) and then S.Height > 0.0
+               then CY + CH - S.Offset.Bottom - S.Height - S.Padding.Top - S.Padding.Bottom - S.Border.Top
+                    - S.Border.Bottom - S.Margin.Top - S.Margin.Bottom
+               else Top);
+         Abs_Saved_Top := Top;
+         Abs_Saved_W := W;
+         Abs_Saved_X := Column_X;
+         Abs_Saved_Stop := Column_Stop;
+         Abs_Saved_First := Previous_First;
+         Abs_Saved_Avoid := Previous_Avoid;
+         Abs_Root := A;
+         Abs_Width := Width_Of;
+         Abs_First_Row := Result.Rows.Last_Index + 1;
+         Abs_First_Box := Result.Decorations.Last_Index + 1;
+         Column_Stop := Doc.Tree (A).Parent;
+         Column_X := Left_Edge;
+         W := Width_Of;
+         Top := Y + S.Margin.Top;
+         Run := 0.0;
+         Previous_First := 0;
+      end Start_Absolute;
+
+      --  Close the absolutely positioned box once it is left: shrink it to
+      --  its content, from its right edge when only right is set, and go on
+      --  in the flow where it left off.
+      procedure End_Absolute is
+         S : Computed renames Doc.Info (Abs_Root).Style;
+         Used, Spare : Float := 0.0;
+      begin
+         if Abs_Shrinks and then Abs_First_Row <= Result.Rows.Last_Index then
+            for I in Abs_First_Row .. Result.Rows.Last_Index loop
+               Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
+            end loop;
+            Used := Used + S.Margin.Right + S.Padding.Right + S.Border.Right;
+            Spare := Float'Max (0.0, Abs_Width - Used);
+            for I in Abs_First_Box .. Result.Decorations.Last_Index loop
+               declare
+                  D : Box renames Result.Decorations.Reference (I);
+               begin
+                  D.Width := Float'Max (0.0, D.Width - Spare);
+                  if Abs_Right then
+                     D.X := D.X + Spare;
+                  end if;
+               end;
+            end loop;
+            if Abs_Right then
+               for I in Abs_First_Row .. Result.Rows.Last_Index loop
+                  Result.Rows.Reference (I).X := Result.Rows (I).X + Spare;
+               end loop;
+            end if;
+         end if;
+         Abs_Root := 0;
+         Top := Abs_Saved_Top;
+         W := Abs_Saved_W;
+         Column_X := Abs_Saved_X;
+         Column_Stop := Abs_Saved_Stop;
+         Previous_First := Abs_Saved_First;
+         Previous_Avoid := Abs_Saved_Avoid;
+         Run := 0.0;
+      end End_Absolute;
+
+      --  A relatively positioned box, once laid out, moves by its offsets:
+      --  its rows and the boxes inside it.
+      procedure Shift_Relative (E : Open_Box) is
+         S : Computed renames Doc.Info (E.Node).Style;
+         DX : constant Float := (if S.Placed (Left) then S.Offset.Left
+                                 elsif S.Placed (Right) then -S.Offset.Right else 0.0);
+         DY : constant Float := (if S.Placed (Styles.Top) then S.Offset.Top
+                                 elsif S.Placed (Bottom) then -S.Offset.Bottom else 0.0);
+      begin
+         if DX = 0.0 and then DY = 0.0 then
+            return;
+         end if;
+         for I in E.First_Row .. Result.Rows.Last_Index loop
+            declare
+               R : Line renames Result.Rows.Reference (I);
+            begin
+               R.X := R.X + DX;
+               R.Y := R.Y + DY;
+               R.Baseline := R.Baseline + DY;
+            end;
+         end loop;
+         for I in E.First_Box .. Result.Decorations.Last_Index loop
+            Result.Decorations.Reference (I).X := Result.Decorations (I).X + DX;
+         end loop;
+      end Shift_Relative;
 
       --  Leave the innermost open box: its padding and border below, then its
       --  bottom margin into Run.
@@ -830,9 +985,14 @@ package body Books.Layout is
                end if;
             end;
          end if;
+         if S.Position = Relative_Position then
+            Shift_Relative (E);
+         end if;
          Open_Count := Open_Count - 1;
          Collapse (S.Margin.Bottom);
-         if E.Node = Float_Root then
+         if E.Node = Abs_Root then
+            End_Absolute;
+         elsif E.Node = Float_Root then
             End_Float;
          elsif E.Node = Span_Node then
             Resume_Columns;
@@ -870,13 +1030,27 @@ package body Books.Layout is
                   if S.Clearing /= No_Clear and then Float_Root = 0 and then Multi_Root = 0 then
                      Clear_Past (S.Clearing);
                   end if;
-                  if S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
+                  if S.Position = Absolute_Position and then Abs_Root = 0 and then Float_Root = 0
+                    and then Multi_Root = 0 and then Paused_Root = 0
+                  then
+                     Start_Absolute (A);
+                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
+                    and then Abs_Root = 0
                   then
                      Start_Float (A);
                   end if;
-                  Collapse (S.Margin.Top);
+                  if A /= Abs_Root then
+                     Collapse (S.Margin.Top);
+                  end if;
                   Open_Count := Open_Count + 1;
-                  Open (Open_Count) := (Node => A, First_Row => Result.Rows.Last_Index + 1, others => <>);
+                  Open (Open_Count) :=
+                    (Node => A, First_Row => Result.Rows.Last_Index + 1, X => Column_X + Inset (A, True),
+                     Width => Float'Max (0.0, W - Inset (A, True) - Inset (A, False)),
+                     First_Box => Result.Decorations.Last_Index + 1, others => <>);
+                  if S.Position /= Static_Position then
+                     --  Its top is where positioned boxes inside it are placed from.
+                     Flush;
+                  end if;
                   if Length (S.Background) > 0 or else S.Border /= (others => 0.0) then
                      Result.Decorations.Append
                        (Box'(A, Result.Rows.Last_Index + 1, 0, Column_X + Inset (A, True),
@@ -889,7 +1063,7 @@ package body Books.Layout is
                      Top := Top + S.Padding.Top + S.Border.Top;
                   end if;
                   if (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
-                    and then Float_Root = 0
+                    and then Float_Root = 0 and then Abs_Root = 0
                   then
                      Start_Multi (A);
                   end if;
@@ -1671,7 +1845,7 @@ package body Books.Layout is
             Page : Positive;
          begin
             if not (Previous_Avoid or else Item.Avoid_Before) or else P = 0 or else P >= Initial_Row
-              or else Multi_Root /= 0
+              or else Multi_Root /= 0 or else Abs_Root /= 0
               or else Initial_Row > Final
               or else Result.Rows (Initial_Row).Page /= Result.Rows (Initial_Row - 1).Page + 1
               or else Result.Rows (P).Page /= Result.Rows (Initial_Row - 1).Page or else Result.Rows (P).Y <= 0.0
@@ -1742,7 +1916,7 @@ package body Books.Layout is
                end loop;
             end Place;
          begin
-            if First_Page = Result.Pages or else Multi_Root /= 0 then
+            if First_Page = Result.Pages or else Multi_Root /= 0 or else Abs_Root /= 0 then
                return;
             end if;
             while Split < Final and then Result.Rows (Split).Page = First_Page loop
