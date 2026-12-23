@@ -42,6 +42,9 @@ package body Books.Storage is
          Number (Obj, "node", A.Node);
          Number (Obj, "scalar", A.Scalar);
          Number (Obj, "offset", A.Offset);
+         if A.Text_Offset >= 0 then
+            Number (Obj, "text_offset", A.Text_Offset);
+         end if;
          Text (Obj, "path", A.Path);
          Text (Obj, "id", A.ID);
          Text (Obj, "prefix", A.Prefix);
@@ -123,6 +126,7 @@ package body Books.Storage is
          A.Node := Number (N, "node");
          A.Scalar := Number (N, "scalar");
          A.Offset := Number (N, "offset");
+         A.Text_Offset := (if Is_Present (D.Member (N, "text_offset")) then Number (N, "text_offset") else -1);
          A.ID := Text (N, "id", 256);
          A.Prefix := Text (N, "prefix", 32);
          A.Suffix := Text (N, "suffix", 32);

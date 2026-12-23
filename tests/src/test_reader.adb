@@ -1,3 +1,4 @@
+with Books.Documents;
 with Test_Endurance;
 with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -1377,6 +1378,69 @@ begin
       V.Height := 240;
       Draw (S'Access, V, Font, Batch);
       Assert (not V.Web_Shown, "clipped address cannot be confirmed");
+   end;
+   --  Generated content is drawn but neither selected nor highlighted, and
+   --  a drop cap's letter stays part of its word.
+   declare
+      function Filled (Color : Guikit.Draw.Render_Color) return Natural is
+         use type Guikit.Draw.Render_Color;
+         Count : Natural := 0;
+      begin
+         for I in 1 .. Batch.Rectangle_Vertex_Count loop
+            if Batch.Vertices (I).Color = Color then
+               Count := Count + 1;
+            end if;
+         end loop;
+         return Count;
+      end Filled;
+      Own_First, Unselected : Natural;
+      All_Selected, Own_Selected, All_Marked, Own_Marked : Natural;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+         "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>p::before {content:'XYZ '}</style></head>"
+         & "<body><p>ab</p></body></html>"));
+      Open (S, File, Font, 600, 500);
+      V.Input := Reading;
+      Own_First := Index (S.Doc.Visible, "ab") - 1;
+      Clear_Selection (S);
+      Draw (S'Access, V, Font, Batch);
+      Unselected := Filled (Guikit.Draw.Selection_Color);
+      S.Selection_Start := 0;
+      S.Selection_End := Own_First;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Filled (Guikit.Draw.Selection_Color) = Unselected, "generated content is not selected");
+      S.Selection_End := Length (S.Doc.Visible);
+      Draw (S'Access, V, Font, Batch);
+      All_Selected := Filled (Guikit.Draw.Selection_Color);
+      S.Selection_Start := Own_First;
+      Draw (S'Access, V, Font, Batch);
+      Own_Selected := Filled (Guikit.Draw.Selection_Color);
+      Assert (Own_Selected > Unselected and then All_Selected = Own_Selected,
+              "only the book's text is" & All_Selected'Image & Own_Selected'Image);
+      S.Selection_Start := 0;
+      Annotate (S, "", Gold);
+      Clear_Selection (S);
+      Draw (S'Access, V, Font, Batch);
+      All_Marked := Filled (Guikit.Draw.Accent_Gold_Color);
+      Remove (S, S.Marks.Last_Index);
+      S.Selection_Start := Own_First;
+      S.Selection_End := Length (S.Doc.Visible);
+      Annotate (S, "", Gold);
+      Clear_Selection (S);
+      Draw (S'Access, V, Font, Batch);
+      Own_Marked := Filled (Guikit.Draw.Accent_Gold_Color);
+      Assert (Own_Marked > 0 and then All_Marked = Own_Marked,
+              "nor highlighted" & All_Marked'Image & Own_Marked'Image);
+      Remove (S, S.Marks.Last_Index);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+         "<html xmlns='http://www.w3.org/1999/xhtml'><head><style>p::first-letter {float:left;font-size:40px}"
+         & "</style></head><body><p>Lorem ipsum</p></body></html>"));
+      Open (S, File, Font, 600, 500);
+      Assert (Find (S, Font, "Lorem") and then S.Match = 0, "a drop cap's word is found");
+      Assert (Books.Documents.Own_Text (S.Doc, 0, Length (S.Doc.Visible)) = "Lorem ipsum",
+              "and copied whole: " & To_String (Books.Documents.Own_Text (S.Doc, 0, Length (S.Doc.Visible))));
+      Assert (S.Flow.Rows.Last_Index = 2 and then S.Flow.Rows (2).X > S.Flow.Rows (1).X + 10.0
+              and then S.Flow.Rows (2).Y = S.Flow.Rows (1).Y, "the drop cap still floats beside its word");
    end;
    Test_Endurance (Font);
 end Test_Reader;

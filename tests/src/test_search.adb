@@ -1,3 +1,5 @@
+with Books.Locations;
+with Books.Styles;
 with Books.Documents;
 with Ada.Directories;
 with Ada.Strings.Fixed;
@@ -100,6 +102,29 @@ begin
         & "p::after {content:' END'} q::before {content:open-quote} q::after {content:close-quote}</style></head>"
         & "<body><h2>Alpha</h2><p>own text</p><p>say <q>hi</q> now</p></body></html>"));
       Books.Reader.Open (S, File, Font, 400, 300);
+      --  A location quotes the book's own text, so it stays put when the
+      --  generated content goes, here with the book's styles.
+      declare
+         Plain : Books.Documents.Chapter;
+         Options : Books.Styles.Preferences := S.Options;
+         Here : constant Natural := Index (S.Doc.Visible, "own text") - 1;
+         A : Books.Locations.Anchor := Books.Locations.Capture (S.Doc, Here);
+         Load_Status : Code;
+      begin
+         Options.Publisher := False;
+         Books.Documents.Load (S.Book, S.Pub, S.Doc.Occurrence, S.Stop, Plain, Load_Status, Options);
+         Assert (Load_Status = OK and then Index (Plain.Visible, "Chapter") = 0, "without the book's styles");
+         Assert (Books.Locations.Resolve (Plain, A) = Index (Plain.Visible, "own text") - 1,
+                 "a location stays put when generated content goes" & Books.Locations.Resolve (Plain, A)'Image);
+         Assert (Books.Locations.Resolve (S.Doc, A) = Here, "and where it was");
+         A := Books.Locations.Capture (S.Doc, Index (S.Doc.Visible, "hi") - 1, Books.Types.Before);
+         Assert (Books.Locations.Resolve (S.Doc, A) < Index (S.Doc.Visible, "hi") - 1,
+                 "before generated content, on its Before side");
+         --  One kept before text offsets were, quoting the drawn text.
+         A := (Spine => S.Doc.Occurrence, Path => S.Doc.Path, Offset => Here,
+               Suffix => To_Unbounded_String ("own text END"), others => <>);
+         Assert (Books.Locations.Resolve (S.Doc, A) = Here, "an older location");
+      end;
       --  Nor listed, in the background.
       declare
          Listed : Books.Reader.Session;

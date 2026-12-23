@@ -49,7 +49,8 @@ package Books.Documents is
       Occurrence : Types.Occurrence_ID := 1;
       Path, Visible : Unbounded_String;
       --  The parts of Visible the style sheets generated (::before and
-      --  ::after content), in order: drawn, but not the book's own text.
+      --  ::after content, and the line break that ends a drop cap), in
+      --  order: drawn, but not the book's own text.
       Generated : Spans.Vector;
       Tree : XML.Elements.Vector;
       Info : Nodes.Vector;
@@ -73,12 +74,18 @@ package Books.Documents is
    --  XML text nodes retain their uncollapsed source. Ambiguous IDs resolve to zero.
    function Anchor (Doc : Chapter; Fragment : String) return Natural;
 
-   --  Visible as searched: its generated parts each a NUL a byte, so they
-   --  match nothing and offsets stay Visible's.
+   --  Visible as searched: its generated parts each a NUL a byte, which
+   --  Search.Scan passes over, so offsets stay Visible's.
    function Searchable (Doc : Chapter) return String;
    --  Visible's text from First to Limit (zero-based, half-open), without
    --  its generated parts: the book's own text, as it is copied.
    function Own_Text (Doc : Chapter; First, Limit : Natural) return Unbounded_String;
+   --  Offset in Visible as an offset in the book's own text, and back: at
+   --  generated content, After is the offset past it, Before the one before.
+   function To_Own (Doc : Chapter; Offset : Natural) return Natural;
+   --  Whether the byte at Offset in Visible is generated content.
+   function Is_Generated (Doc : Chapter; Offset : Natural) return Boolean;
+   function From_Own (Doc : Chapter; Own : Natural; Side : Types.Affinity := Types.After) return Natural;
 
    --  Build one chapter. Result is empty after an error and does not borrow Book.
    procedure Load

@@ -132,6 +132,26 @@ begin
    Reject ("""prefix"":""", """prefix"":""123456789012345678901234567890123");
    Reject ("""suffix"":""", """suffix"":""no match");
    Reject ("""annotations"":[", """annotations"":[null,");
+   --  State saved before locations kept their text offsets still loads.
+   declare
+      Older : Unbounded_String := Initial;
+      I, J : Natural;
+   begin
+      Assert (Index (Older, """text_offset"":") /= 0, "text offsets are saved");
+      loop
+         I := Index (Older, """text_offset"":");
+         exit when I = 0;
+         J := I + 14;
+         while Element (Older, J) in '0' .. '9' loop
+            J := J + 1;
+         end loop;
+         Delete (Older, I, (if Element (Older, J) = ',' then J else J - 1));
+      end loop;
+      Assert (Write (Save_File, To_String (Older), True), "older state");
+      Assert (Load (Store, Other, Font) = Saved and then not Other.Marks.Is_Empty
+              and then (for all M of Other.Marks => M.Resolved and then M.First.Text_Offset < 0),
+              "older state loads, its marks resolved");
+   end;
    Assert (Write (Save_File, To_String (Initial), True), "restore clean state");
    Assert (Load (Store, Other, Font) = Saved and then Other.Page = S.Page and then Other.Options.Base_Size = 20
            and then Other.Marks = S.Marks, "copy same bytes");

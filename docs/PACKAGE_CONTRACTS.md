@@ -30,7 +30,8 @@
   restores ownership even on cancellation. Closing the tab disposes of the candidate
   after rendezvous. Reader.Finish, navigation and editing operate on the UI thread.
 - Locations.Anchor is the durable form of a location. Its digest belongs to the enclosing
-  state. Resolve returns -1 on an incompatible chapter, ambiguous match or absent context.
+  state. It quotes Documents.Own_Text, the chapter's text without generated content.
+  Resolve returns -1 on an incompatible chapter, ambiguous match or absent context.
 - Files.Owner holds one nonblocking exclusive lock. Storage.Capture freezes a snapshot
   before dispatch. Commit needs that owner throughout its call. A stale completion cannot
   clear newer dirty state. Saving a future schema returns Newer_Schema or Unavailable.

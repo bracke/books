@@ -87,6 +87,8 @@ package body Books.Search is
                      raise Cancel;
                   elsif B - A > 4096 then
                      raise Limit_Error;
+                  elsif B = A + 1 and then Content (A) = ASCII.NUL then
+                     null;  --  Not the book's text (Documents.Searchable): passed over.
                   elsif B = A + 1 and then Character'Pos (Content (A)) < 128 then
                      Feed ((if Settings.Match_Case then Content (A)
                             else Ada.Characters.Handling.To_Upper (Content (A))), From, To);

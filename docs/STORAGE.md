@@ -14,7 +14,10 @@ headless frame rendering leave user settings alone.
   use 16 random bytes. Each mark has timestamps, color, a bookmark flag, two anchors,
   up to 4096 bytes of note text and up to 512 bytes of quoted text. The JSON limit is 4 MiB.
 - Anchors include a spine occurrence, member path, node identity, scalar and byte offsets,
-  affinity and nearby text. Context repair requires an unambiguous match. These local
+  affinity and nearby text. The text offset and the nearby text are in the book's own text,
+  without generated content, so a style change that adds or removes ::before and ::after
+  text leaves them in place; an anchor saved without a text offset resolves against the
+  drawn text as before. Context repair requires an unambiguous match. These local
   anchors do not implement EPUB CFI. A changed digest selects independent state.
 - Position changes wait one second. Annotation changes commit promptly. A dedicated Ada task serializes
   writes, syncs private temporary files beside the target, renames and requests directory

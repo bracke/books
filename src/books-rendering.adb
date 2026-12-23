@@ -620,6 +620,8 @@ package body Books.Rendering is
                         --  count in the optimized build.
                         Face_Of : constant Natural := Doc.Info (G.Node).Face;
                         Embolden : constant Boolean := Doc.Info (G.Node).Embolden;
+                        --  Generated content is neither selected nor highlighted.
+                        Markable : constant Boolean := Own and then not Documents.Is_Generated (Doc, G.First);
                         Drawn_Bolder : constant Boolean := Face_Of = 0 or else Embolden;
                         X : constant Float := Float (L) + Row.X + G.X;
                         Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
@@ -640,7 +642,7 @@ package body Books.Rendering is
                                         Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
                            end if;
                            for M of S.Marks loop
-                              if Own and then Reader.Covers (S.all, M, G.First, G.Limit) then
+                              if Markable and then Reader.Covers (S.all, M, G.First, G.Limit) then
                                  Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                       (case M.Color is
                                           when Reader.Gold => Accent_Gold_Color,
@@ -649,7 +651,7 @@ package body Books.Rendering is
                                           when Reader.Purple => Accent_Purple_Color));
                               end if;
                            end loop;
-                           if Own and then ((G.First < S.Match_End and then G.Limit > S.Match)
+                           if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
                              or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                            then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
