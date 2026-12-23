@@ -1,4 +1,5 @@
 with Ada.Strings.Fixed;
+with Books.CFI;
 package body Books.Locations is
    use type Types.Occurrence_ID, Types.Affinity;
    function Boundary (S : Unbounded_String; I : Natural) return Boolean is
@@ -18,6 +19,7 @@ package body Books.Locations is
       Value.Spine := Doc.Occurrence;
       Value.Offset := Offset;
       Value.Text_Offset := Own;
+      Value.Local_CFI := To_Unbounded_String (CFI.Local (Doc, Offset, Side));
       Value.Side := Side;
       while not Boundary (Doc.Visible, Documents.From_Own (Doc, A)) loop
          A := A + 1;

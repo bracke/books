@@ -33,6 +33,10 @@ package Books.Publications is
       Fixed : Boolean := False;
       Side : Spread_Side := Any_Side;
       Spread : Spread_Rule := Spread_Auto;
+      --  Its itemref's CFI step, twice its place among the spine's element
+      --  children, and its idref.
+      Step : Positive := 2;
+      Idref : Text;
    end record;
    package Chapters is new Ada.Containers.Vectors (Positive, Chapter);
 
@@ -51,6 +55,9 @@ package Books.Publications is
       Missing_Images : Natural := 0;
       Manifest : Manifest_Maps.Map;
       Spine : Chapters.Vector;
+      --  The spine's CFI step, twice its place among the package's element
+      --  children (6 after metadata and manifest).
+      Spine_Step : Positive := 6;
       UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
    end record;
 

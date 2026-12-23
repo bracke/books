@@ -13,6 +13,8 @@ package Books.Locations is
       --  Negative: captured before it was kept, Prefix and Suffix quoting
       --  Visible.
       Text_Offset : Integer := -1;
+      --  Its EPUB CFI in the chapter, what follows "!" (CFI.Local).
+      Local_CFI : Unbounded_String;
       Side : Types.Affinity := Types.After;
    end record;
    --  Caller supplies a UTF-8 boundary. The containing state carries the publication hash.

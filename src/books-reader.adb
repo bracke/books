@@ -1,4 +1,5 @@
 with Ada.Calendar.Formatting;
+with Books.CFI;
 with Books.Files;
 with Guikit.Utf8;
 package body Books.Reader is
@@ -42,6 +43,13 @@ package body Books.Reader is
       and then (S.Doc.Occurrence /= M.Limit.Spine or else First < M.Limit.Offset));
 
    procedure Resolve_Marks (S : in out Session) is
+      --  A mark kept before anchors had their CFI gets it where it resolves.
+      procedure Fill_CFI (A : in out Locations.Anchor) is
+      begin
+         if Length (A.Local_CFI) = 0 then
+            A.Local_CFI := To_Unbounded_String (CFI.Local (S.Doc, A.Offset, A.Side));
+         end if;
+      end Fill_CFI;
    begin
       for M of S.Marks loop
          if M.First.Spine /= M.Limit.Spine then
@@ -54,8 +62,10 @@ package body Books.Reader is
                      M.Resolved := False;
                   elsif M.First.Spine = S.Doc.Occurrence then
                      M.First.Offset := Offset;
+                     Fill_CFI (M.First);
                   else
                      M.Limit.Offset := Offset;
+                     Fill_CFI (M.Limit);
                   end if;
                end;
             end if;
@@ -68,6 +78,8 @@ package body Books.Reader is
                if M.Resolved then
                   M.First.Offset := A;
                   M.Limit.Offset := B;
+                  Fill_CFI (M.First);
+                  Fill_CFI (M.Limit);
                end if;
             end;
          end if;
@@ -163,6 +175,17 @@ package body Books.Reader is
          declare
             Resolved : constant Integer := (if Changed then Locations.Resolve (Doc, Logical)
                                             else Locations.Resolve (S.Doc, Logical));
+         begin
+            if Resolved < 0 then
+               S.Notice := Invalid_URI;
+               return;
+            end if;
+            Offset := Resolved;
+         end;
+      elsif CFI.Is_CFI (Fragment) then
+         declare
+            Resolved : constant Integer := (if Changed then CFI.Resolve (Doc, Fragment)
+                                            else CFI.Resolve (S.Doc, Fragment));
          begin
             if Resolved < 0 then
                S.Notice := Invalid_URI;
@@ -442,6 +465,14 @@ package body Books.Reader is
       begin
          if Length (Link.Web_Address) > 0 then
             Web_Address := Link.Web_Address;
+            return;
+         elsif Link.Reference.Valid and then Link.Reference.Path = S.Pub.Package_Path
+           and then CFI.Occurrence (S.Pub, To_String (Link.Reference.Fragment)) /= 0
+         then
+            --  A link into the package by an EPUB CFI.
+            Go (S, Font,
+                (Target => (Types.Occurrence_ID (CFI.Occurrence (S.Pub, To_String (Link.Reference.Fragment))), 0),
+                 Fragment => Link.Reference.Fragment, Remember => True, others => <>), Defer);
             return;
          elsif Link.Reference.Valid then
             for C of S.Pub.Spine loop

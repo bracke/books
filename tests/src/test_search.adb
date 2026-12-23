@@ -1,3 +1,4 @@
+with Test_CFI;
 with Books.Locations;
 with Books.Styles;
 with Books.Documents;
@@ -397,4 +398,5 @@ begin
    end;
    Ada.Directories.Delete_File (File);
    Assert (not Books.Reader.Find (S, Font, "missing") and then S.Notice = Source_Changed, "interrupted scan");
+   Test_CFI (Font);
 end Test_Search;

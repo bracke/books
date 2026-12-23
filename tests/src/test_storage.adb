@@ -147,9 +147,17 @@ begin
          end loop;
          Delete (Older, I, (if Element (Older, J) = ',' then J else J - 1));
       end loop;
+      Assert (Index (Older, """cfi"":") /= 0, "CFIs are saved");
+      loop
+         I := Index (Older, """cfi"":");
+         exit when I = 0;
+         J := Index (Older, """,", I + 7);
+         Delete (Older, I, J + 1);
+      end loop;
       Assert (Write (Save_File, To_String (Older), True), "older state");
       Assert (Load (Store, Other, Font) = Saved and then not Other.Marks.Is_Empty
-              and then (for all M of Other.Marks => M.Resolved and then M.First.Text_Offset < 0),
+              and then (for all M of Other.Marks => M.Resolved and then M.First.Text_Offset < 0
+                                                    and then Length (M.First.Local_CFI) > 0),
               "older state loads, its marks resolved");
    end;
    Assert (Write (Save_File, To_String (Initial), True), "restore clean state");
@@ -175,8 +183,11 @@ begin
    Assert (Export (S, Root & "/notes.json", False), "json");
    Jsonlib.Parsers.Parse (To_String (Read (Root & "/notes.json")), D, Error);
    Assert (not Jsonlib.Errors.Failed (Error), "parse export");
+   Assert (Index (Read (Root & "/notes.json"), """epubcfi"":""epubcfi(/6/2[c]!/4/") /= 0,
+           "the export gives each mark's EPUB CFI");
    Assert (Export (S, Root & "/notes.md", True) and then not Export (S, Root & "/notes.md", True)
            and then Index (Read (Root & "/notes.md"), "\<b\>") /= 0, "escaped markdown and refusal");
+   Assert (Index (Read (Root & "/notes.md"), "`epubcfi(/6/2[c]!/4/") /= 0, "and the Markdown export");
    Assert (not Export (S, File, True, True) and then Read (File) = Fixtures.Build, "preserve source");
    Fixtures.Write (Copy, Fixtures.Build (Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'>"
                    & "<body><p>changed</p></body></html>"));

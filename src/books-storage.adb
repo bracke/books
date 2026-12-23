@@ -1,5 +1,6 @@
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Books.Errors;
+with Books.CFI;
 with Books.Locations;
 with Hostkit.Fs;
 with Jsonlib.Documents; use Jsonlib.Documents;
@@ -23,6 +24,13 @@ package body Books.Storage is
       return Value;
    end Key;
 
+   --  A mark's EPUB CFI: a point for a bookmark, a range for a highlight in
+   --  one chapter, its start for one across chapters.
+   function Mark_CFI (S : Reader.Session; M : Reader.Annotation) return String is
+     (if M.Is_Bookmark or else M.Limit.Spine /= M.First.Spine or else Length (M.Limit.Local_CFI) = 0
+      then CFI.Point (S.Pub, M.First.Spine, To_String (M.First.Local_CFI))
+      else CFI.Span (S.Pub, M.First.Spine, To_String (M.First.Local_CFI), To_String (M.Limit.Local_CFI)));
+
    function Snapshot (S : Reader.Session; Exporting : Boolean := False) return String is
       D : Document;
       Root : constant Node := D.New_Object;
@@ -44,6 +52,9 @@ package body Books.Storage is
          Number (Obj, "offset", A.Offset);
          if A.Text_Offset >= 0 then
             Number (Obj, "text_offset", A.Text_Offset);
+         end if;
+         if Length (A.Local_CFI) > 0 then
+            Text (Obj, "cfi", A.Local_CFI);
          end if;
          Text (Obj, "path", A.Path);
          Text (Obj, "id", A.ID);
@@ -76,6 +87,16 @@ package body Books.Storage is
             D.Set_Member (Obj, "color", D.New_String (M.Color'Image));
             D.Set_Member (Obj, "first", Point (M.First));
             D.Set_Member (Obj, "limit", Point (M.Limit));
+            if Exporting and then Length (M.First.Local_CFI) > 0 then
+               --  For other reading systems: the mark's EPUB CFI, and its
+               --  end's where it ends in another chapter.
+               Text (Obj, "epubcfi", To_Unbounded_String (Mark_CFI (S, M)));
+               if not M.Is_Bookmark and then M.Limit.Spine /= M.First.Spine and then Length (M.Limit.Local_CFI) > 0
+               then
+                  Text (Obj, "epubcfi_end",
+                        To_Unbounded_String (CFI.Point (S.Pub, M.Limit.Spine, To_String (M.Limit.Local_CFI))));
+               end if;
+            end if;
             D.Append (List, Obj);
          end;
       end loop;
@@ -127,6 +148,9 @@ package body Books.Storage is
          A.Scalar := Number (N, "scalar");
          A.Offset := Number (N, "offset");
          A.Text_Offset := (if Is_Present (D.Member (N, "text_offset")) then Number (N, "text_offset") else -1);
+         if Is_Present (D.Member (N, "cfi")) then
+            A.Local_CFI := Text (N, "cfi", 4096);
+         end if;
          A.ID := Text (N, "id", 256);
          A.Prefix := Text (N, "prefix", 32);
          A.Suffix := Text (N, "suffix", 32);
@@ -316,6 +340,9 @@ package body Books.Storage is
             Append (Result, " - ");
             Plain (M.Limit.Path);
             Append (Result, " (" & M.Limit.Spine'Image & "," & M.Limit.Offset'Image & ")");
+         end if;
+         if Length (M.First.Local_CFI) > 0 then
+            Append (Result, LF & LF & "`" & Mark_CFI (S, M) & "`");
          end if;
          Append (Result, LF & LF & "> ");
          Plain (M.Quote);

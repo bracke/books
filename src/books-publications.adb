@@ -136,7 +136,7 @@ package body Books.Publications is
    is
       Root : XML.Element renames Tree (1);
       UID : constant String := XML.Get (Root, "unique-identifier");
-      Manifest, Spine, Metadata : Natural := 0;
+      Manifest, Spine, Metadata, Package_Children, Spine_Children : Natural := 0;
       Toc : Text;
 
       procedure Add_Item (E : XML.Element) is
@@ -202,7 +202,7 @@ package body Books.Publications is
                                   XML.Token (Properties, "rendition:layout-pre-paginated")
                                   or else (P.Fixed_Default
                                            and then not XML.Token (Properties, "rendition:layout-reflowable")),
-                                  Side_Of (Properties), Spread_Of (Properties)));
+                                  Side_Of (Properties), Spread_Of (Properties), others => <>));
       end Add_Chapter;
    begin
       P := (others => <>);
@@ -218,6 +218,9 @@ package body Books.Publications is
          declare
             E : XML.Element renames Tree (I);
          begin
+            if E.Parent = 1 and then not E.Is_Text then
+               Package_Children := Package_Children + 1;
+            end if;
             if Stop.Requested then
                raise Cancel;
             elsif E.Parent = 1 and then E.URI = OPF then
@@ -227,6 +230,7 @@ package body Books.Publications is
                   Manifest := I;
                elsif E.Name = "spine" and then Spine = 0 then
                   Spine := I;
+                  P.Spine_Step := 2 * Package_Children;
                   P.RTL := XML.Get (E, "page-progression-direction") = "rtl";
                   Toc := To_Unbounded_String (XML.Get (E, "toc"));
                elsif E.Name = "manifest" or else E.Name = "metadata" or else E.Name = "spine" then
@@ -284,8 +288,13 @@ package body Books.Publications is
          P.NCX := P.Manifest (Toc).Path;
       end if;
       for E of Tree loop
+         if E.Parent = Spine and then not E.Is_Text then
+            Spine_Children := Spine_Children + 1;
+         end if;
          if E.Parent = Spine and then E.URI = OPF and then E.Name = "itemref" then
             Add_Chapter (E);
+            P.Spine (P.Spine.Last_Index).Step := 2 * Spine_Children;
+            P.Spine (P.Spine.Last_Index).Idref := To_Unbounded_String (XML.Get (E, "idref"));
          end if;
       end loop;
       if P.Spine.Is_Empty or else (for all C of P.Spine => not C.Linear) then

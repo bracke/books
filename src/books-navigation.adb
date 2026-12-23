@@ -1,4 +1,5 @@
 with Ada.Containers.Ordered_Maps;
+with Books.CFI;
 with Books.URIs;
 with Books.XML;
 
@@ -71,6 +72,16 @@ package body Books.Navigation is
                Value.Path := Target.Path;
                Value.Fragment := Target.Fragment;
                Value.Occurrence := Positions.Element (Target.Path);
+               Value.Accessible := True;
+               if Area = Contents then
+                  Usable := Usable + 1;
+               end if;
+            elsif Href /= "" and then Target.Valid and then Target.Path = P.Package_Path
+              and then CFI.Occurrence (P, To_String (Target.Fragment)) /= 0
+            then
+               Value.Path := Target.Path;
+               Value.Fragment := Target.Fragment;
+               Value.Occurrence := Types.Occurrence_ID (CFI.Occurrence (P, To_String (Target.Fragment)));
                Value.Accessible := True;
                if Area = Contents then
                   Usable := Usable + 1;
