@@ -1,7 +1,9 @@
 with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
+with Books.Budgets;
 with Books.Containers;
+with Books.Limits;
 with Books.Errors; use Books.Errors;
 with Books.Documents; use Books.Documents;
 with Books.Jobs;
@@ -61,6 +63,32 @@ begin
            and then Item ("b").Style.Size = 80.0, "scaled cascade");
    Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
    Assert (Item ("d").Style.Align = Center and then Item ("d").Style.Italic, "selectors");
+   --  Parsed chapters share one budget across every tab: a chapter is
+   --  charged while any copy of it is kept, and refused when others hold the
+   --  rest of the budget.
+   declare
+      use type Books.Limits.Size;
+      With_Chapter : constant Books.Limits.Size := Books.Budgets.Used (Books.Budgets.Documents);
+      Without : Books.Limits.Size;
+      Kept : Chapter := Doc;
+      Others_Tabs : Books.Budgets.Lease;
+   begin
+      Doc := (others => <>);
+      Assert (Books.Budgets.Used (Books.Budgets.Documents) = With_Chapter and then Length (Kept.Visible) > 0,
+              "copies share one charge");
+      Kept := (others => <>);
+      Without := Books.Budgets.Used (Books.Budgets.Documents);
+      Assert (Without < With_Chapter, "a chapter is charged while kept");
+      Assert (Books.Budgets.Reserve (Others_Tabs, Books.Budgets.Documents,
+                                     Books.Limits.Document_Cache - Without - (With_Chapter - Without) + 1),
+              "other tabs hold the rest");
+      Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
+      Assert (Status = Too_Large and then Length (Doc.Visible) = 0, "refused past the shared budget");
+      Books.Budgets.Release (Others_Tabs);
+      Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
+      Assert (Status = OK and then Books.Budgets.Used (Books.Budgets.Documents) = With_Chapter,
+              "loaded once the budget is free");
+   end;
    Assert (Item ("note").Kind = Footnote and then Item ("r").Reference.Fragment = "note"
            and then Item ("note").Language = "en" and then Item ("note").Style.Flow = RTL, "footnote");
    Assert (Anchor (Doc, "dup") = 0 and then Anchor (Doc, "absent") = 0, "ambiguous");

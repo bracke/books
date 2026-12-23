@@ -1,3 +1,4 @@
+with Books.Budgets;
 with Books.Embedded;
 with Ada.Containers.Vectors;
 with Ada.Containers.Ordered_Maps;
@@ -41,6 +42,9 @@ package Books.Documents is
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
       Scale : Float := 1.0;  --  Styles.Preferences.Scale it was styled at.
+      --  The chapter's share of Budgets.Documents, across every open tab:
+      --  its vectors at capacity, its text and the strings of its tree.
+      Reservation : Budgets.Lease;
    end record;
    --  Node.First and Limit are zero-based, half-open UTF-8 byte offsets in Visible.
    --  XML text nodes retain their uncollapsed source. Ambiguous IDs resolve to zero.

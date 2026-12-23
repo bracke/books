@@ -39,13 +39,16 @@ procedure Books_Tests is
          declare
             use Books.Budgets;
             Max : constant Size := (case Kind is
-              when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache);
+              when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache,
+              when Indexes => Index_Cache, when Documents => Document_Cache);
             A, B : Lease;
          begin
             Assert (Reserve (A, Kind, Max), "exact retained budget");
             B := A;
             Assert (not Reserve (A, Kind, 1) and then Used (Kind) = Max, "shared lease lifetime");
             Assert (Reserve (B, Kind, 1) and then Used (Kind) = 1, "replace retained charge");
+            Release (B);
+            Assert (Used (Kind) = 0, "release gives up the charge");
          end;
          Assert (Books.Budgets.Used (Kind) = 0, "last owner releases allocation");
       end loop;

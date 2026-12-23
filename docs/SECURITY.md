@@ -28,7 +28,11 @@ and XML events. Archive checks the entry count and directory byte limit before b
 the index. This bounds encoded metadata. Decoded strings and index records have additional
 allocation costs. Repeated hashing costs are outside the expanded-byte budget. Books.Budgets charges
 retained pixel data, embedded font atlases and glyph and line vector capacity against
-the process-wide Books.Limits pools of 128, 64 and 256 MiB respectively. Shared
+the process-wide Books.Limits pools of 128, 64 and 256 MiB respectively. It also charges
+every open book's ZIP index (see Index above) against a 64 MiB pool, and every parsed
+chapter against a 512 MiB pool: its tree and node vectors at capacity, its visible text,
+its anchors at 64 bytes each and the strings of its tree. These pools hold across all
+tabs, so a book or chapter past what other tabs leave is refused as too large. Shared
 leases return capacity when the last owner releases a resource. These limits exclude
 decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,
 metadata and other heap overhead. They do not establish an overall process memory limit.

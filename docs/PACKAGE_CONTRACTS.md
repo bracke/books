@@ -70,6 +70,7 @@
 - Books.Chooser.Browse lists one directory. Resolve interprets typed paths relative to
   the displayed folder. A failed listing clears prior entries.
 - Budgets.Reserve releases the old lease before attempting a new charge. Copies
-  share an atomic reference count. Images, chapter font sheets and layout vector
-  capacities are accounted independently. Reflow may fail with Too_Large while
+  share an atomic reference count. Images, chapter font sheets, layout vector
+  capacities, ZIP indexes and parsed chapters are accounted independently. Release gives
+  up a lease's share; Containers.Move hands the index's lease to the new owner. Reflow may fail with Too_Large while
   the previous layout is still displayed. Moving a flow must transfer its lease.

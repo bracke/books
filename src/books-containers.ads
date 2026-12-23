@@ -1,3 +1,4 @@
+private with Books.Budgets;
 private with Books.Handles;
 with Ada.Containers.Indefinite_Ordered_Maps;
 with Ada.Strings.Unbounded;
@@ -41,6 +42,8 @@ private
       Path : Ada.Strings.Unbounded.Unbounded_String;
       ID : Types.Publication_ID := [others => 0];
       Index : Maps.Map;
+      --  The index's share of Budgets.Indexes, across every open book.
+      Reservation : Budgets.Lease;
       Work : Limits.Size := 0;
       Valid : Boolean := False;
    end record;

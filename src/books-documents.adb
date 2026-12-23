@@ -1,4 +1,5 @@
 with Books.CSS;
+with Books.Limits;
 
 package body Books.Documents is
    use Books.Errors, Books.Styles;
@@ -392,8 +393,27 @@ package body Books.Documents is
          Load_Faces;
          if Status /= OK then
             Result := (others => <>);
+            return;
          end if;
       end if;
+      declare
+         use type Limits.Size;
+         Bytes : Limits.Size := Limits.Size (Result.Tree.Capacity) * (XML.Element'Size / 8)
+           + Limits.Size (Result.Info.Capacity) * (Node'Size / 8)
+           + Limits.Size (Length (Result.Visible)) + Limits.Size (Result.IDs.Length) * 64;
+      begin
+         for E of Result.Tree loop
+            Bytes := Bytes + Limits.Size (Length (E.Name) + Length (E.URI) + Length (E.Content))
+              + Limits.Size (E.Fields.Capacity) * (XML.Attribute'Size / 8);
+            for F of E.Fields loop
+               Bytes := Bytes + Limits.Size (Length (F.Name) + Length (F.URI) + Length (F.Value));
+            end loop;
+         end loop;
+         if not Budgets.Reserve (Result.Reservation, Budgets.Documents, Bytes) then
+            Result := (others => <>);
+            Status := Too_Large;
+         end if;
+      end;
    exception
       when Invalid =>
          Result := (others => <>);

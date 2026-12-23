@@ -3,7 +3,9 @@ with Archive.Archives.Errors;
 with Ada.Directories;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
+with Books.Budgets;
 with Books.Containers; use Books.Containers;
+with Books.Limits;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Books.Types;
@@ -67,6 +69,27 @@ begin
    Open (Fixtures.Wrong_Method, Unsupported_Method);
    Open (Fixtures.Many, Too_Large);
    Open (Fixtures.Long_Names, Too_Large);
+   --  Every open book's index shares one budget: a book is refused when
+   --  others hold the rest, and its share goes when it closes.
+   declare
+      use type Books.Limits.Size;
+      Without, With_Book : Books.Limits.Size;
+      Others_Books : Books.Budgets.Lease;
+   begin
+      Open (Book, "/dev/null", Stop, Status);
+      Without := Books.Budgets.Used (Books.Budgets.Indexes);
+      Open (Fixtures.Basic);
+      With_Book := Books.Budgets.Used (Books.Budgets.Indexes);
+      Assert (With_Book > Without, "an open book's index is charged");
+      Open (Book, "/dev/null", Stop, Status);
+      Assert (Books.Budgets.Used (Books.Budgets.Indexes) = Without, "closing releases it");
+      Assert (Books.Budgets.Reserve (Others_Books, Books.Budgets.Indexes,
+                                     Books.Limits.Index_Cache - With_Book + 1), "other books hold the rest");
+      Open (Fixtures.Basic, Too_Large);
+      Books.Budgets.Release (Others_Books);
+      Open (Fixtures.Basic);
+      Assert (Books.Budgets.Used (Books.Budgets.Indexes) = With_Book, "opened once the budget is free");
+   end;
    Open (Fixtures.Deflated_Mime, Invalid_Mimetype);
    Open (Fixtures.Long_Mime, Too_Large);
    Open (Fixtures.Basic);

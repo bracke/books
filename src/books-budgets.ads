@@ -3,12 +3,14 @@ private with System.Atomic_Counters;
 with Books.Limits;
 
 package Books.Budgets is
-   type Pool is (Images, Fonts, Layouts);
+   type Pool is (Images, Fonts, Layouts, Indexes, Documents);
    type Lease is private;
    --  Copies share a reservation until the last holder goes out of scope.
    --  Reserve releases any previous reservation in Value, even on failure.
    function Reserve (Value : in out Lease; Kind : Pool; Bytes : Limits.Size) return Boolean;
    function Used (Kind : Pool) return Limits.Size;
+   --  Give up Value's share of its reservation.
+   procedure Release (Value : in out Lease);
 private
    type Charge is record
       Count : System.Atomic_Counters.Atomic_Counter;

@@ -17,6 +17,8 @@ package body Books.Containers is
       Into.ID := From.ID;
       Into.Work := From.Work;
       Into.Index.Move (From.Index);
+      Into.Reservation := From.Reservation;
+      Budgets.Release (From.Reservation);
       Handles.Move (From.File, Into.File);
       Into.Valid := From.Valid;
       From.Valid := False;
@@ -207,6 +209,9 @@ package body Books.Containers is
             end;
          end loop;
       end;
+      if not Budgets.Reserve (Book.Reservation, Budgets.Indexes, Resident) then
+         return Too_Large;
+      end if;
       return (if Book.Index.Contains ("mimetype") then OK else Invalid_Mimetype);
    end Build_Index;
 
@@ -214,6 +219,7 @@ package body Books.Containers is
    begin
       Book.Valid := False;
       Book.Index.Clear;
+      Budgets.Release (Book.Reservation);
       Book.Work := 0;
       Handles.Close (Book.File);
       if Stop.Requested then
@@ -245,6 +251,7 @@ package body Books.Containers is
       if not Book.Valid then
          Handles.Close (Book.File);
          Book.Index.Clear;
+         Budgets.Release (Book.Reservation);
       end if;
    exception
       when Storage_Error =>
