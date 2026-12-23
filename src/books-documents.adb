@@ -564,9 +564,8 @@ package body Books.Documents is
                      N.First := Position;
                      if Load_Images and then Attempts < 16 and then Image_Bytes < 12 * 1024 * 1024 then
                         Attempts := Attempts + 1;
-                        if (for some M of P.Manifest => M.Path = N.Reference.Path and then
-                            (M.Media_Type = "image/png" or else M.Media_Type = "image/jpeg"
-                             or else M.Media_Type = "image/gif" or else M.Media_Type = "image/svg+xml"))
+                        if (for some M of P.Manifest =>
+                              M.Path = N.Reference.Path and then Publications.Is_Image (To_String (M.Media_Type)))
                         then
                            declare
                               Picture : Media.Picture;

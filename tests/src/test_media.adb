@@ -90,6 +90,26 @@ begin
            and then Font.Atlas_Width * (Font.Atlas_Height + Books.Embedded.Height) <= Guikit.Draw.Max_Atlas_Bytes,
            "combined atlas within the upload limit");
    Check (PNG, "image/png", True);
+   --  Every format Imagelib reads is drawn, the bytes deciding over the
+   --  declared type: 2x1 PNM, BMP and XPM images, and a PNG declared WebP.
+   declare
+      LF : constant Character := ASCII.LF;
+      NUL : constant Character := Character'Val (0);
+      function Byte (V : Natural) return Character is (Character'Val (V));
+      --  A 24-bit BMP: file header, BITMAPINFOHEADER, one row of two pixels padded to 8 bytes.
+      BMP : constant String := "BM" & Byte (62) & NUL & NUL & NUL & NUL & NUL & NUL & NUL & Byte (54) & NUL & NUL & NUL
+        & Byte (40) & NUL & NUL & NUL & Byte (2) & NUL & NUL & NUL & Byte (1) & NUL & NUL & NUL & Byte (1) & NUL
+        & Byte (24) & NUL & NUL & NUL & NUL & NUL & Byte (8) & NUL & NUL & NUL & Byte (16#13#) & Byte (16#0B#)
+        & NUL & NUL & Byte (16#13#) & Byte (16#0B#) & NUL & NUL & NUL & NUL & NUL & NUL & NUL & NUL & NUL & NUL
+        & Byte (255) & NUL & NUL & NUL & Byte (255) & NUL & NUL & NUL;
+   begin
+      Check ("P6" & LF & "2 1" & LF & "255" & LF & Byte (255) & NUL & NUL & NUL & Byte (255) & NUL,
+             "image/x-portable-pixmap", True, Small => True);
+      Check (BMP, "image/bmp", True, Small => True);
+      Check ("/* XPM */" & LF & "static char *x[] = {" & LF & """2 1 2 1"",""a c #FF0000"",""b c #0000FF"",""ab""};"
+             & LF, "image/x-xpixmap", True, Small => True);
+      Check (PNG, "image/webp", True);
+   end;
    --  An image in generated content is drawn like the book's own: resolved
    --  against the style sheet, and only inside the publication.
    declare

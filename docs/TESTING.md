@@ -137,7 +137,8 @@ returned 126. The measurements above were taken after check_all completed.
 - Test_Search counts the repeated linear occurrences, jumps to both pages and
   invalidates the count on resize. The command smoke checks numeric entry and retry.
 - Test_Media generates tiny grayscale JPEG and indexed GIF images in Ada in addition
-  to PNG and SVG. Test_Reader checks paragraph placement and Test_Media checks
+  to PNG and SVG, and PNM, BMP and XPM images and a PNG declared as WebP, whose bytes
+  decide the format. Test_Reader checks paragraph placement and Test_Media checks
   partial and complete image scrolling.
 - The command smoke opens the menu, assigns and removes a shortcut, checks the
   language toggle and invokes a command by pointer. It uses a temporary configuration.

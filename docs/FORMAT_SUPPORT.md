@@ -19,7 +19,7 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
 ## Reading support
 
 - XHTML mixed content, headings, paragraphs, links, notes, preformatted text, lists and
-  simple tables contribute logical text. Left-to-right rows use a grid of equal columns when their cells fit: colspan widens a cell over several columns and rowspan keeps its column taken in the rows below, whose cells move past it. Rows that do not fit wrap as text. Local PNG, JPEG, GIF and SVG use Imagelib with alt fallback.
+  simple tables contribute logical text. Left-to-right rows use a grid of equal columns when their cells fit: colspan widens a cell over several columns and rowspan keeps its column taken in the rows below, whose cells move past it. Rows that do not fit wrap as text. Local images of any image/* media type are decoded by Imagelib, whose detection of the bytes decides the format: PNG, JPEG, GIF, WebP and SVG (EPUB's core image types) and TIFF, BMP, ICO, PNM and XPM. Bytes Imagelib does not recognize, or cannot decode, fall back to the alt text.
 - A bounded subset of embedded, linked and inline CSS controls sizes, line spacing,
   alignment, margins, indentation, whitespace, page breaks and decorations. The first named family can use a local
   TTF, OTF, WOFF or WOFF2 face, unpacked through Shaping.Web_Fonts to at most 16 MiB; one that cannot be unpacked

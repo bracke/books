@@ -30,7 +30,8 @@ package body Books.Media is
       for I in Raw'Range loop
          Raw (I) := Character'Pos (Element (Data.Data, Positive (I)));
       end loop;
-      if Imagelib.Detect (Raw.all) not in Imagelib.PNG | Imagelib.JPEG | Imagelib.GIF | Imagelib.SVG then
+      --  The bytes decide the format, whatever the manifest declares.
+      if Imagelib.Detect (Raw.all) = Imagelib.Unknown then
          Free (Raw);
          Status := Unsupported_Content;
          return;

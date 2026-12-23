@@ -44,7 +44,8 @@ space. Bidi layout rejects a line exceeding 8192 bytes. The desktop holds up to 
 tabs and queues 128 events. An overflowing input batch is discarded, the prompt is cancelled and a warning is shown. Global memory use and input
 responsiveness on large or hostile books still require qualification.
 
-Books.Media accepts PNG, JPEG, GIF and SVG bytes from local manifest entries. It caps
+Books.Media accepts any image bytes Imagelib detects (PNG, JPEG, GIF, WebP, SVG, TIFF,
+BMP, ICO, PNM and XPM) from local manifest entries with an image/* media type. It caps
 input at 8 MiB, source dimensions at 16,384 per side and area at 8,388,608 pixels.
 The output has a 768 pixel side limit. Chapter loading stops requesting images after
 16 attempts or after reaching 12 MiB of decoded buffers. The last buffer may cross

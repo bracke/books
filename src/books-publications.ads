@@ -36,6 +36,12 @@ package Books.Publications is
       UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
    end record;
 
+   --  Whether a manifest media type names an image: Books decodes whatever
+   --  image its bytes hold that Imagelib reads (PNG, JPEG, GIF, WebP, SVG,
+   --  TIFF, BMP, ICO, PNM and XPM).
+   function Is_Image (Media_Type : String) return Boolean is
+     (Media_Type'Length > 6 and then Media_Type (Media_Type'First .. Media_Type'First + 5) = "image/");
+
    --  Whether a manifest media type names a font face Books may load.
    function Is_Font (Media_Type : String) return Boolean is
      (Media_Type in "font/ttf" | "font/otf" | "font/sfnt" | "application/vnd.ms-opentype" | "application/font-sfnt"

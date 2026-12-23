@@ -150,7 +150,7 @@ package body Books.Publications is
          then
             raise Invalid;
          elsif not Containers.Contains (Book, To_String (Target.Path)) then
-            if not Allow_Missing_Images or else Media not in "image/png" | "image/jpeg" | "image/gif" | "image/svg+xml"
+            if not Allow_Missing_Images or else not Is_Image (Media)
               or else XML.Token (Props, "nav")
             then
                raise Invalid;
