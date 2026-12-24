@@ -43,6 +43,25 @@ The unmodified DejaVu Sans test font SHA-256 is
   It attempts presentation and exits. A successful present still needs visual checks
   for readable content, resizing, event handling and screen-reader access.
 
+## Damaged and hostile books
+
+Test_Damaged makes its corpus rather than shipping one. It takes two sample books, a
+stored one with a style sheet and two chapters, and a deflated one with data descriptors.
+Every truncation of each is read, and every byte of each is overwritten three ways: zero,
+0xFF, and its lowest bit flipped. Seventeen hostile books are added:
+- deep nesting, a 1 MiB attribute and a 1 MiB word, 100,000 empty elements;
+- entity expansion through an internal subset, and an undefined entity;
+- absurd CSS numbers, a style sheet importing itself, 10,000 nested blocks and a
+  200,000-part selector;
+- a 2,000-item spine of one chapter, 5,000 nested contents lists;
+- links and images that point outside the book, a drawing a billion pixels wide;
+- a chapter of only markup, and binary in place of the package.
+
+Each is opened and read through to its last chapter. None may raise or take 10 s, and
+its outcome must have a translated diagnostic. No truncated book may open. The run
+reads 13,300 books: 2,171 open, 5,509 fail as ZIP errors, 5,529 as integrity errors, 87
+at a limit and 4 as XML errors. The slowest took 0.077 s.
+
 ## Local corpus
 
 The following TeX Live 2024 files were read in place under texmf-dist/doc. Each

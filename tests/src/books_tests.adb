@@ -1,6 +1,7 @@
 with Ada.Text_IO;
 with Ada.Streams.Stream_IO;
 with Test_Media;
+with Test_Damaged;
 with Test_Storage;
 with Test_Search;
 with Test_Reader;
@@ -200,6 +201,12 @@ procedure Books_Tests is
       Test_Media;
    end Media;
 
+   procedure Damaged (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Damaged;
+   end Damaged;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       S : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
    begin
@@ -214,6 +221,7 @@ procedure Books_Tests is
       S.Add_Test (Caller.Create ("normalized primary spine search", Search'Access));
       S.Add_Test (Caller.Create ("reading state and annotations", Storage'Access));
       S.Add_Test (Caller.Create ("image aspect and fallbacks", Media'Access));
+      S.Add_Test (Caller.Create ("damaged and hostile books", Damaged'Access));
       return S;
    end Suite;
 
