@@ -274,6 +274,16 @@ It then completed 10,000 open and resize cycles. All three resource pools return
 to zero after each cycle. File descriptor and task counts stayed at six and three.
 Elapsed time was 81.14 seconds and peak RSS was 23,316 KiB.
 
+Longer runs of the same tool, on 2026-12-24, under `prlimit --nofile=32`:
+
+| Cycles | Verified | Invalidated | Wall time | Peak RSS | Descriptors, tasks after |
+|---|---|---|---|---|---|
+| 300,000 | 33,889 | 266,111 | 12:41 | 44,404 KiB | 6, 3 |
+| 1,500,000 | 68,673 | 1,431,327 | 58:05 | 43,568 KiB | 6, 3 |
+
+Peak memory did not grow with the number of cycles, and every pool, descriptor
+and task count was back where it started after each cycle.
+
 Ten child writers were terminated when a temporary file appeared. In each trial
 the parent reacquired the lock, verified a complete old or new generation and
 saved again. This exercises process interruption. Power loss remains untested; a
