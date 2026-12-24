@@ -21,8 +21,14 @@ SHA-256, which is then the size and time a read relies on. A path change to diff
 bytes, a non-regular file or disappearance invalidates the source. An in-place write
 that keeps both the size and the modification time is not hashed for; each entry read
 is still checked against the CRC-32 and size of the index read at open, so a changed
-entry fails as corrupt and is not used. Books reads the file in place: this is not an
-atomic snapshot of the file's bytes.
+entry fails as corrupt and is not used. That check applies only to a book read from its
+file. Normally Books keeps the bytes it hashed at open as a snapshot: in memory, up to
+256 MiB (Limits.Max_Snapshot) within a 1 GiB pool across tabs, else in a private copy
+(mode 600) under the cache folder's books/snapshots, written in the same pass as the
+hash, removed at once where an open file can be removed (POSIX) and when the book closes
+elsewhere. The book's own descriptor is then closed, and it is read from the snapshot, so
+a later change to the file cannot reach it. Where no copy can be made, the disk full
+for instance, the partial copy is removed and the book read from its file as above.
 
 | Budget | Enforcement |
 |---|---|
@@ -43,8 +49,8 @@ every open book's ZIP index (see Index above) against a 64 MiB pool, and every p
 chapter against a 512 MiB pool: its tree and node vectors at capacity, its visible text,
 its anchors at 64 bytes each and the strings of its tree. A book that is the one EPUB inside
 another ZIP is read into memory whole, at most 128 MiB (Limits.Max_Inner_Book), and charged
-against a 256 MiB pool while it is open; the outer file stays open and is still checked for
-changes before each read. These pools hold across all
+against a 256 MiB pool while it is open; it is then the book's snapshot, and the outer file
+is closed. These pools hold across all
 tabs, so a book or chapter past what other tabs leave is refused as too large. Shared
 leases return capacity when the last owner releases a resource. These limits exclude
 decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,

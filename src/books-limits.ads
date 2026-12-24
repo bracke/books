@@ -21,6 +21,10 @@ package Books.Limits with Pure, SPARK_Mode is
    --  A book given as the one EPUB inside another ZIP is read into memory
    --  whole: at most this much, and Inner_Cache across all open tabs.
    Max_Inner_Book : constant Size := 128 * MiB;
+   --  A book is read into memory whole when it opens, its snapshot: at most
+   --  this much, and Snapshot_Cache across all open tabs. A larger book, or
+   --  one past the budget, is read from its file, checked at each read.
+   Max_Snapshot : constant Size := 256 * MiB;
    Max_Expanded : constant Size := 4_096 * MiB;
    Max_Work : constant Size := 512 * MiB;
    Max_Document : constant Size := 16 * MiB;
@@ -41,6 +45,7 @@ package Books.Limits with Pure, SPARK_Mode is
    Index_Cache : constant Size := 64 * MiB;
    Document_Cache : constant Size := 512 * MiB;
    Inner_Cache : constant Size := 256 * MiB;
+   Snapshot_Cache : constant Size := 1_024 * MiB;
    --  The whole process's data (the host's data-size limit: its heap, task
    --  stacks and private mappings), past which an allocation fails as
    --  Storage_Error and the work needing it is refused, rather than the host

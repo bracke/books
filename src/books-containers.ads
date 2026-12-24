@@ -30,6 +30,15 @@ package Books.Containers is
    --  Transfer the descriptor, index and cumulative work budget at a task handoff.
    procedure Move (From, Into : in out Source);
    function Fingerprint (Book : Source) return Types.Publication_ID with Pre => Ready (Book);
+   --  Whether the book is read from the snapshot taken when it opened, not
+   --  its file: then the file can change, be replaced or go while it is open.
+   function Held (Book : Source) return Boolean;
+   --  Where snapshots too large for memory are written: by default the
+   --  host's cache folder (Hostkit.Fs.Cache_Directory) under books/snapshots.
+   --  Each is a private copy, removed once it is open where the host allows,
+   --  else when the book closes; with none to be made, the book is read from
+   --  its file. For tests.
+   procedure Set_Snapshot_Folder (Path : String);
    function Contains (Book : Source; Name : String) return Boolean;
 
    --  Mark an entry as encrypted by DRM: a read of it is DRM_Protected from
@@ -61,8 +70,9 @@ private
       Index : Maps.Map;
       --  The index's share of Budgets.Indexes, across every open book.
       Reservation : Budgets.Lease;
-      --  The memory of a book that is the one EPUB inside the file.
-      Inner : Budgets.Lease;
+      --  The memory of a book that is the one EPUB inside the file, and of
+      --  the file's snapshot (Limits.Max_Snapshot).
+      Inner, Snapshot : Budgets.Lease;
       Work : Limits.Size := 0;
       Valid : Boolean := False;
    end record;

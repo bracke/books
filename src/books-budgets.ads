@@ -3,7 +3,7 @@ private with System.Atomic_Counters;
 with Books.Limits;
 
 package Books.Budgets is
-   type Pool is (Images, Fonts, Layouts, Indexes, Documents, Inner_Books);
+   type Pool is (Images, Fonts, Layouts, Indexes, Documents, Inner_Books, Snapshots);
    type Lease is private;
    --  Copies share a reservation until the last holder goes out of scope.
    --  Reserve releases any previous reservation in Value, even on failure.

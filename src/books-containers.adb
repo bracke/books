@@ -1,5 +1,7 @@
 with Ada.Characters.Handling;
 with Ada.Streams;
+with GNAT.OS_Lib;
+with Hostkit.Regular_Files;
 with Hostkit.Fs;
 with Ada.Strings.Fixed;
 with Books.URIs;
@@ -22,8 +24,10 @@ package body Books.Containers is
       Into.Reservation := From.Reservation;
       Budgets.Release (From.Reservation);
       Into.Inner := From.Inner;
+      Into.Snapshot := From.Snapshot;
       Into.Seen := From.Seen;
       Budgets.Release (From.Inner);
+      Budgets.Release (From.Snapshot);
       Handles.Move (From.File, Into.File);
       Into.Valid := From.Valid;
       From.Valid := False;
@@ -38,13 +42,66 @@ package body Books.Containers is
 
    function Ready (Book : Source) return Boolean is (Book.Valid);
    function Fingerprint (Book : Source) return Types.Publication_ID is (Book.ID);
+   function Held (Book : Source) return Boolean is (Handles.Is_Private (Book.File));
+
+   --  Remove a file where it can be: one that is not is left for later.
+   procedure Remove (Path : String) is
+      Gone : constant Boolean := Hostkit.Fs.Delete_File (Path);
+      pragma Unreferenced (Gone);
+   begin
+      null;
+   end Remove;
+
+   Folder : Unbounded_String;
+   procedure Set_Snapshot_Folder (Path : String) is
+   begin
+      Folder := To_Unbounded_String (Path);
+   end Set_Snapshot_Folder;
+
+   --  A new private file for a snapshot, open for writing, and its path; an
+   --  invalid descriptor where none can be made.
+   procedure New_Snapshot (Path : out Unbounded_String; Sink : out GNAT.OS_Lib.File_Descriptor) is
+      use type GNAT.OS_Lib.File_Descriptor;
+      Cache : constant String := Hostkit.Fs.Cache_Directory;
+      Where : constant String :=
+        (if Folder /= Null_Unbounded_String then To_String (Folder)
+         elsif Cache = "" then ""
+         else Ada.Directories.Compose (Ada.Directories.Compose (Cache, "books"), "snapshots"));
+   begin
+      Sink := GNAT.OS_Lib.Invalid_FD;
+      Path := Null_Unbounded_String;
+      if Where = "" or else not (Ada.Directories.Exists (Where) or else Hostkit.Fs.Create_Path (Where)) then
+         return;
+      end if;
+      for N in 1 .. 64 loop
+         declare
+            Number : constant String := Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left);
+            Name : constant String := Ada.Directories.Compose (Where, "snapshot-" & Number & ".epub");
+         begin
+            Sink := Hostkit.Regular_Files.Create_New (Name, 8#600#);
+            if Sink /= GNAT.OS_Lib.Invalid_FD then
+               Path := To_Unbounded_String (Name);
+               return;
+            end if;
+         end;
+      end loop;
+   exception
+      when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+         Sink := GNAT.OS_Lib.Invalid_FD;
+         Path := Null_Unbounded_String;
+   end New_Snapshot;
    function Contains (Book : Source; Name : String) return Boolean is
      (Book.Valid and then Book.Index.Contains (Name));
 
    --  The SHA-256 of the whole open file, read through its handle.
+   --  The SHA-256 of the file's bytes, which Copy, where given, is set to,
+   --  and Sink, where valid, written with: Sunk tells whether all of them.
    function Digest
-     (File : in out Handles.Handle; Stop : Jobs.Cancellation; ID : out Types.Publication_ID) return Code
+     (File : in out Handles.Handle; Stop : Jobs.Cancellation; ID : out Types.Publication_ID;
+      Copy : access Unbounded_String := null; Sink : GNAT.OS_Lib.File_Descriptor := GNAT.OS_Lib.Invalid_FD;
+      Sunk : access Boolean := null) return Code
    is
+      use type GNAT.OS_Lib.File_Descriptor;
       package Hash renames CryptoLib.Hashes;
       Context : Hash.SHA256_Context;
       Chunk : Zlib.Byte_Array (1 .. 65_536);
@@ -72,6 +129,14 @@ package body Books.Containers is
             end if;
             Hash.Update (Context, Ada.Streams.Stream_Element_Array'
               [for B of Part => Ada.Streams.Stream_Element (B)]);
+            if Copy /= null then
+               Append (Copy.all, String'[for B of Part => Character'Val (B)]);
+            end if;
+            if Sink /= GNAT.OS_Lib.Invalid_FD and then Sunk /= null and then Sunk.all
+              and then GNAT.OS_Lib.Write (Sink, Part'Address, Part'Length) /= Part'Length
+            then
+               Sunk.all := False;
+            end if;
             Offset := Offset + Part'Length;
          end;
       end loop;
@@ -101,6 +166,9 @@ package body Books.Containers is
    begin
       if Stop.Requested then
          return Stopped;
+      elsif Handles.Is_Private (Book.File) then
+         --  Read from its snapshot: what the file holds now is not asked.
+         return OK;
       elsif Now.Known and then Book.Seen.Known and then Now.Size = Book.Seen.Size and then Now.Time = Book.Seen.Time
       then
          return OK;
@@ -318,6 +386,8 @@ package body Books.Containers is
             return Too_Large;
          end if;
          Handles.Hold (Book.File, Inner.Data);
+         --  The outer file's snapshot, if it had one, is gone with it.
+         Budgets.Release (Book.Snapshot);
       end;
       Book.Index.Clear;
       Budgets.Release (Book.Reservation);
@@ -331,6 +401,7 @@ package body Books.Containers is
       Book.Locked.Clear;
       Budgets.Release (Book.Reservation);
       Budgets.Release (Book.Inner);
+      Budgets.Release (Book.Snapshot);
       Book.Work := 0;
       Handles.Close (Book.File);
       if Stop.Requested then
@@ -339,7 +410,37 @@ package body Books.Containers is
          Status := Read_Error;
       else
          Book.Seen := Stamp_Of (Path);
-         Status := Digest (Book.File, Stop, Book.ID);
+         declare
+            Length : constant Size := Size (Book.File.Size);
+            Bytes : aliased Unbounded_String;
+         begin
+            if Length <= Max_Snapshot and then Budgets.Reserve (Book.Snapshot, Budgets.Snapshots, Length) then
+               --  Its snapshot, read as it is hashed: the bytes the fingerprint names.
+               Status := Digest (Book.File, Stop, Book.ID, Bytes'Access);
+               if Status = OK then
+                  Handles.Hold (Book.File, Bytes);
+               end if;
+            else
+               --  Too large for memory: a private copy on disk, written as it
+               --  is hashed; without one, the file itself.
+               Budgets.Release (Book.Snapshot);
+               declare
+                  use type GNAT.OS_Lib.File_Descriptor;
+                  Copy : Unbounded_String;
+                  Sink : GNAT.OS_Lib.File_Descriptor;
+                  Whole : aliased Boolean := True;
+               begin
+                  New_Snapshot (Copy, Sink);
+                  Status := Digest (Book.File, Stop, Book.ID, Sink => Sink, Sunk => Whole'Access);
+                  if Sink /= GNAT.OS_Lib.Invalid_FD then
+                     GNAT.OS_Lib.Close (Sink);
+                     if not (Status = OK and then Whole and then Handles.Adopt (Book.File, To_String (Copy))) then
+                        Remove (To_String (Copy));
+                     end if;
+                  end if;
+               end;
+            end if;
+         end;
          --  Changed while it was hashed: hashed again at the first read.
          if Stamp_Of (Path) /= Book.Seen then
             Book.Seen := (others => <>);
@@ -372,6 +473,7 @@ package body Books.Containers is
          Book.Index.Clear;
          Budgets.Release (Book.Reservation);
          Budgets.Release (Book.Inner);
+         Budgets.Release (Book.Snapshot);
       end if;
    exception
       when Storage_Error =>

@@ -253,8 +253,13 @@ to save once the filler is removed. Power loss is not tested.
 
 The limit suite reserves the full capacity of each pool, copies the lease, checks
 that a one-byte additional request fails, releases the last owner and checks the
-total. The container suite replaces a publication with a named pipe and requires
-Source_Changed on read and Read_Error on open. It also checks a device, directory
+total. The container suite rewrites and removes an open book and requires it to read as
+it was, from its snapshot in memory and, with that pool taken, from its private copy,
+whose mode it reads on Linux. It then cuts the process's file size limit to 100 bytes,
+so the copy's first write comes up short, and requires the book to open from its file
+with no copy left. With no copy possible either, it replaces a publication with a named
+pipe and requires Source_Changed on read and Read_Error on open. Tests keep their copies
+in tests/obj/snapshots-new, not the user's cache folder. It also checks a device, directory
 and a path containing a NUL byte.
 
 ## Source replacement and interrupted writers

@@ -4,7 +4,8 @@ package body Books.Budgets is
    use Books.Limits;
    type Amounts is array (Pool) of Size;
    Caps : constant Amounts := [Images => Image_Cache, Fonts => Font_Cache, Layouts => Layout_Cache,
-                               Indexes => Index_Cache, Documents => Document_Cache, Inner_Books => Inner_Cache];
+                               Indexes => Index_Cache, Documents => Document_Cache, Inner_Books => Inner_Cache,
+                               Snapshots => Snapshot_Cache];
    procedure Free is new Ada.Unchecked_Deallocation (Charge, Reference);
    protected Totals is
       procedure Claim (Kind : Pool; Bytes : Size; Success : out Boolean);

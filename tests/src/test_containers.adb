@@ -14,15 +14,18 @@ with Ada.Strings.Fixed;
 with Hostkit.Fs;
 with Hostkit.Metadata;
 with Hostkit.Host;
+with Hostkit.Limits;
 
 procedure Test_Containers is
    use type Books.Types.Publication_ID;
    use type Hostkit.Host.Kind;
+   use type Books.Limits.Size;
    Name : constant String := "obj/books-generated.epub";
    Book : Source;
    Stop : Books.Jobs.Cancellation;
    Status : Code;
    ID : Books.Types.Publication_ID;
+   Full : Books.Budgets.Lease;
    procedure Open (Kind : Fixtures.Variant; Expected : Code := OK) is
    begin
       Fixtures.Write (Name, Fixtures.Build (Kind));
@@ -68,6 +71,7 @@ begin
    Open (Fixtures.Encrypted, Encrypted);
    Open (Fixtures.Oversized, Too_Large);
    Open (Fixtures.Bad_Mime, Invalid_Mimetype);
+   Assert (Books.Budgets.Used (Books.Budgets.Snapshots) = 0, "a book refused gives its snapshot back");
    Assert (Read (Book, "x", Stop).Status = Source_Changed, "invalidated");
    Open (Fixtures.No_Container, Missing);
    Open (Fixtures.Wrong_Method, Unsupported_Method);
@@ -84,7 +88,6 @@ begin
    --  A ZIP holding one EPUB, beside a note: that EPUB, read into memory and
    --  charged to its budget; with two, or with a non-EPUB alone, none.
    declare
-      use type Books.Limits.Size;
       Before : constant Books.Limits.Size := Books.Budgets.Used (Books.Budgets.Inner_Books);
       Inner : constant String := Fixtures.Build;
    begin
@@ -92,7 +95,8 @@ begin
       Open (Book, Name, Stop, Status);
       Assert (Status = OK and then Contains (Book, "book.opf") and then not Contains (Book, "readme.txt")
               and then Read (Book, "one.xhtml", Stop).Data = Fixtures.Chapter, "the EPUB inside a ZIP" & Status'Image);
-      Assert (Books.Budgets.Used (Books.Budgets.Inner_Books) = Before + Inner'Length, "its memory charged");
+      Assert (Books.Budgets.Used (Books.Budgets.Inner_Books) = Before + Inner'Length
+              and then Books.Budgets.Used (Books.Budgets.Snapshots) = 0, "its memory charged, the outer file's not");
       Fixtures.Write (Name, Inner);
       Open (Book, Name, Stop, Status);
       Assert (Status = OK and then Books.Budgets.Used (Books.Budgets.Inner_Books) = Before,
@@ -123,7 +127,6 @@ begin
    --  Every open book's index shares one budget: a book is refused when
    --  others hold the rest, and its share goes when it closes.
    declare
-      use type Books.Limits.Size;
       Without, With_Book : Books.Limits.Size;
       Others_Books : Books.Budgets.Lease;
    begin
@@ -143,8 +146,154 @@ begin
    end;
    Open (Fixtures.Deflated_Mime, Invalid_Mimetype);
    Open (Fixtures.Long_Mime, Too_Large);
+   --  A book opened is read from its snapshot: changed, replaced or removed
+   --  while it is open, it still reads as it was.
    Open (Fixtures.Basic);
    ID := Fingerprint (Book);
+   declare
+      First : constant Resource := Read (Book, "one.xhtml", Stop);
+   begin
+      --  Where the host lists them, its descriptor is closed once it is held.
+      if Ada.Directories.Exists ("/proc/self/fd") then
+         declare
+            function Count return Natural is
+               Result : Natural := 0;
+               procedure Visit (Item : Ada.Directories.Directory_Entry_Type) is
+                  pragma Unreferenced (Item);
+               begin
+                  Result := Result + 1;
+               end Visit;
+            begin
+               Ada.Directories.Search ("/proc/self/fd", "", [others => True], Visit'Access);
+               return Result;
+            end Count;
+            Open_Now : constant Natural := Count;
+            Other : Source;
+            Other_Status : Code;
+         begin
+            Open (Other, Name, Stop, Other_Status);
+            Assert (Other_Status = OK and then Count = Open_Now, "no descriptor kept for a held book");
+         end;
+      end if;
+      Assert (Held (Book) and then First.Status = OK
+              and then Books.Budgets.Used (Books.Budgets.Snapshots)
+                       = Books.Limits.Size (Ada.Directories.Size (Name)), "held, its snapshot charged");
+      Fixtures.Write (Name, Fixtures.Build (Fixtures.Bad_CRC));
+      Assert (Read (Book, "one.xhtml", Stop) = First and then Ready (Book), "changed: read as it was");
+      Ada.Directories.Delete_File (Name);
+      Assert (Read (Book, "one.xhtml", Stop) = First and then Fingerprint (Book) = ID, "removed: read as it was");
+      Open (Book, "/dev/null", Stop, Status);
+      Assert (Books.Budgets.Used (Books.Budgets.Snapshots) = 0, "closing releases the snapshot");
+   end;
+   --  One past the snapshots' budget is copied to a private file, which is
+   --  removed at once where the host allows; it too reads as it was.
+   Assert (Books.Budgets.Reserve (Full, Books.Budgets.Snapshots, Books.Limits.Snapshot_Cache), "budget taken");
+   declare
+      --  A folder not there yet, which a snapshot makes.
+      Folder : constant String := Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots-new");
+      --  The descriptors open now, as "|name|..." where the host lists them.
+      function Descriptors return String is
+         Result : Unbounded_String := To_Unbounded_String ("|");
+         procedure Visit (Item : Ada.Directories.Directory_Entry_Type) is
+         begin
+            Append (Result, Ada.Directories.Simple_Name (Item) & "|");
+         end Visit;
+      begin
+         if Ada.Directories.Exists ("/proc/self/fd") then
+            Ada.Directories.Search ("/proc/self/fd", "", [others => True], Visit'Access);
+         end if;
+         return To_String (Result);
+      end Descriptors;
+      function Left return Natural is
+         Result : Natural := 0;
+         procedure Visit (Item : Ada.Directories.Directory_Entry_Type) is
+            pragma Unreferenced (Item);
+         begin
+            Result := Result + 1;
+         end Visit;
+      begin
+         Ada.Directories.Search (Folder, "snapshot-*", [Ada.Directories.Ordinary_File => True, others => False],
+                                 Visit'Access);
+         return Result;
+      end Left;
+      Before : Unbounded_String;
+   begin
+      if Ada.Directories.Exists (Folder) then
+         Ada.Directories.Delete_Tree (Folder);
+      end if;
+      Set_Snapshot_Folder (Folder);
+      Fixtures.Write (Name, Fixtures.Build);
+      Before := To_Unbounded_String (Descriptors);
+      Open (Book, Name, Stop, Status);
+      declare
+         First : constant Resource := Read (Book, "one.xhtml", Stop);
+         Now : constant String := Descriptors;
+         Start : Positive := Now'First + 1;
+         Mode_Read : Boolean := False;
+         Other : Source;
+      begin
+         Assert (Status = OK and then Held (Book) and then First.Status = OK and then ID = Fingerprint (Book)
+                 and then Books.Budgets.Used (Books.Budgets.Snapshots) = Books.Limits.Snapshot_Cache
+                 and then Ada.Directories.Exists (Folder), "past the budget, a private copy in a folder made for it");
+         Assert (Hostkit.Host.Current = Hostkit.Host.Windows or else Left = 0, "the copy removed at once");
+         --  Its one new descriptor, the copy removed or not, is the owner's
+         --  alone.
+         for I in Now'First + 1 .. Now'Last loop
+            if Now (I) = '|' then
+               if Index (Before, "|" & Now (Start .. I - 1) & "|") = 0 then
+                  declare
+                     Available : Boolean;
+                     Bits : constant Natural :=
+                       Hostkit.Metadata.File_Permission_Bits ("/proc/self/fd/" & Now (Start .. I - 1), Available);
+                  begin
+                     if Available and then not Mode_Read then
+                        Assert (Bits = 8#600#, "the copy is private" & Bits'Image);
+                        Mode_Read := True;
+                     end if;
+                  end;
+               end if;
+               Start := I + 1;
+            end if;
+         end loop;
+         Assert (Mode_Read or else not Ada.Directories.Exists ("/proc/self/fd"), "the copy's descriptor found");
+         Fixtures.Write (Name, Fixtures.Build (Fixtures.Bad_CRC));
+         Assert (Read (Book, "one.xhtml", Stop) = First, "changed: the copy read as it was");
+         Move (From => Book, Into => Other);
+         Assert (Held (Other) and then Read (Other, "one.xhtml", Stop) = First, "moved: still the copy");
+         Move (From => Other, Into => Book);
+         Open (Book, "/dev/null", Stop, Status);
+         Assert (Left = 0, "no copy left once closed");
+      end;
+      --  The disk full while the copy is written (here, the largest file
+      --  this process may write cut to 100 bytes, where the host has such a
+      --  limit): what was written is removed, and the book read from its
+      --  file.
+      declare
+         use Hostkit.Limits;
+         Was : Amount;
+      begin
+         Fixtures.Write (Name, Fixtures.Build);
+         if Limit (File_Size, Soft, Was) and then Set_Limit (File_Size, Soft, 100) then
+            begin
+               Open (Book, Name, Stop, Status);
+            exception
+               when others =>
+                  Assert (Set_Limit (File_Size, Soft, Was), "limit restored");
+                  raise;
+            end;
+            Assert (Set_Limit (File_Size, Soft, Was), "limit restored");
+            Assert (Status = OK and then not Held (Book) and then Left = 0
+                    and then Read (Book, "one.xhtml", Stop).Data = Fixtures.Chapter,
+                    "disk full: read from its file, no copy left");
+         end if;
+      end;
+      Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
+   end;
+   --  Where no copy can be made either, it is read from its file, checked
+   --  at each read.
+   Set_Snapshot_Folder ("/dev/null/snapshots");
+   Open (Fixtures.Basic);
+   Assert (not Held (Book) and then ID = Fingerprint (Book), "no copy: read from the file");
    Fixtures.Write (Name, Fixtures.Build (Fixtures.Bad_CRC));
    Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed and then not Ready (Book), "changed");
    Open (Fixtures.Basic);
@@ -186,6 +335,8 @@ begin
       Open (Book, Name, Stop, Status);
       Assert (Status = Read_Error and then Hostkit.Fs.Delete_File (Name), "pipe rejected on open");
    end if;
+   Books.Budgets.Release (Full);
+   Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
    Open (Fixtures.Basic);
    Open (Book, Name & ASCII.NUL & ".other", Stop, Status);
    Assert (Status = Read_Error, "no truncated path");

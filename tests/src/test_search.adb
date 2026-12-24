@@ -1,3 +1,5 @@
+with Books.Limits;
+with Books.Budgets;
 with Test_CFI;
 with Books.Locations;
 with Books.Styles;
@@ -90,14 +92,16 @@ begin
          S.Pending := Books.Reader.Turn;
          S.Destination := (1, 0);
          Books.Reader.Start_Work (S, Turned);
-         Assert (Books.Containers.Read (Turned.Book, "one.xhtml", Fresh).Status = DRM_Protected,
-                 "locked in the worker");
+         Assert (Books.Containers.Read (Turned.Book, "one.xhtml", Fresh).Status = DRM_Protected
+                 and then Books.Containers.Held (Turned.Book), "locked and held in the worker");
          Books.Reader.Process (Turned, Font);
          Books.Reader.Collect (S, Turned);
          Assert (S.Doc.Occurrence = 1 and then S.Doc.Locked
                  and then To_String (S.Doc.Visible) = "Gesperrt (Adobe ADEPT)"
                  and then Books.Containers.Read (S.Book, "one.xhtml", Fresh).Status = DRM_Protected,
                  "a background turn to a locked chapter " & To_String (S.Doc.Visible));
+         Assert (Books.Limits."=" (Books.Budgets.Used (Books.Budgets.Snapshots),
+                                  Books.Limits.Size (Ada.Directories.Size (File))), "its snapshot still charged");
       end;
       S.Locked_Text := To_Unbounded_String (Books.Documents.Default_Locked_Text);
    end;
@@ -446,6 +450,7 @@ begin
       Assert (S.Doc.Occurrence = 3 and then S.Page = 1 and then S.Completed.Last_Index = 1, "deferred drag turn");
    end;
    Ada.Directories.Delete_File (File);
-   Assert (not Books.Reader.Find (S, Font, "missing") and then S.Notice = Source_Changed, "interrupted scan");
+   Assert (not Books.Reader.Find (S, Font, "missing") and then S.Notice /= Source_Changed
+           and then Books.Reader.Find (S, Font, "one"), "the removed book searched from its snapshot");
    Test_CFI (Font);
 end Test_Search;

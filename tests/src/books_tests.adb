@@ -18,6 +18,7 @@ with Books.Errors; use Books.Errors;
 with Books.Types; use Books.Types;
 with Ada.Command_Line;
 with Ada.Directories;
+with Books.Containers;
 with Hostkit.Fs;
 with Books.Files;
 with Books.Budgets;
@@ -47,7 +48,8 @@ procedure Books_Tests is
             use Books.Budgets;
             Max : constant Size := (case Kind is
               when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache,
-              when Indexes => Index_Cache, when Documents => Document_Cache, when Inner_Books => Inner_Cache);
+              when Indexes => Index_Cache, when Documents => Document_Cache, when Inner_Books => Inner_Cache,
+              when Snapshots => Snapshot_Cache);
             A, B : Lease;
          begin
             Assert (Reserve (A, Kind, Max), "exact retained budget");
@@ -245,6 +247,9 @@ procedure Books_Tests is
    function Run is new AUnit.Run.Test_Runner_With_Status (Suite);
    Reporter : AUnit.Reporter.Text.Text_Reporter;
 begin
+   --  Snapshots too large for memory go in the build's own folder, not the
+   --  user's cache.
+   Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
    if Ada.Command_Line.Argument_Count = 1 and then Ada.Command_Line.Argument (1) = "--probe-short-write" then
       declare
          Dir : constant String := Hostkit.Fs.Create_Temporary_Directory ("books-short-write");

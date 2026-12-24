@@ -1,3 +1,6 @@
+with Books.Containers;
+with Books.Limits;
+with Books.Budgets;
 with Ada.Strings.Fixed;
 with Books.Documents;
 with Test_Endurance;
@@ -2266,10 +2269,29 @@ begin
    end;
    Books.Reader.Resize (S, Font, 42, 320);
    Assert (S.Flow.Rows.Last_Element.Width <= 42.0, "table reflow");
+   --  Changed while it is open, the book reflows from its snapshot.
    Open (S, File, Font, 250, 32);
    Fixtures.Write (File, Fixtures.Build);
    Resize (S, Font, 210, 45);
-   Assert (S.Notice = Source_Changed and then S.Options.Width = 250, "stale reflow");
+   Assert (S.Notice = OK and then S.Options.Width = 210, "reflow from the snapshot");
+   --  A book past the snapshots' budget is read from its file: changed, it
+   --  is stale, and the reflow kept as it was.
+   declare
+      use type Books.Limits.Size;
+      Full : Books.Budgets.Lease;
+   begin
+      Open (S, "obj/no-such-book.epub", Font, 250, 32);
+      Assert (Books.Budgets.Reserve
+                (Full, Books.Budgets.Snapshots,
+                 Books.Limits.Snapshot_Cache - Books.Budgets.Used (Books.Budgets.Snapshots)), "budget taken");
+      Books.Containers.Set_Snapshot_Folder ("/dev/null/snapshots");
+      Open (S, File, Font, 250, 32);
+      Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
+      Assert (not Books.Containers.Held (S.Book), "read from its file");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Fixtures.Chapter & " "));
+      Resize (S, Font, 210, 45);
+      Assert (S.Notice = Source_Changed and then S.Options.Width = 250, "stale reflow");
+   end;
    Ada.Directories.Delete_File (File);
    Open (S, File, Font, 600, 500);
    Assert (S.Status /= OK, "failed tab");
