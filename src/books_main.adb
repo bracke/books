@@ -69,6 +69,7 @@ begin
             Ada.Text_IO.Put_Line (Text ("help"));
             Set_Exit_Status (Failure);
          else
+            Books.Containers.Remove_Leftover_Snapshots;
             Status := Books.Desktop.Run ((if Headless or else Live then 2 else 1), Headless,
                                          Live or else (Headless and then Argument (1) = "--headless-smoke"));
             if Status /= OK then

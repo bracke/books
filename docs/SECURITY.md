@@ -26,7 +26,8 @@ file. Normally Books keeps the bytes it hashed at open as a snapshot: in memory,
 256 MiB (Limits.Max_Snapshot) within a 1 GiB pool across tabs, else in a private copy
 (mode 600) under the cache folder's books/snapshots, written in the same pass as the
 hash, removed at once where an open file can be removed (POSIX) and when the book closes
-elsewhere. The book's own descriptor is then closed, and it is read from the snapshot, so
+elsewhere; a copy a crash leaves there is removed when Books next starts, once it is 10
+minutes old, unless a running Books still has it open. The book's own descriptor is then closed, and it is read from the snapshot, so
 a later change to the file cannot reach it. Where no copy can be made, the disk full
 for instance, the partial copy is removed and the book read from its file as above.
 

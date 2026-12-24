@@ -289,9 +289,47 @@ begin
       end;
       Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
    end;
+   --  Copies a crash left behind are removed as Books starts: only those
+   --  named as snapshots, and not one written lately.
+   declare
+      Folder : constant String := Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots-left");
+      function Here (Simple : String) return String is (Ada.Directories.Compose (Folder, Simple));
+      Old : constant Long_Long_Integer := 1_700_000_000;
+      procedure Make (Simple : String; Aged : Boolean := True) is
+      begin
+         Fixtures.Write (Here (Simple), "x");
+         Assert (not Aged or else Hostkit.Metadata.Set_File_Times (Here (Simple), Old, Old), "made old");
+      end Make;
+   begin
+      if Ada.Directories.Exists (Folder) then
+         Ada.Directories.Delete_Tree (Folder);
+      end if;
+      Ada.Directories.Create_Directory (Folder);
+      Make ("snapshot-90.epub");
+      Make ("snapshot-x.epub");
+      Make ("snapshot-.epub");
+      Make ("notes-1.epub");
+      Make ("notes-123456.epub");
+      Make ("snapshot-91.epub", Aged => False);
+      Set_Snapshot_Folder (Folder);
+      Remove_Leftover_Snapshots;
+      Assert (not Ada.Directories.Exists (Here ("snapshot-90.epub")), "an old snapshot removed");
+      Assert (Ada.Directories.Exists (Here ("snapshot-91.epub")), "a new one kept");
+      Assert (Ada.Directories.Exists (Here ("snapshot-x.epub"))
+              and then Ada.Directories.Exists (Here ("snapshot-.epub"))
+              and then Ada.Directories.Exists (Here ("notes-1.epub"))
+              and then Ada.Directories.Exists (Here ("notes-123456.epub")), "other files kept");
+      Remove_Leftover_Snapshots (Age => 0.0);
+      Assert (not Ada.Directories.Exists (Here ("snapshot-91.epub")), "any age, once past it");
+      Set_Snapshot_Folder (Ada.Directories.Compose (Folder, "absent"));
+      Remove_Leftover_Snapshots;
+      Ada.Directories.Delete_Tree (Folder);
+   end;
    --  Where no copy can be made either, it is read from its file, checked
    --  at each read.
-   Set_Snapshot_Folder ("/dev/null/snapshots");
+   --  A folder under a regular file, which no host can make.
+   Fixtures.Write ("obj/not-a-folder", "x");
+   Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj/not-a-folder"), "snapshots"));
    Open (Fixtures.Basic);
    Assert (not Held (Book) and then ID = Fingerprint (Book), "no copy: read from the file");
    Fixtures.Write (Name, Fixtures.Build (Fixtures.Bad_CRC));

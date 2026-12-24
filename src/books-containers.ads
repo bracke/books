@@ -39,6 +39,12 @@ package Books.Containers is
    --  else when the book closes; with none to be made, the book is read from
    --  its file. For tests.
    procedure Set_Snapshot_Folder (Path : String);
+   --  Remove the snapshots left in that folder, as a crash leaves them where
+   --  an open file cannot be removed (Windows): each named snapshot-N.epub
+   --  last written over Age ago. One still being written is newer; one a
+   --  running Books still reads is not removed where the host refuses to,
+   --  and is already gone where it does not. Books does this as it starts.
+   procedure Remove_Leftover_Snapshots (Age : Duration := 600.0);
    function Contains (Book : Source; Name : String) return Boolean;
 
    --  Mark an entry as encrypted by DRM: a read of it is DRM_Protected from

@@ -58,15 +58,48 @@ package body Books.Containers is
       Folder := To_Unbounded_String (Path);
    end Set_Snapshot_Folder;
 
+   --  Where snapshots go, or "" where the host names no cache folder.
+   function Snapshot_Folder return String is
+      Cache : constant String := Hostkit.Fs.Cache_Directory;
+   begin
+      return (if Folder /= Null_Unbounded_String then To_String (Folder)
+              elsif Cache = "" then ""
+              else Ada.Directories.Compose (Ada.Directories.Compose (Cache, "books"), "snapshots"));
+   end Snapshot_Folder;
+
+   procedure Remove_Leftover_Snapshots (Age : Duration := 600.0) is
+      use type Ada.Calendar.Time;
+      Where : constant String := Snapshot_Folder;
+      Before : constant Ada.Calendar.Time := Ada.Calendar.Clock - Age;
+      procedure Visit (Item : Ada.Directories.Directory_Entry_Type) is
+         Name : constant String := Ada.Directories.Simple_Name (Item);
+         Number : constant String :=
+           (if Name'Length > 14 then Name (Name'First + 9 .. Name'Last - 5) else "");
+      begin
+         if Number /= "" and then (for all C of Number => C in '0' .. '9')
+           and then Ada.Directories.Modification_Time (Item) < Before
+         then
+            Remove (Ada.Directories.Full_Name (Item));
+         end if;
+      exception
+         when Ada.Directories.Name_Error | Ada.Directories.Use_Error | Ada.Calendar.Time_Error =>
+            null;  --  Gone meanwhile, or no time to read: left.
+      end Visit;
+   begin
+      if Where /= "" then
+         Ada.Directories.Search (Where, "snapshot-*.epub", [Ada.Directories.Ordinary_File => True, others => False],
+                                 Visit'Access);
+      end if;
+   exception
+      when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+         null;
+   end Remove_Leftover_Snapshots;
+
    --  A new private file for a snapshot, open for writing, and its path; an
    --  invalid descriptor where none can be made.
    procedure New_Snapshot (Path : out Unbounded_String; Sink : out GNAT.OS_Lib.File_Descriptor) is
       use type GNAT.OS_Lib.File_Descriptor;
-      Cache : constant String := Hostkit.Fs.Cache_Directory;
-      Where : constant String :=
-        (if Folder /= Null_Unbounded_String then To_String (Folder)
-         elsif Cache = "" then ""
-         else Ada.Directories.Compose (Ada.Directories.Compose (Cache, "books"), "snapshots"));
+      Where : constant String := Snapshot_Folder;
    begin
       Sink := GNAT.OS_Lib.Invalid_FD;
       Path := Null_Unbounded_String;

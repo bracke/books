@@ -2284,7 +2284,10 @@ begin
       Assert (Books.Budgets.Reserve
                 (Full, Books.Budgets.Snapshots,
                  Books.Limits.Snapshot_Cache - Books.Budgets.Used (Books.Budgets.Snapshots)), "budget taken");
-      Books.Containers.Set_Snapshot_Folder ("/dev/null/snapshots");
+      --  A folder under a regular file, which no host can make.
+      Fixtures.Write ("obj/not-a-folder", "x");
+      Books.Containers.Set_Snapshot_Folder
+        (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj/not-a-folder"), "snapshots"));
       Open (S, File, Font, 250, 32);
       Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
       Assert (not Books.Containers.Held (S.Book), "read from its file");
