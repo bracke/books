@@ -1,3 +1,4 @@
+with Ada.Strings.Fixed;
 with Books.Documents;
 with Test_Endurance;
 with Ada.Directories;
@@ -1123,6 +1124,110 @@ begin
               and then Row (5).X = 0.0 and then Near (Row (5).Y, Row (1).Height),
               "an absolute box in an absolute box" & Row (3).X'Image & Row (3).Y'Image & Row (4).X'Image
               & Row (4).Y'Image & Row (5).Y'Image);
+   end;
+   --  CSS Regions: a named flow's content laid out in its first region, on
+   --  in the next where it is, a region break, the last region growing, a
+   --  region on a later page, a flow without a region and a region's own
+   --  content.
+   declare
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.05);
+      function Page_Of (Region_Style, After_First, Flow_Style, Tail : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>before</p>"
+         & "<div style='margin:0;flow-from:a;" & Region_Style & "'><p>own</p></div>" & After_First
+         & "<div style='margin:0;flow-from:a;padding-left:10px'></div><p style='margin:0'>after</p>"
+         & "<div style='flow-into:a'><p style='margin:0'>one</p><p style='margin:0'>two</p>"
+         & "<p style='margin:0" & Flow_Style & "'>three</p><p style='margin:0'>four</p></div>" & Tail
+         & "</body></html>");
+      Region_Breaks : constant array (1 .. 2) of Unbounded_String :=
+        [To_Unbounded_String (";break-before:region"), To_Unbounded_String (";-webkit-region-break-before:always")];
+      L : Float;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of ("", "", "", "")));
+      Open (S, File, Font, 300, 600);
+      L := Row (1).Height;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+        ("height:" & Integer'Image (Integer (2.5 * L)) & "px", "<p style='margin:0'>between</p>", "", "")));
+      Open (S, File, Font, 300, 600);
+      declare
+         Top_2 : constant Float := 1.0 * L + Float (Integer (2.5 * L)) + L;
+      begin
+         Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 8 and then Near (Row (2).Y, L)
+                 and then Near (Row (3).Y, 2.0 * L) and then Near (Row (4).X, 10.0) and then Near (Row (4).Y, Top_2)
+                 and then Near (Row (5).Y, Top_2 + L) and then Near (Row (6).Y, Top_2 - L) and then Row (6).X = 0.0
+                 and then Near (Row (7).Y, Top_2) and then Near (Row (7).Height, 2.0 * L)
+                 and then Near (Row (8).Y, Top_2 + 2.0 * L),
+                 "a flow over two regions" & Row (4).Y'Image & Row (6).Y'Image & Row (8).Y'Image);
+         Assert (Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "own") = 0,
+                 "a region's own content is not shown");
+      end;
+      for Break_Style of Region_Breaks loop
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+           ("height:" & Integer'Image (Integer (10.0 * L)) & "px", "", To_String (Break_Style), "")));
+         Open (S, File, Font, 300, 600);
+         Assert (S.Flow.Rows.Last_Index = 7 and then Near (Row (4).X, 10.0)
+                 and then Near (Row (4).Y, L + Float (Integer (10.0 * L))) and then Near (Row (3).Y, 2.0 * L),
+                 "a region break" & Row (4).X'Image & Row (4).Y'Image);
+      end loop;
+      --  One region, taller than its content: as tall as its height; a flow
+      --  with no region beside it stays.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><div style='margin:0;flow-from:d;height:"
+        & Integer'Image (Integer (3.0 * L)) & "px'></div><p style='margin:0'>after</p>"
+        & "<div style='flow-into:d'><p style='margin:0'>in</p></div>"
+        & "<div style='flow-into:e'><p style='margin:0'>kept</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 3 and then Near (Row (1).Y, 0.0)
+              and then Near (Row (2).Y, Float (Integer (3.0 * L))) and then Near (Row (3).Y, Row (2).Y + L),
+              "one region taller than its content" & Row (2).Y'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+        ("height:" & Integer'Image (Integer (1.5 * L)) & "px", "", "", "")));
+      Open (S, File, Font, 300, Positive (Float'Floor (4.5 * L)));
+      --  The second region starts at 2.5 lines, the page ends at 4.5: a line
+      --  there, the rest at the next page's top, and the region reaching
+      --  both pages' ends.
+      Assert (S.Flow.Rows.Last_Index = 8 and then Row (3).Page = 1 and then Near (Row (3).X, 10.0)
+              and then Near (Row (3).Y, L + Float (Integer (1.5 * L))) and then Row (4).Page = 2
+              and then Near (Row (4).X, 10.0)
+              and then Near (Row (4).Y, 0.0) and then Near (Row (5).Y, L) and then Row (6).Page = 1
+              and then Near (Row (6).Y + Row (6).Height, Float'Floor (4.5 * L)) and then Row (7).Page = 2
+              and then Near (Row (7).Height, 2.0 * L) and then Row (8).Page = 2 and then Near (Row (8).Y, 2.0 * L),
+              "the last region onto the next page" & Row (5).Page'Image & Row (5).Y'Image);
+      --  Prefixed, in relatively positioned boxes: the first region's moves
+      --  it but not what goes on in the second, the second's moves that,
+      --  as the first pass found; the first region's
+      --  border round its own rows only; the placeholder is not the book's.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+        & "<div style='margin:0;position:relative;left:30px'><div style='margin:0;-webkit-flow-from:c;height:"
+        & Integer'Image (Integer (1.5 * L)) & "px;border:1px solid black'></div></div>"
+        & "<div style='margin:0;position:relative;left:40px'><div style='margin:0;-webkit-flow-from:c'></div></div>"
+        & "<div style='-webkit-flow-into:c'><p style='margin:0'>one</p><p style='margin:0'>two</p>"
+        & "<p style='margin:0;-webkit-region-break-before:always'>three</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      declare
+         Box_Row : Natural := 0;
+      begin
+         for D of S.Flow.Decorations loop
+            Box_Row := D.Last_Row;
+         end loop;
+         Assert (S.Flow.Rows.Last_Index = 4 and then Near (Row (1).X, 31.0) and then Near (Row (2).X, 40.0)
+                 and then Near (Row (2).Y, 2.0 + Float (Integer (1.5 * L))) and then Near (Row (3).X, 40.0)
+                 and then Near (Row (3).Y, Row (2).Y + L) and then Box_Row = 1,
+                 "prefixed, in a relatively positioned box" & Row (1).X'Image & Row (2).X'Image & Row (2).Y'Image
+                 & Box_Row'Image);
+         Assert (Ada.Strings.Fixed.Index (To_String (Books.Documents.Own_Text
+                   (S.Doc, 0, Length (S.Doc.Visible))), Character'Val (16#E2#) & Character'Val (16#80#)
+                   & Character'Val (16#8B#)) = 0
+                 and then Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), Character'Val (16#E2#)
+                   & Character'Val (16#80#) & Character'Val (16#8B#)) /= 0,
+                 "a region's placeholder is not the book's text");
+      end;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>one</p>"
+        & "<div style='flow-into:b'><p style='margin:0'>kept</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 2 and then Near (Row (2).Y, L), "a flow without a region stays");
    end;
    --  Multi-column layout: a box's content in columns of its content box,
    --  balanced on its last page, a full column going on in the next and

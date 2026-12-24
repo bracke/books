@@ -240,10 +240,23 @@ package body Books.Layout is
       return 0;
    end Hit;
 
-   --  Lay Doc out in pages of Width by Height.
+   --  CSS Regions: the content box of a region a named flow goes on in,
+   --  where the first pass found it: its page, place and width, its height
+   --  (0 for auto) and the row that marked it.
+   type Frame is record
+      Page : Positive := 1;
+      X, Y, Width, Height : Float := 0.0;
+      Anchor : Natural := 0;
+   end record;
+   package Frame_Maps is new Ada.Containers.Ordered_Maps (Positive, Frame);
+
+   --  Lay Doc out in pages of Width by Height. Measuring, the first pass for
+   --  regions, records in Places where each region the flows go on in is;
+   --  otherwise Places tells.
    procedure Reflow_Page
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
-      Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
+      Stop : Jobs.Cancellation; Result : out Flow; Status : out Code; Places : in out Frame_Maps.Map;
+      Measuring : Boolean)
    is
       Text : constant String := To_String (Doc.Visible);
       Node : Positive := 1;
@@ -365,6 +378,50 @@ package body Books.Layout is
       Placed_Rows : Row_Sets.Set;
       function In_Columns (I : Positive) return Boolean is (not Placed_Rows.Contains (I));
 
+      --  CSS Regions (Start_Region). The region laying its flow's content
+      --  out (0 when none), the flow, how far along the flow's regions it has
+      --  got and that region's element, the top of its content box and its
+      --  bottom (0 where it grows: the last, or one of auto height); the
+      --  holding region's own page, top and height, whether it is as tall
+      --  as its height, and what it is in, back once it is left.
+      Region_Root, Region_Flow, Region_At, Region_Node_At : Natural := 0;
+      Region_Top, Region_Bottom, Region_Home_Top, Region_Height : Float := 0.0;
+      Region_Home_Page : Positive := 1;
+      Region_Bounded, Home_Bounded, New_Region : Boolean := False;
+      Region_Saved_W, Region_Saved_X : Float := 0.0;
+      Region_Saved_Stop, Region_Abs_Level : Natural := 0;
+      --  Once the flow goes on in another region: the holding region's last
+      --  row and box, and the first of those laid out in the others, which
+      --  the boxes around the holding region do not move (Jumped_Rows and
+      --  Jumped_Boxes, once it is left); the last row of its own box.
+      Region_Home_Row, Region_Jump_Row, Region_Jump_Box, Region_Box_Last : Natural := 0;
+      type Index_Span is record
+         First, Last : Natural := 0;
+      end record;
+      package Index_Spans is new Ada.Containers.Vectors (Positive, Index_Span);
+      Jumped_Rows, Jumped_Boxes : Index_Spans.Vector;
+      function Jumped (Spans : Index_Spans.Vector; I : Positive) return Boolean is
+        (for some S of Spans => I in S.First .. S.Last);
+      --  Where the flow ends in each region after the first it went on in.
+      type Region_End is record
+         Page : Positive := 1;
+         Top : Float := 0.0;
+      end record;
+      package Region_Ends is new Ada.Containers.Ordered_Maps (Positive, Region_End);
+      Ends : Region_Ends.Map;
+      --  The region of Flow at Order among its regions, 0 when none.
+      function Region_Node (Of_Flow, Order : Natural) return Natural is
+      begin
+         if Of_Flow /= 0 then
+            for N in 1 .. Doc.Info.Last_Index loop
+               if Doc.Info (N).Region = Of_Flow and then Doc.Info (N).Region_Order = Order then
+                  return N;
+               end if;
+            end loop;
+         end if;
+         return 0;
+      end Region_Node;
+
       --  The padding and borders the cloned boxes among the outermost Count
       --  open ones repeat at a page's top, or reserve at its bottom.
       function Clone_Edge (Count : Natural; Bottom : Boolean) return Float is
@@ -384,7 +441,10 @@ package body Books.Layout is
       end Clone_Edge;
       --  Where a new page's content starts, and where a page's content ends.
       function Restart return Float is (Clone_Edge (Open_Count, False));
-      function Page_End return Float is (H - Clone_Edge (Open_Count, True));
+      --  In a region, its bottom.
+      function Page_End return Float is
+        (if Region_Bottom > 0.0 then Float'Min (Region_Bottom, H - Clone_Edge (Open_Count, True))
+         else H - Clone_Edge (Open_Count, True));
 
       procedure Collapse (Margin : Float) is
       begin
@@ -593,7 +653,8 @@ package body Books.Layout is
 
       --  Where a column's or a page's content starts: content there breaks
       --  nowhere.
-      function Fresh return Float is (if Multi_Root /= 0 then Multi_Top else Restart);
+      function Fresh return Float is
+        (if Multi_Root /= 0 then Multi_Top elsif Region_Root /= 0 then Region_Top else Restart);
 
       --  The lowest bottom of the columns' rows on this page.
       function Rows_Bottom return Float is
@@ -752,7 +813,46 @@ package body Books.Layout is
          Shift : constant Float := (if Multi_Root /= 0 then Column_X - Column_Base else 0.0);
          Old_Base : constant Float := (if Multi_Root /= 0 then Column_Base else 0.0);
       begin
-         if Abs_Root /= 0 then
+         if Region_Root /= 0 and then Abs_Level = Region_Abs_Level then
+            if Region_Bounded and then Measuring then
+               --  The first pass: what the holding region has no room for
+               --  goes on beyond it, and is not kept.
+               Result.Pages := Result.Pages + 1;
+               Top := Restart;
+               Region_Top := Top;
+               Region_Bounded := False;
+               Region_Bottom := 0.0;
+            elsif Region_Bounded then
+               --  On in the flow's next region, where it is.
+               if Region_At = 1 then
+                  Region_Home_Row := Result.Rows.Last_Index;
+                  Region_Jump_Row := Result.Rows.Last_Index + 1;
+                  Region_Jump_Box := Result.Decorations.Last_Index + 1;
+               else
+                  Ends.Include (Region_Node_At, (Result.Pages, Top));
+               end if;
+               Region_At := Region_At + 1;
+               Region_Node_At := Region_Node (Region_Flow, Region_At);
+               declare
+                  F : constant Frame := Places (Region_Node_At);
+                  Next : constant Natural := Region_Node (Region_Flow, Region_At + 1);
+               begin
+                  Result.Pages := F.Page;
+                  Top := F.Y;
+                  Region_Top := F.Y;
+                  Column_X := F.X;
+                  W := F.Width;
+                  Region_Bounded := F.Height > 0.0 and then Next /= 0 and then Places.Contains (Next);
+                  Region_Bottom := (if Region_Bounded then F.Y + F.Height else 0.0);
+               end;
+            elsif Abs_Root = 0 and then not Doc.Fixed then
+               --  The last region grows onto the next page, where it is.
+               Result.Pages := Result.Pages + 1;
+               Top := Restart;
+               Region_Top := Top;
+            end if;
+            return;
+         elsif Abs_Root /= 0 then
             --  An absolutely positioned box breaks nowhere.
             return;
          elsif Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
@@ -890,6 +990,76 @@ package body Books.Layout is
          Previous_First := 0;
       end Resume_Columns;
 
+      --  A region holding its flow's content lays it out in its content box,
+      --  as tall as its height; what does not fit goes on in the flow's next
+      --  region, where the first pass found it, and the last region grows to
+      --  hold the rest. One that would not fit on its page whole starts the
+      --  next.
+      procedure Start_Region (A : Positive) is
+         S : Computed renames Doc.Info (A).Style;
+         Left : constant Float := Inset (A, True) + S.Border.Left + S.Padding.Left;
+         Right : constant Float := Inset (A, False) + S.Border.Right + S.Padding.Right;
+         Second : constant Natural := Region_Node (Doc.Info (A).Region, 2);
+      begin
+         Flush;
+         Region_Height := Float'Max (0.0, Float'Min (S.Height, Page_End - Restart));
+         if Region_Height > 0.0 and then Abs_Root = 0 and then not Doc.Fixed and then Top > Restart
+           and then Top + Region_Height > Page_End
+         then
+            Result.Pages := Result.Pages + 1;
+            Top := Restart;
+            Open (Open_Count) := (Open (Open_Count) with delta Y => Top, Page => Result.Pages);
+         end if;
+         Region_Root := A;
+         Region_Flow := Doc.Info (A).Region;
+         Region_At := 1;
+         Region_Node_At := A;
+         Region_Saved_W := W;
+         Region_Saved_X := Column_X;
+         Region_Saved_Stop := Column_Stop;
+         Region_Abs_Level := Abs_Level;
+         Column_X := Column_X + Left;
+         W := Float'Max (1.0, W - Left - Right);
+         Column_Stop := A;
+         Region_Top := Top;
+         Region_Home_Top := Top;
+         Region_Home_Page := Result.Pages;
+         Region_Bounded := Region_Height > 0.0 and then Doc.Info (A).Region_Count > 1
+           and then (Measuring or else (Second /= 0 and then Places.Contains (Second)));
+         Home_Bounded := Region_Bounded;
+         Region_Bottom := (if Region_Bounded then Top + Region_Height else 0.0);
+         Region_Home_Row := 0;
+         Previous_First := 0;
+      end Start_Region;
+
+      --  The holding region is left: as tall as its height, unless it grew,
+      --  and the flow's other regions keep where the flow went on in them.
+      procedure End_Region is
+      begin
+         if Region_At > 1 then
+            Ends.Include (Region_Node_At, (Result.Pages, Top));
+            Jumped_Rows.Append (Index_Span'(Region_Jump_Row, Result.Rows.Last_Index));
+            Jumped_Boxes.Append (Index_Span'(Region_Jump_Box, Result.Decorations.Last_Index));
+            Region_Box_Last := Region_Home_Row;
+         end if;
+         if Home_Bounded then
+            Result.Pages := Region_Home_Page;
+            Top := Region_Home_Top + Region_Height;
+            Run := 0.0;
+         elsif Region_Height > 0.0 and then Result.Pages = Region_Home_Page then
+            Top := Float'Max (Top, Region_Home_Top + Region_Height);
+         end if;
+         W := Region_Saved_W;
+         Column_X := Region_Saved_X;
+         Column_Stop := Region_Saved_Stop;
+         Region_Root := 0;
+         Region_At := 0;
+         Region_Bottom := 0.0;
+         Region_Bounded := False;
+         Home_Bounded := False;
+         Previous_First := 0;
+      end End_Region;
+
       --  break-inside: avoid on a box: one that runs onto a later page from a
       --  page it shares with what precedes it starts the next page instead,
       --  if it fits there whole. Its rows keep their spacing; a margin a page
@@ -909,7 +1079,8 @@ package body Books.Layout is
             then Float'Max (0.0, Result.Rows (I).Y - (Result.Rows (I - 1).Y + Result.Rows (I - 1).Height)) else 0.0);
       begin
          if Result.Rows (Last).Page = Page or else Result.Rows (First - 1).Page /= Page or else Multi_Root /= 0
-           or else Abs_Root /= 0
+           or else Abs_Root /= 0 or else Region_Root /= 0
+           or else (for some I in First .. Last => Jumped (Jumped_Rows, I))
          then
             return;
          end if;
@@ -1038,23 +1209,29 @@ package body Books.Layout is
       begin
          if Abs_Shrinks and then Abs_First_Row <= Result.Rows.Last_Index then
             for I in Abs_First_Row .. Result.Rows.Last_Index loop
-               Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
+               if not Jumped (Jumped_Rows, I) then
+                  Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
+               end if;
             end loop;
             Used := Used + S.Margin.Right + S.Padding.Right + S.Border.Right;
             Spare := Float'Max (0.0, Abs_Width - Used);
             for I in Abs_First_Box .. Result.Decorations.Last_Index loop
-               declare
-                  D : Box renames Result.Decorations.Reference (I);
-               begin
-                  D.Width := Float'Max (0.0, D.Width - Spare);
-                  if Abs_Right then
-                     D.X := D.X + Spare;
-                  end if;
-               end;
+               if not Jumped (Jumped_Boxes, I) then
+                  declare
+                     D : Box renames Result.Decorations.Reference (I);
+                  begin
+                     D.Width := Float'Max (0.0, D.Width - Spare);
+                     if Abs_Right then
+                        D.X := D.X + Spare;
+                     end if;
+                  end;
+               end if;
             end loop;
             if Abs_Right then
                for I in Abs_First_Row .. Result.Rows.Last_Index loop
-                  Result.Rows.Reference (I).X := Result.Rows (I).X + Spare;
+                  if not Jumped (Jumped_Rows, I) then
+                     Result.Rows.Reference (I).X := Result.Rows (I).X + Spare;
+                  end if;
                end loop;
             end if;
          end if;
@@ -1113,16 +1290,20 @@ package body Books.Layout is
             return;
          end if;
          for I in E.First_Row .. Result.Rows.Last_Index loop
-            declare
-               R : Line renames Result.Rows.Reference (I);
-            begin
-               R.X := R.X + DX;
-               R.Y := R.Y + DY;
-               R.Baseline := R.Baseline + DY;
-            end;
+            if not Jumped (Jumped_Rows, I) then
+               declare
+                  R : Line renames Result.Rows.Reference (I);
+               begin
+                  R.X := R.X + DX;
+                  R.Y := R.Y + DY;
+                  R.Baseline := R.Baseline + DY;
+               end;
+            end if;
          end loop;
          for I in E.First_Box .. Result.Decorations.Last_Index loop
-            Result.Decorations.Reference (I).X := Result.Decorations (I).X + DX;
+            if not Jumped (Jumped_Boxes, I) then
+               Result.Decorations.Reference (I).X := Result.Decorations (I).X + DX;
+            end if;
          end loop;
       end Shift_Relative;
 
@@ -1131,9 +1312,16 @@ package body Books.Layout is
       procedure Leave is
          E : constant Open_Box := Open (Open_Count);
          S : Computed renames Doc.Info (E.Node).Style;
+         Box_Last : Natural := Result.Rows.Last_Index;
       begin
          if E.Node = Multi_Root then
             End_Multi;
+         elsif E.Node = Region_Root then
+            End_Region;
+            if Region_Box_Last /= 0 then
+               Box_Last := Region_Box_Last;
+               Region_Box_Last := 0;
+            end if;
          end if;
          if S.Padding.Bottom + S.Border.Bottom > 0.0 then
             Flush;
@@ -1146,7 +1334,7 @@ package body Books.Layout is
             declare
                B : Box renames Result.Decorations.Reference (E.Index);
             begin
-               B.Last_Row := Result.Rows.Last_Index;
+               B.Last_Row := Box_Last;
                if B.Last_Row >= B.First_Row then
                   B.Below := Float'Max (0.0, Top - (Result.Rows (B.Last_Row).Y + Result.Rows (B.Last_Row).Height));
                end if;
@@ -1199,7 +1387,9 @@ package body Books.Layout is
                   end if;
                   if S.Position = Absolute_Position and then Abs_Depth < Abs_Outer'Last and then Paused_Root = 0 then
                      Start_Absolute (A);
-                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Paused_Root = 0 then
+                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Paused_Root = 0
+                    and then Region_Root = 0
+                  then
                      Start_Float (A);
                   end if;
                   if A /= Abs_Root then
@@ -1225,8 +1415,12 @@ package body Books.Layout is
                      Flush;
                      Top := Top + S.Padding.Top + S.Border.Top;
                   end if;
-                  if (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
+                  if Doc.Info (A).Holds_Flow and then Region_Root = 0 and then Multi_Root = 0 and then Paused_Root = 0
                     and then Float_Root = 0
+                  then
+                     Start_Region (A);
+                  elsif (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
+                    and then Float_Root = 0 and then Region_Root = 0
                   then
                      Start_Multi (A);
                   end if;
@@ -1235,6 +1429,60 @@ package body Books.Layout is
          end loop;
          Flush;
       end Enter;
+
+      --  A region the flow goes on in (it holds only its placeholder): its
+      --  content box, as tall as its height or, where the flow went on in it,
+      --  down to where the flow ends there; the first pass records where it is.
+      procedure Region_Space (Start, Last, R : Positive) is
+         S : Computed renames Doc.Info (R).Style;
+         Left, Width_Of, Height_Of : Float;
+         procedure Space (Height_Here : Float) is
+         begin
+            Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), 1, 0, Result.Pages, Column_X + Left,
+                                      Top, Top, Float'Max (0.0, Height_Here), Width_Of));
+         end Space;
+      begin
+         Previous_First := 0;
+         Enter (R, Start);
+         Flush;
+         Left := Inset (R, True) + S.Border.Left + S.Padding.Left;
+         Width_Of := Float'Max (1.0, W - Left - Inset (R, False) - S.Border.Right - S.Padding.Right);
+         Height_Of := Float'Max (0.0, Float'Min (S.Height, Page_End - Restart));
+         if Top > Fresh and then (New_Page or else Top + Height_Of > Page_End) then
+            Break_Page (Whole => New_Page);
+         end if;
+         New_Page := False;
+         New_Column := False;
+         New_Region := False;
+         if Measuring then
+            Places.Include (R, (Result.Pages, Column_X + Left, Top, Width_Of, Height_Of, Result.Rows.Last_Index + 1));
+         end if;
+         if Ends.Contains (R) and then Ends (R).Page > Result.Pages then
+            --  The flow ends on a later page: the region reaches each page's end
+            --  until there.
+            declare
+               Last_Page : constant Positive := Ends (R).Page;
+            begin
+               Space (Page_End - Top);
+               for P in Result.Pages + 1 .. Last_Page loop
+                  Result.Pages := P;
+                  Top := Restart;
+                  Space (if P = Last_Page then Ends (R).Top - Top else Page_End - Top);
+               end loop;
+               Top := Float'Max (Top, Ends (R).Top);
+            end;
+         else
+            if Ends.Contains (R) then
+               Height_Of := Float'Max (Height_Of, Ends (R).Top - Top);
+            end if;
+            Space (Height_Of);
+            Top := Top + Height_Of;
+         end if;
+         while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
+            Leave;
+         end loop;
+         Previous_First := 0;
+      end Region_Space;
 
       function Supports (Point : Natural) return Boolean is (Font.Can_Draw (Point));
 
@@ -2008,7 +2256,7 @@ package body Books.Layout is
             Page : Positive;
          begin
             if not (Previous_Avoid or else Item.Avoid_Before) or else P = 0 or else P >= Initial_Row
-              or else Multi_Root /= 0 or else Abs_Root /= 0
+              or else Multi_Root /= 0 or else Abs_Root /= 0 or else Region_Root /= 0
               or else Initial_Row > Final
               or else Result.Rows (Initial_Row).Page /= Result.Rows (Initial_Row - 1).Page + 1
               or else Result.Rows (P).Page /= Result.Rows (Initial_Row - 1).Page or else Result.Rows (P).Y <= 0.0
@@ -2079,7 +2327,7 @@ package body Books.Layout is
                end loop;
             end Place;
          begin
-            if First_Page = Result.Pages or else Multi_Root /= 0 or else Abs_Root /= 0 then
+            if First_Page = Result.Pages or else Multi_Root /= 0 or else Abs_Root /= 0 or else Region_Root /= 0 then
                return;
             end if;
             while Split < Final and then Result.Rows (Split).Page = First_Page loop
@@ -2334,7 +2582,8 @@ package body Books.Layout is
                Row.X := X + Float'Max (0.0, Available - Cursor);
             end if;
             if Top > Fresh
-              and then (New_Page or else (New_Column and then Multi_Root /= 0) or else Top + Row.Height > Page_End)
+              and then (New_Page or else (New_Column and then Multi_Root /= 0)
+                        or else (New_Region and then Region_Bounded) or else Top + Row.Height > Page_End)
             then
                if New_Column and then Multi_Root /= 0 and then not New_Page and then Multi_Col < Multi_Count then
                   Forced_Rows.Include (Result.Rows.Last_Index + 1);
@@ -2343,6 +2592,7 @@ package body Books.Layout is
             end if;
             New_Page := False;
             New_Column := False;
+            New_Region := False;
             Row.X := Row.X + Column_X;
             Row.Page := Result.Pages;
             Row.Y := Top;
@@ -2390,6 +2640,7 @@ package body Books.Layout is
          --  margins are measured in.
          New_Page := New_Page or else Item.Break_Before;
          New_Column := New_Column or else Item.Column_Before;
+         New_Region := New_Region or else Item.Region_Before;
          Enter (Block, Start);
          declare
             Parent : Natural := Doc.Tree (Block).Parent;
@@ -2518,6 +2769,7 @@ package body Books.Layout is
          end loop;
          New_Page := Item.Break_After;
          New_Column := Item.Column_After;
+         New_Region := Item.Region_After;
          Previous_First := Initial_Row;
          Previous_Avoid := Item.Avoid_After;
          Previous_Gap := Item.Margin.Bottom;
@@ -2546,11 +2798,13 @@ package body Books.Layout is
             X : Float;
          begin
             Flush;
-            if Top > Fresh and then (New_Page or else Top + DY > Page_End) then
+            if Top > Fresh and then (New_Page or else (New_Region and then Region_Bounded) or else Top + DY > Page_End)
+            then
                Break_Page (Whole => New_Page);
             end if;
             New_Page := False;
             New_Column := False;
+            New_Region := False;
             --  In a float the image keeps to its content's left edge, which
             --  the float shrinks to; elsewhere it is centered.
             X := Column_X +
@@ -2565,6 +2819,15 @@ package body Books.Layout is
          end loop;
          Previous_First := 0;
       end Illustration;
+
+      --  The region whose generated placeholder text node N is, 0 when none.
+      function Placeholder_Of (N : Positive) return Natural is
+         Box_Node : constant Natural := Doc.Tree (N).Parent;
+         R : constant Natural := (if Box_Node = 0 then 0 else Doc.Tree (Box_Node).Parent);
+      begin
+         return (if R /= 0 and then Doc.Info (Box_Node).Generated and then Doc.Info (R).Region /= 0
+                   and then not Doc.Info (R).Holds_Flow then R else 0);
+      end Placeholder_Of;
 
       Start : Positive := 1;
    begin
@@ -2588,6 +2851,8 @@ package body Books.Layout is
                end loop;
                if Doc.Pictures.Contains (Node) then
                   Illustration (Start, I);
+               elsif Placeholder_Of (Node) /= 0 then
+                  Region_Space (Start, I, Placeholder_Of (Node));
                else
                   Paragraph (Start, I, I <= Text'Last);
                end if;
@@ -2604,6 +2869,16 @@ package body Books.Layout is
       while Open_Count > 0 loop
          Leave;
       end loop;
+      --  The first pass: each region where its row ended up.
+      if Measuring then
+         for F of Places loop
+            if F.Anchor in 1 .. Result.Rows.Last_Index then
+               F.Page := Result.Rows (F.Anchor).Page;
+               F.X := Result.Rows (F.Anchor).X;
+               F.Y := Result.Rows (F.Anchor).Y;
+            end if;
+         end loop;
+      end if;
       if not Budgets.Reserve
         (Result.Reservation, Budgets.Layouts,
          Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
@@ -2625,18 +2900,34 @@ package body Books.Layout is
          Status := Layout_Error;
    end Reflow_Page;
 
+   --  With regions a flow goes on in, a first pass finds where they are.
+   procedure Reflow_Regions
+     (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
+      Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
+   is
+      Places : Frame_Maps.Map;
+   begin
+      if (for some N of Doc.Info => N.Region_Count > 1) then
+         Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => True);
+         if Status /= OK then
+            return;
+         end if;
+      end if;
+      Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => False);
+   end Reflow_Regions;
+
    procedure Reflow
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
    is
    begin
       if not Doc.Fixed then
-         Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status);
+         Reflow_Regions (Doc, Font, Width, Height, Stop, Result, Status);
          return;
       end if;
       --  A fixed page: laid out at its own size, clipped to that one page,
       --  and centred in its slot (Doc.Area_Width) and the page height.
-      Reflow_Page (Doc, Font, Doc.Page_Width, Doc.Page_Height, Stop, Result, Status);
+      Reflow_Regions (Doc, Font, Doc.Page_Width, Doc.Page_Height, Stop, Result, Status);
       if Status /= OK then
          return;
       end if;

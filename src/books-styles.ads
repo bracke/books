@@ -85,6 +85,11 @@ package Books.Styles is
       Rule_Width : Pixels := 3.0;
       Rule_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Span_All, Fill_Auto, Column_Before, Column_After : Boolean := False;
+      --  CSS Regions: the named flow an element is taken into (flow-into)
+      --  and the one a region shows (flow-from), empty for none, and
+      --  breaks before and after for region.
+      Flow_Into, Flow_From : Ada.Strings.Unbounded.Unbounded_String;
+      Region_Before, Region_After : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

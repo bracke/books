@@ -63,11 +63,16 @@ package body Books.CFI is
    function Transparent (Doc : Documents.Chapter; K : Positive) return Boolean is
      (Name_Of (Doc, K) = "::first-letter");
 
+   --  An element of a named flow, moved into its region, stands where it
+   --  is in the book.
+   function Tree_Parent (Doc : Documents.Chapter; K : Positive) return Natural is
+     (if Doc.Info (K).Source_Parent /= 0 then Doc.Info (K).Source_Parent else Doc.Tree (K).Parent);
+
    function Parent_Of (Doc : Documents.Chapter; K : Positive) return Natural is
-      P : Natural := Doc.Tree (K).Parent;
+      P : Natural := Tree_Parent (Doc, K);
    begin
       while P /= 0 and then Transparent (Doc, P) loop
-         P := Doc.Tree (P).Parent;
+         P := Tree_Parent (Doc, P);
       end loop;
       return P;
    end Parent_Of;
@@ -79,7 +84,8 @@ package body Books.CFI is
          J : Positive := Q + 1;
       begin
          while J <= Doc.Tree (Q).Last loop
-            if Skipped (Doc, J) then
+            if Skipped (Doc, J) or else (Doc.Info (J).Source_Parent /= 0 and then Doc.Info (J).Source_Parent /= Q)
+            then
                null;
             elsif Transparent (Doc, J) then
                Add (J);
@@ -91,6 +97,21 @@ package body Books.CFI is
       end Add;
    begin
       Add (P);
+      if Doc.Moved then
+         --  The flow's elements P holds in the book, in their order there.
+         for J in 1 .. Doc.Info.Last_Index loop
+            if Doc.Info (J).Source_Parent = P then
+               declare
+                  At_Place : Natural := Result.Last_Index;
+               begin
+                  while At_Place > 0 and then Doc.Tree (Result (At_Place)).Offset > Doc.Tree (J).Offset loop
+                     At_Place := At_Place - 1;
+                  end loop;
+                  Result.Insert (At_Place + 1, J);
+               end;
+            end if;
+         end loop;
+      end if;
       return Result;
    end Children;
 

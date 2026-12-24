@@ -143,6 +143,19 @@ package body Books.Documents is
       Faces : Embedded.Faces.Vector;
       --  The ::first-line styles, each with its element in Result.Tree.
       Line_Boxes : Styles.Pseudo_Boxes.Vector;
+      --  CSS Regions: the regions (Move_Flows), by their element, with
+      --  their flow, their place among its regions and whether they hold
+      --  its content; each flow's number of regions.
+      type Region_Mark is record
+         Flow, Order : Natural := 0;
+         Holds : Boolean := False;
+      end record;
+      package Region_Marks is new Ada.Containers.Ordered_Maps (Positive, Region_Mark);
+      Regions : Region_Marks.Map;
+      package Moved_Maps is new Ada.Containers.Ordered_Maps (Positive, Positive);
+      Moved_From : Moved_Maps.Map;
+      Region_Counts : array (1 .. 64) of Natural := [others => 0];
+
       Pending : Character := ASCII.NUL;
       Current, Body_Index : Natural := 0;
       Invalid : exception;
@@ -636,6 +649,20 @@ package body Books.Documents is
                     Natural'Max (N.Column + N.Span - 1, Result.Info (N.Table_Node).Children);
                end if;
             end if;
+            if Moved_From.Contains (I) then
+               N.Source_Parent := Moved_From (I);
+            end if;
+            if Regions.Contains (I) then
+               declare
+                  M : constant Region_Mark := Regions (I);
+               begin
+                  N.Region := M.Flow;
+                  N.Region_Order := M.Order;
+                  N.Region_Count := Region_Counts (M.Flow);
+                  N.Holds_Flow := M.Holds;
+                  N.Style.Display := Block_Box;
+               end;
+            end if;
             --  A float or an absolutely positioned box is a block box; Books
             --  floats and positions none inside a table, and a positioned box
             --  is not floated.
@@ -892,6 +919,160 @@ package body Books.Documents is
             Box.Element := New_Index (Box.Element);
          end loop;
       end Split_By_Range;
+
+      --  CSS Regions. Each named flow's elements (flow-into), in document
+      --  order, become the content of the flow's first region (flow-from) in
+      --  the tree, styled as they were where they stood; its other regions
+      --  each hold a generated placeholder, where layout continues the flow.
+      --  A region's own content is not shown. A flow with no region, or no
+      --  element, changes nothing, so no text of the book is lost.
+      procedure Move_Flows is
+         Old_Tree : constant XML.Elements.Vector := Result.Tree;
+         Old_Sheet : constant Styles.Table.Vector := Sheet;
+         Last : constant Natural := Old_Tree.Last_Index;
+         New_Index : array (0 .. Last) of Natural := [others => 0];
+         Max_Flows : constant := 64;
+         Names : array (1 .. Max_Flows) of Unbounded_String;
+         Flows : Natural := 0;
+         Has_Root, Has_Region, Emitted : array (1 .. Max_Flows) of Boolean := [others => False];
+         --  The flow an element goes into, and the one a region shows.
+         Into, From : array (1 .. Last) of Natural := [others => 0];
+         Body_At : Natural := 0;
+         Text_E, Box_E : XML.Element;
+
+         function Flow_Of (Name : Unbounded_String) return Natural is
+         begin
+            for F in 1 .. Flows loop
+               if Names (F) = Name then
+                  return F;
+               end if;
+            end loop;
+            if Flows = Max_Flows then
+               return 0;
+            end if;
+            Flows := Flows + 1;
+            Names (Flows) := Name;
+            return Flows;
+         end Flow_Of;
+
+         --  A region with no content of its own: a generated zero-width
+         --  space in a ::before box.
+         procedure Placeholder (Region : Positive) is
+            Box : XML.Element := Box_E;
+            Text : XML.Element := Text_E;
+            Style : constant Styles.Computed := Styles.Defaults (Box_E, Sheet (Region));
+         begin
+            Box.Parent := Region;
+            Box.Offset := Result.Tree (Region).Offset;
+            Result.Tree.Append (Box);
+            Sheet.Append (Style);
+            Text.Parent := Result.Tree.Last_Index;
+            Text.Offset := Box.Offset;
+            Text.Content := To_Unbounded_String
+              (Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#8B#));
+            Result.Tree.Append (Text);
+            Sheet.Append (Styles.Defaults (Text_E, Style));
+         end Placeholder;
+
+         procedure Copy (K : Positive; Parent : Natural) is
+            E : XML.Element := Old_Tree (K);
+            F : constant Natural := From (K);
+            Here : Positive;
+            J : Positive := K + 1;
+         begin
+            E.Parent := Parent;
+            Result.Tree.Append (E);
+            Sheet.Append (Old_Sheet (K));
+            Here := Result.Tree.Last_Index;
+            New_Index (K) := Here;
+            if F /= 0 then
+               Region_Counts (F) := Region_Counts (F) + 1;
+               Regions.Insert (Here, (F, Region_Counts (F), not Emitted (F)));
+               if Emitted (F) then
+                  Placeholder (Here);
+               else
+                  Emitted (F) := True;
+                  for R in 1 .. Last loop
+                     if Into (R) = F then
+                        Copy (R, Here);
+                        --  A region's content is laid out in blocks.
+                        if Sheet (New_Index (R)).Display = Inline_Box then
+                           Sheet.Reference (New_Index (R)).Display := Block_Box;
+                        end if;
+                     end if;
+                  end loop;
+               end if;
+               return;
+            end if;
+            while J <= Old_Tree (K).Last loop
+               if Into (J) = 0 then
+                  Copy (J, Here);
+               end if;
+               J := Old_Tree (J).Last + 1;
+            end loop;
+         end Copy;
+      begin
+         for K in 2 .. Last loop
+            if not Old_Tree (K).Is_Text and then Old_Tree (K).Parent = 1 and then Old_Tree (K).Name = "body" then
+               Body_At := K;
+               exit;
+            end if;
+         end loop;
+         if Body_At = 0 then
+            return;
+         end if;
+         for K in Body_At + 1 .. Old_Tree (Body_At).Last loop
+            declare
+               E : XML.Element renames Old_Tree (K);
+               S : Styles.Computed renames Old_Sheet (K);
+            begin
+               if not E.Is_Text and then E.URI = HTML and then S.Display /= Hidden then
+                  if Length (S.Flow_Into) > 0 then
+                     Into (K) := Flow_Of (S.Flow_Into);
+                     if Into (K) /= 0 then
+                        Has_Root (Into (K)) := True;
+                     end if;
+                  elsif Length (S.Flow_From) > 0 then
+                     From (K) := Flow_Of (S.Flow_From);
+                     if From (K) /= 0 then
+                        Has_Region (From (K)) := True;
+                     end if;
+                  end if;
+               end if;
+            end;
+         end loop;
+         for K in 1 .. Last loop
+            if Into (K) /= 0 and then not Has_Region (Into (K)) then
+               Into (K) := 0;
+            end if;
+            if From (K) /= 0 and then not Has_Root (From (K)) then
+               From (K) := 0;
+            end if;
+         end loop;
+         if (for all K in 1 .. Last => From (K) = 0) then
+            return;
+         end if;
+         Text_E.Is_Text := True;
+         Box_E.Name := To_Unbounded_String ("::before");
+         Box_E.URI := To_Unbounded_String (HTML);
+         Result.Tree.Clear;
+         Sheet.Clear;
+         Copy (1, 0);
+         Recompute_Last;
+         for K in 1 .. Last loop
+            if Into (K) /= 0 and then New_Index (K) /= 0 and then New_Index (Old_Tree (K).Parent) /= 0 then
+               Moved_From.Include (New_Index (K), New_Index (Old_Tree (K).Parent));
+            end if;
+         end loop;
+         Result.Moved := not Moved_From.Is_Empty;
+         for I in reverse 1 .. Line_Boxes.Last_Index loop
+            if New_Index (Line_Boxes (I).Element) = 0 then
+               Line_Boxes.Delete (I);
+            else
+               Line_Boxes.Reference (I).Element := New_Index (Line_Boxes (I).Element);
+            end if;
+         end loop;
+      end Move_Flows;
 
       procedure Load_Faces is
          Samples : array (1 .. Faces.Last_Index) of Unbounded_String;
@@ -1325,6 +1506,7 @@ package body Books.Documents is
          Synthesize_Italics;
          Insert_Generated (Generated);
          Split_By_Range;
+         Move_Flows;
       end;
       for I in 1 .. Result.Tree.Last_Index loop
          if Stop.Requested then

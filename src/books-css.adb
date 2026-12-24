@@ -58,7 +58,8 @@ package body Books.CSS is
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
                      Float_P, Clear_P, Position_P, Z_P, Inset_T, Inset_R, Inset_B, Inset_L,
                      Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
-                     Col_Span, Col_Fill, Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
+                     Col_Span, Col_Fill, Flow_Into_P, Flow_From_P, Region_Before_P, Region_After_P,
+                     Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
    subtype Line_Style is Property range Line_T .. Line_L;
@@ -454,6 +455,14 @@ package body Books.CSS is
          return Col_Span;
       elsif Name = "column-fill" then
          return Col_Fill;
+      elsif Name in "flow-into" | "-webkit-flow-into" | "-ms-flow-into" then
+         return Flow_Into_P;
+      elsif Name in "flow-from" | "-webkit-flow-from" | "-ms-flow-from" then
+         return Flow_From_P;
+      elsif Name = "-webkit-region-break-before" then
+         return Region_Before_P;
+      elsif Name = "-webkit-region-break-after" then
+         return Region_After_P;
       elsif Name = "clear" then
          return Clear_P;
       elsif Name = "widows" then
@@ -613,6 +622,10 @@ package body Books.CSS is
                when Rule_Ink => C.Rule_Ink := Source.Rule_Ink;
                when Col_Span => C.Span_All := Source.Span_All;
                when Col_Fill => C.Fill_Auto := Source.Fill_Auto;
+               when Flow_Into_P => C.Flow_Into := Source.Flow_Into;
+               when Flow_From_P => C.Flow_From := Source.Flow_From;
+               when Region_Before_P => C.Region_Before := Source.Region_Before;
+               when Region_After_P => C.Region_After := Source.Region_After;
                when Widows => C.Widows := Source.Widows;
                when Orphans => C.Orphans := Source.Orphans;
                when List_Style =>
@@ -732,10 +745,12 @@ package body Books.CSS is
                   C.Break_Before := Forced;
                   C.Avoid_Before := Avoided;
                   C.Column_Before := S = "column";
+                  C.Region_Before := S = "region";
                else
                   C.Break_After := Forced;
                   C.Avoid_After := Avoided;
                   C.Column_After := S = "column";
+                  C.Region_After := S = "region";
                end if;
             end;
          when Inside => C.Avoid_Split := S in "avoid" | "avoid-page";
@@ -789,6 +804,42 @@ package body Books.CSS is
                C.Fill_Auto := S = "auto";
             else
                raise Invalid;
+            end if;
+         --  A flow's name, and for flow-into element or content, which
+         --  Books takes as element.
+         when Flow_Into_P | Flow_From_P =>
+            declare
+               Space : constant Natural := Fixed.Index (S, " ");
+               Name : constant String := (if Space = 0 then S else S (S'First .. Space - 1));
+               Rest : constant String :=
+                 (if Space = 0 then "" else Fixed.Trim (S (Space + 1 .. S'Last), Ada.Strings.Both));
+               Value : Unbounded_String;
+            begin
+               if Name = "" or else Name in "none" | "auto" | "default"
+                 or else not (for all Ch of Name => Ch in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '-' | '_')
+                 or else Name (Name'First) in '0' .. '9'
+                 or else (K = Flow_From_P and then Rest /= "")
+                 or else Rest not in "" | "element" | "content"
+               then
+                  if S /= "none" then
+                     raise Invalid;
+                  end if;
+               else
+                  Value := U (Name);
+               end if;
+               if K = Flow_Into_P then
+                  C.Flow_Into := Value;
+               else
+                  C.Flow_From := Value;
+               end if;
+            end;
+         when Region_Before_P | Region_After_P =>
+            if S not in "always" | "auto" | "avoid" | "left" | "right" then
+               raise Invalid;
+            elsif K = Region_Before_P then
+               C.Region_Before := S = "always";
+            else
+               C.Region_After := S = "always";
             end if;
          --  inline-start and inline-end as in left-to-right text.
          when Float_P =>

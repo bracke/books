@@ -255,6 +255,10 @@ package body Books.Styles is
       Result.Fill_Auto := False;
       Result.Column_Before := False;
       Result.Column_After := False;
+      Result.Flow_Into := Null_Unbounded_String;
+      Result.Flow_From := Null_Unbounded_String;
+      Result.Region_Before := False;
+      Result.Region_After := False;
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
       Result.Height := 0.0;

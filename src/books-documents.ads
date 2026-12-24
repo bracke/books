@@ -37,6 +37,15 @@ package Books.Documents is
       First_Line : Natural := 0;
       --  In a ::before or ::after box: content the style sheet generated.
       Generated : Boolean := False;
+      --  CSS Regions: a region's named flow (0 when it is not a region), its
+      --  place among the flow's regions and their count, and whether it
+      --  holds the flow's content, which layout lays out in it and on in
+      --  the regions after it. The others hold a generated placeholder.
+      Region, Region_Order, Region_Count : Natural := 0;
+      Holds_Flow : Boolean := False;
+      --  An element of a named flow moved into its region: the element it
+      --  stands in in the book, as a CFI names it; 0 for the others.
+      Source_Parent : Natural := 0;
    end record;
    package Nodes is new Ada.Containers.Vectors (Positive, Node);
    package Anchors is new Ada.Containers.Ordered_Maps (Unbounded_String, Natural);
@@ -59,6 +68,9 @@ package Books.Documents is
       First_Lines : Styles.Table.Vector;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
+      --  Whether elements of a named flow were moved into a region
+      --  (Node.Source_Parent).
+      Moved : Boolean := False;
       Scale : Float := 1.0;  --  Styles.Preferences.Scale it was styled at.
       --  A fixed page (rendition:layout pre-paginated): laid out as one
       --  page of Page_Width by Page_Height device pixels, its viewport

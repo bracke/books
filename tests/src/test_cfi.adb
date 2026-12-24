@@ -189,6 +189,20 @@ begin
       A.Local_CFI := Null_Unbounded_String;
       Assert (Books.Locations.Resolve (S.Doc, A) = -1, "without a CFI, ambiguous");
    end;
+   --  CSS Regions: a flow's elements, moved into their region, and those
+   --  after them keep the steps they have in the book.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>t</title></head><body><p>before</p>"
+     & "<div style='flow-from:a'><p>own</p></div><div style='flow-into:a'><p>one</p></div>"
+     & "<div style='flow-into:a'>two</div><p>after</p></body></html>"));
+   Books.Reader.Open (S, File, Font, 600, 60);
+   Assert (S.Status = OK and then At_Text ("one") < At_Text ("after"), "a flow in its region");
+   Round_Trip (At_Text ("one", 1), "/4/6/2/1:1");
+   Round_Trip (At_Text ("two"), "/4/8/1:0");
+   Round_Trip (At_Text ("after"), "/4/10/1:0");
+   Assert (Books.CFI.Resolve (S.Doc, Books.CFI.Point (S.Pub, 1, "/4/4/2/1:0")) = -1,
+           "the region's own content, not shown, is nowhere"
+           & Books.CFI.Resolve (S.Doc, Books.CFI.Point (S.Pub, 1, "/4/4/2/1:0"))'Image);
    --  Later itemrefs' steps and idrefs, the first's repeated.
    declare
       Start : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, "<spine>");
