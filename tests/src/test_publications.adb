@@ -252,6 +252,53 @@ begin
                  and then not Books.Publications.Language_Matches ("de", "de-AT")
                  and then not Books.Publications.Language_Matches ("de", ""), "basic filtering");
       end;
+      --  The rendition mapping document.
+      declare
+         Container_Head : constant String :=
+           "<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles>"
+           & "<rootfile full-path='book.opf' media-type='application/oebps-package+xml'/>"
+           & "<rootfile full-path='two.opf' media-type='application/oebps-package+xml'/></rootfiles>";
+         function Link (Href : String := "map.xhtml"; Rel : String := "mapping") return String is
+           ("<link href='" & Href & "' rel='" & Rel & "' media-type='application/xhtml+xml'/>");
+         function Map (Items : String; Kind : String := "resource-map") return String is
+           ("<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><head/><body>"
+            & "<nav epub:type='" & Kind & "'>" & Items & "</nav></body></html>");
+         Two_Points : constant String :=
+           "<ul><li><a href='one.xhtml#a' epub:rendition='book.opf'/></li>"
+           & "<li><a href='one.xhtml#b' epub:rendition='two.opf'/></li></ul>"
+           & "<ul><li><a href='book.opf#epubcfi(/6/2!/4)'/></li><li><a href='two.opf#epubcfi(/6/2!/4)'/></li>"
+           & "<li><a href='other.opf#epubcfi(/6/2)'/></li><li><a href='x.xhtml' epub:rendition='other.opf'/></li>"
+           & "<li><a href='one.xhtml'/></li></ul>";
+         procedure Mapped (Links, Document : String) is
+         begin
+            Fixtures.Write (Name, Fixtures.Build
+              (Container_XML => Container_Head & "<links>" & Links & "</links></container>", Second_Package => Second,
+               Extra => Fixtures.File ("map.xhtml", Document)));
+            Books.Containers.Open (Book, Name, Stop, Status);
+            Load (Book, Stop, P, Status);
+            Assert (Status = OK, "a mapped book opens " & Status'Image);
+         end Mapped;
+      begin
+         Mapped (Link, Map (Two_Points));
+         Assert (P.Mapping.Last_Index = 2 and then P.Mapping (1).Last_Index = 2 and then P.Mapping (2).Last_Index = 2,
+                 "two points, other packages and unnamed locations left out" & P.Mapping.Last_Index'Image);
+         Assert (To_String (P.Mapping (1) (2).Rendition) = "two.opf" and then To_String (P.Mapping (1) (2).Path)
+                 = "one.xhtml" and then To_String (P.Mapping (1) (2).Fragment) = "b", "by epub:rendition");
+         Assert (To_String (P.Mapping (2) (1).Rendition) = "book.opf" and then Length (P.Mapping (2) (1).Path) = 0
+                 and then To_String (P.Mapping (2) (1).Fragment) = "epubcfi(/6/2!/4)", "by a CFI into a package");
+         Mapped (Link & Link, Map (Two_Points));
+         Assert (P.Mapping.Is_Empty, "two mapping documents: none");
+         Mapped (Link (Rel => "other"), Map (Two_Points));
+         Assert (P.Mapping.Is_Empty, "a link of another rel");
+         Mapped (Link ("absent.xhtml"), Map (Two_Points));
+         Assert (P.Mapping.Is_Empty, "a missing mapping document");
+         Mapped (Link, Map (Two_Points, "toc"));
+         Assert (P.Mapping.Is_Empty, "no resource map");
+         Mapped (Link, Map ("<ul><li><a href='one.xhtml' epub:rendition='book.opf'/></li></ul>"));
+         Assert (P.Mapping.Is_Empty, "a point of one location maps nothing");
+         Mapped (Link, "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>not a map</p></body>");
+         Assert (P.Mapping.Is_Empty, "a malformed mapping document is left out, not the book");
+      end;
       Read (Rootfile ("absent.opf"), Missing);
       Read (Rootfile ("two.opf"), Unsupported_Content, Edited ("3.0", "4.0", "", ""));
       for I in 1 .. 17 loop

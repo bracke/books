@@ -26,6 +26,9 @@ package Books.Reader is
       Color : Tint := Gold;
       Is_Bookmark : Boolean := False;
       Resolved : Boolean := True;
+      --  The package of the rendition it was made in, for one set aside
+      --  (Session.Aside); "" for the rendition read.
+      Rendition : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    package Annotations is new Ada.Containers.Vectors (Positive, Annotation);
    type Result_Item is record
@@ -102,8 +105,12 @@ package Books.Reader is
       --  An EPUB CFI to go to once the book is open (given with its path).
       Open_At : Ada.Strings.Unbounded.Unbounded_String;
       --  The reader's language (a BCP 47 tag, "" for none), which chooses
-      --  among a book's renditions; set by the caller before Open.
+      --  among a book's renditions; set by the caller before Open, or with
+      --  Set_Language.
       Language : Ada.Strings.Unbounded.Unbounded_String;
+      --  The marks of the book's other renditions, kept as they are until
+      --  their rendition is read again; Marks and Aside hold 256 at most.
+      Aside : Annotations.Vector;
       Match, Match_End : Natural := 0;
       Selection_Start, Selection_End : Natural := 0;
       Extending_Left : Boolean := False;
@@ -192,6 +199,17 @@ package Books.Reader is
    procedure Finish (S : in out Session; Font : in out Textrender.Renderer);
    procedure Open (S : in out Session; Path : String; Font : in out Textrender.Renderer; Width, Height : Positive);
    --  Area is the page slot's whole width (Styles.Preferences.Area).
+   --  Change the reader's language, and with it the rendition (Resize).
+   procedure Set_Language (S : in out Session; Font : in out Textrender.Renderer; Value : String);
+   --  Where the page area or language makes another of the book's renditions
+   --  the one Multiple-Rendition selection chooses, read that one: at the
+   --  place its rendition mapping document gives for the page shown, else at
+   --  the start of the chapter at the same place in the reading order. The
+   --  marks of the rendition left are set aside, those of the one read come
+   --  back, and the history is cleared. Nothing changes where it does not
+   --  load. Switched tells whether it did.
+   procedure Reselect (S : in out Session; Font : in out Textrender.Renderer; Switched : out Boolean);
+   --  Lay the page out again at a new size, choosing the rendition again.
    procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive;
                      Area : Natural := 0);
    procedure Execute (S : in out Session; Font : in out Textrender.Renderer; Action : Command;

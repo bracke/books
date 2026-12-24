@@ -92,7 +92,9 @@ package body Books.Reader is
       M : Annotation;
    begin
       S.Notice := OK;
-      if S.Marks.Last_Index >= 256 or else Note'Length > 4096 or else not Guikit.Utf8.Is_Valid (Note) then
+      if S.Marks.Last_Index + S.Aside.Last_Index >= 256 or else Note'Length > 4096
+        or else not Guikit.Utf8.Is_Valid (Note)
+      then
          S.Notice := Too_Large;
          return;
       elsif Is_Bookmark then
@@ -153,6 +155,18 @@ package body Books.Reader is
       end if;
    end Remove;
 
+   --  An element's place starts at the line break before its text: the
+   --  offset of its text, past the breaks, so the page shown is the one its
+   --  text starts on.
+   function Past_Breaks (Visible : Unbounded_String; Offset : Natural) return Natural is
+      Result : Natural := Offset;
+   begin
+      while Result < Length (Visible) and then Element (Visible, Result + 1) = ASCII.LF loop
+         Result := Result + 1;
+      end loop;
+      return Result;
+   end Past_Breaks;
+
    --  Stage replacements so a malformed link or chapter cannot discard the current page.
    procedure Visit
      (S : in out Session; Font : in out Textrender.Renderer; At_Point : Location;
@@ -193,18 +207,18 @@ package body Books.Reader is
                S.Notice := Invalid_URI;
                return;
             end if;
-            Offset := Resolved;
+            Offset := Past_Breaks ((if Changed then Doc.Visible else S.Doc.Visible), Resolved);
          end;
       elsif Fragment /= "" then
          if Changed then
             Anchor := Documents.Anchor (Doc, Fragment);
             if Anchor /= 0 then
-               Offset := Doc.Info (Anchor).First;
+               Offset := Past_Breaks (Doc.Visible, Doc.Info (Anchor).First);
             end if;
          else
             Anchor := Documents.Anchor (S.Doc, Fragment);
             if Anchor /= 0 then
-               Offset := S.Doc.Info (Anchor).First;
+               Offset := Past_Breaks (S.Doc.Visible, S.Doc.Info (Anchor).First);
             end if;
          end if;
          if Anchor = 0 then
@@ -283,6 +297,7 @@ package body Books.Reader is
       S.Past.Clear;
       S.Future.Clear;
       S.Marks.Clear;
+      S.Aside.Clear;
       S.Current_Mark := 0;
       S.Writable := True;
       S.Dirty := False;
@@ -340,16 +355,156 @@ package body Books.Reader is
       Finish (S, Font);
    end Open;
 
+   --  The offset in S.Doc's Visible where a mapping location lies, or -1
+   --  where it lies in another chapter or names nothing there.
+   function Offset_Here (S : Session; L : Publications.Map_Location) return Integer is
+      Fragment : constant String := To_String (L.Fragment);
+   begin
+      if Length (L.Path) = 0 then
+         return (if CFI.Occurrence (S.Pub, Fragment) = Natural (S.Doc.Occurrence) then CFI.Resolve (S.Doc, Fragment)
+                 else -1);
+      elsif L.Path /= S.Doc.Path then
+         return -1;
+      elsif Fragment = "" then
+         return 0;
+      elsif CFI.Is_CFI (Fragment) then
+         return CFI.Resolve (S.Doc, Fragment);
+      end if;
+      declare
+         Anchor : constant Natural := Documents.Anchor (S.Doc, Fragment);
+      begin
+         return (if Anchor = 0 then -1 else S.Doc.Info (Anchor).First);
+      end;
+   end Offset_Here;
+
+   procedure Reselect (S : in out Session; Font : in out Textrender.Renderer; Switched : out Boolean) is
+      Want : Positive;
+   begin
+      Switched := False;
+      if S.Status /= OK or else S.Pub.Renditions.Last_Index < 2 then
+         return;
+      end if;
+      Want := Publications.Selected (S.Pub, S.Options, To_String (S.Language));
+      if Want = S.Pub.Rendition then
+         return;
+      end if;
+      declare
+         Old_Pub : constant Publications.Publication := S.Pub;
+         Old_Guide : constant Navigation.Guide := S.Guide;
+         Leaving : constant Unbounded_String := S.Pub.Package_Path;
+         Target : constant Unbounded_String := S.Pub.Renditions (Want).Path;
+         Place : Natural := 1;
+         New_Pub : Publications.Publication;
+         Status : Code;
+         Goal : Publications.Map_Location;
+         Found : Boolean := False;
+         Spine : Types.Occurrence_ID := 1;
+         Kept, Back : Annotations.Vector;
+      begin
+         --  The first point of the mapping with a location on the page shown:
+         --  one a visit to it would show.
+         Points :
+         for Point of S.Pub.Mapping loop
+            for L of Point loop
+               if L.Rendition = Leaving and then Offset_Here (S, L) >= 0
+                 and then Layout.Page_At (S.Flow, Past_Breaks (S.Doc.Visible, Natural (Offset_Here (S, L)))) = S.Page
+               then
+                  for M of Point loop
+                     if M.Rendition = Target then
+                        Goal := M;
+                        Found := True;
+                        exit Points;
+                     end if;
+                  end loop;
+               end if;
+            end loop;
+         end loop Points;
+         for K in 1 .. S.Pub.Spine.Last_Index loop
+            if S.Pub.Spine (K).ID = S.Doc.Occurrence then
+               Place := K;
+            end if;
+         end loop;
+         Publications.Load (S.Book, S.Stop, New_Pub, Status, Allow_Missing_Images => True, Only => Want);
+         if Status /= OK or else New_Pub.Spine.Is_Empty then
+            return;
+         end if;
+         S.Pub := New_Pub;
+         Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, Status);
+         if Status /= OK then
+            S.Pub := Old_Pub;
+            S.Guide := Old_Guide;
+            return;
+         end if;
+         if Found and then Length (Goal.Path) = 0 then
+            Found := CFI.Occurrence (S.Pub, To_String (Goal.Fragment)) /= 0;
+            if Found then
+               Spine := Types.Occurrence_ID (CFI.Occurrence (S.Pub, To_String (Goal.Fragment)));
+            end if;
+         elsif Found then
+            Found := False;
+            for C of S.Pub.Spine loop
+               if S.Pub.Manifest (C.Reference).Path = Goal.Path then
+                  Spine := C.ID;
+                  Found := True;
+                  exit;
+               end if;
+            end loop;
+         end if;
+         if Found then
+            Visit (S, Font, (Spine, 0), To_String (Goal.Fragment), Reload => True);
+         end if;
+         if not Found or else S.Notice /= OK then
+            Visit (S, Font, (S.Pub.Spine (Positive'Min (Place, S.Pub.Spine.Last_Index)).ID, 0), Reload => True);
+         end if;
+         if S.Notice /= OK then
+            S.Pub := Old_Pub;
+            S.Guide := Old_Guide;
+            return;
+         end if;
+         --  The marks follow their renditions.
+         for M of S.Marks loop
+            Kept.Append ((M with delta Rendition => Leaving));
+         end loop;
+         for M of S.Aside loop
+            if M.Rendition = Target then
+               Back.Append ((M with delta Rendition => Null_Unbounded_String));
+            else
+               Kept.Append (M);
+            end if;
+         end loop;
+         S.Marks.Move (Back);
+         S.Aside.Move (Kept);
+         S.Current_Mark := 0;
+         Resolve_Marks (S);
+         S.Past.Clear;
+         S.Future.Clear;
+         S.Dirty := True;
+         Switched := True;
+      end;
+   end Reselect;
+
+   procedure Set_Language (S : in out Session; Font : in out Textrender.Renderer; Value : String) is
+      Switched : Boolean;
+   begin
+      S.Language := To_Unbounded_String (Value);
+      Reselect (S, Font, Switched);
+   end Set_Language;
+
    procedure Resize (S : in out Session; Font : in out Textrender.Renderer; Width, Height : Positive;
                      Area : Natural := 0) is
       Old : constant Styles.Preferences := S.Options;
       H : constant Positive := S.Height;
+      Switched : Boolean;
    begin
       if S.Status = OK and then (Width /= Old.Width or else Height /= H or else Area /= Old.Area) then
          S.Options.Width := Width;
          S.Options.Area := Area;
          S.Options.Height := Height;
          S.Height := Height;
+         Reselect (S, Font, Switched);
+         if Switched then
+            return;
+         end if;
          Visit (S, Font, Here (S), Reload => True);
          if S.Notice /= OK then
             S.Options := Old;
@@ -422,6 +577,7 @@ package body Books.Reader is
    procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False) is
    begin
       S.Marks.Clear;
+      S.Aside.Clear;
       S.Current_Mark := 0;
       S.Past.Clear;
       S.Future.Clear;

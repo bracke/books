@@ -1062,6 +1062,12 @@ package body Books.Desktop is
          elsif E.Primary and then Key = K.L then
             V.Preferences.Locale := Language'Val ((Language'Pos (V.Preferences.Locale) + 1) mod 3);
             Select_Language (V.Preferences.Locale);
+            --  The language chooses among a book's renditions too.
+            for I in 1 .. V.Count loop
+               if Tabs (I) /= null and then not Tabs (I).Loading then
+                  Reader.Set_Language (Tabs (I).all, Font, Localization.Locale_Code);
+               end if;
+            end loop;
          elsif not Headless and then (Key = K.F11 or else
                                       (Key = K.Escape and then W.Full_Screen.Is_Full_Screen (Native)))
          then

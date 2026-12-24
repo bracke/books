@@ -31,6 +31,10 @@ package body Books.Storage is
       then CFI.Point (S.Pub, M.First.Spine, To_String (M.First.Local_CFI))
       else CFI.Span (S.Pub, M.First.Spine, To_String (M.First.Local_CFI), To_String (M.Limit.Local_CFI)));
 
+   --  The marks of the rendition read, then those set aside.
+   function All_Marks (S : Reader.Session) return Reader.Annotations.Vector is
+     (Reader.Annotations."&" (S.Marks, S.Aside));
+
    function Snapshot (S : Reader.Session; Exporting : Boolean := False) return String is
       D : Document;
       Root : constant Node := D.New_Object;
@@ -73,10 +77,12 @@ package body Books.Storage is
          Number (Root, "size", S.Options.Base_Size);
          D.Set_Member (Root, "publisher", D.New_Boolean (S.Options.Publisher));
          D.Set_Member (Root, "position", Point (Locations.Capture (S.Doc, Reader.Here (S).Offset)));
+         Text (Root, "rendition", S.Pub.Package_Path);
       end if;
-      for M of S.Marks loop
+      for M of All_Marks (S) loop
          declare
             Obj : constant Node := D.New_Object;
+            Here : constant Boolean := Length (M.Rendition) = 0;
          begin
             Text (Obj, "id", M.ID);
             Text (Obj, "created", M.Created);
@@ -87,7 +93,9 @@ package body Books.Storage is
             D.Set_Member (Obj, "color", D.New_String (M.Color'Image));
             D.Set_Member (Obj, "first", Point (M.First));
             D.Set_Member (Obj, "limit", Point (M.Limit));
-            if Exporting and then Length (M.First.Local_CFI) > 0 then
+            --  The rendition it was made in: the one read, or one set aside.
+            Text (Obj, "rendition", (if Here then S.Pub.Package_Path else M.Rendition));
+            if Exporting and then Here and then Length (M.First.Local_CFI) > 0 then
                --  For other reading systems: the mark's EPUB CFI, and its
                --  end's where it ends in another chapter.
                Text (Obj, "epubcfi", To_Unbounded_String (Mark_CFI (S, M)));
@@ -107,7 +115,9 @@ package body Books.Storage is
    type State is record
       Position : Locations.Anchor;
       Options : Styles.Preferences;
-      Marks : Reader.Annotations.Vector;
+      Marks, Aside : Reader.Annotations.Vector;
+      --  Whether Position was kept in another rendition than the one read.
+      Elsewhere : Boolean := False;
    end record;
    Bad : exception;
    function Decode (Data : String; Pub : Publications.Publication; Options : Styles.Preferences;
@@ -133,14 +143,15 @@ package body Books.Storage is
          end if;
          return To_Unbounded_String (V);
       end Text;
-      function Point (Obj : Node; Name : String) return Locations.Anchor is
+      --  Here: whether it is of the rendition read, whose spine it must fit.
+      function Point (Obj : Node; Name : String; Here : Boolean := True) return Locations.Anchor is
          A : Locations.Anchor;
          N : constant Node := Member (Obj, Name, Object_Value);
       begin
          A.Spine := Types.Occurrence_ID (Number (N, "spine"));
          A.Path := Text (N, "path", 4096);
-         if Positive (A.Spine) > Pub.Spine.Last_Index or else
-           Pub.Manifest (Pub.Spine (Positive (A.Spine)).Reference).Path /= A.Path
+         if Here and then (Positive (A.Spine) > Pub.Spine.Last_Index or else
+                           Pub.Manifest (Pub.Spine (Positive (A.Spine)).Reference).Path /= A.Path)
          then
             raise Bad;
          end if;
@@ -172,7 +183,9 @@ package body Books.Storage is
       Value.Options := Options;
       Value.Options.Base_Size := Number (Root, "size");
       Value.Options.Publisher := D.As_Boolean (Member (Root, "publisher", Boolean_Value));
-      Value.Position := Point (Root, "position");
+      Value.Elsewhere := Is_Present (D.Member (Root, "rendition"))
+        and then Text (Root, "rendition", 4096) /= Pub.Package_Path;
+      Value.Position := Point (Root, "position", Here => not Value.Elsewhere);
       List := Member (Root, "annotations", Array_Value);
       if D.Length (List) > 256 then
          return Invalid;
@@ -192,17 +205,29 @@ package body Books.Storage is
             M.Quote := Text (Obj, "quote", 512);
             M.Is_Bookmark := D.As_Boolean (Member (Obj, "bookmark", Boolean_Value));
             M.Color := Reader.Tint'Value (To_String (Text (Obj, "color", 12)));
-            M.First := Point (Obj, "first");
-            M.Limit := Point (Obj, "limit");
+            if Is_Present (D.Member (Obj, "rendition")) and then Text (Obj, "rendition", 4096) /= Pub.Package_Path then
+               --  A mark of another rendition, kept aside as it is.
+               M.Rendition := Text (Obj, "rendition", 4096);
+            end if;
+            M.First := Point (Obj, "first", Here => Length (M.Rendition) = 0);
+            M.Limit := Point (Obj, "limit", Here => Length (M.Rendition) = 0);
             if Length (M.ID) /= 32 or else (for some Other of Value.Marks => Other.ID = M.ID)
+              or else (for some Other of Value.Aside => Other.ID = M.ID)
               or else M.First.Spine > M.Limit.Spine
-              or else (if M.First.Spine = M.Limit.Spine then M.First.Offset > M.Limit.Offset
+              or else (Length (M.Rendition) > 0 and then M.First.Spine = M.Limit.Spine
+                       and then M.First.Offset > M.Limit.Offset)
+            then
+               raise Bad;
+            elsif Length (M.Rendition) > 0 then
+               Value.Aside.Append (M);
+            elsif (if M.First.Spine = M.Limit.Spine then M.First.Offset > M.Limit.Offset
                        else M.Is_Bookmark or else not Pub.Spine (Positive (M.First.Spine)).Linear
                          or else not Pub.Spine (Positive (M.Limit.Spine)).Linear)
             then
                raise Bad;
+            else
+               Value.Marks.Append (M);
             end if;
-            Value.Marks.Append (M);
          end;
       end loop;
       return Saved;
@@ -291,12 +316,19 @@ package body Books.Storage is
       end if;
       if Status in Saved | Recovered then
          S.Options := Value.Options;
-         Reader.Restore (S, Font, Value.Position);
+         if Value.Elsewhere then
+            --  Kept in another rendition: where this one opened, with the size
+            --  and styles kept.
+            Reader.Apply_Defaults (S, Font, S.Options.Base_Size, S.Options.Publisher);
+         else
+            Reader.Restore (S, Font, Value.Position);
+         end if;
          if S.Notice /= Errors.OK then
             S.Options := Old;
             return Invalid;
          end if;
          S.Marks.Move (Value.Marks);
+         S.Aside.Move (Value.Aside);
          Reader.Resolve_Marks (S);
          S.Current_Mark := 0;
          S.Writable := True;
@@ -332,7 +364,7 @@ package body Books.Storage is
       Append (Result, LF & LF);
       Plain (S.Pub.Creator);
       Append (Result, LF);
-      for M of S.Marks loop
+      for M of All_Marks (S) loop
          Append (Result, LF & "## ");
          Plain (M.First.Path);
          Append (Result, " (" & M.First.Spine'Image & "," & M.First.Offset'Image & ")");
@@ -341,7 +373,11 @@ package body Books.Storage is
             Plain (M.Limit.Path);
             Append (Result, " (" & M.Limit.Spine'Image & "," & M.Limit.Offset'Image & ")");
          end if;
-         if Length (M.First.Local_CFI) > 0 then
+         if Length (M.Rendition) > 0 then
+            Append (Result, LF & LF & "(");
+            Plain (M.Rendition);
+            Append (Result, ")");
+         elsif Length (M.First.Local_CFI) > 0 then
             Append (Result, LF & LF & "`" & Mark_CFI (S, M) & "`");
          end if;
          Append (Result, LF & LF & "> ");

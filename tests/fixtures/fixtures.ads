@@ -27,9 +27,14 @@ package Fixtures is
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
-      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "") return String;
+      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
+      Extra : String := "") return String;
    --  Container_XML, when given, replaces META-INF/container.xml (which lists
-   --  book.opf); Second_Package, when given, is written as two.opf.
+   --  book.opf); Second_Package, when given, is written as two.opf. Extra
+   --  holds more files, each its name and content after Separator.
+   Separator : constant Character := ASCII.NUL;
+   --  A file of Extra.
+   function File (Name, Content : String) return String is (Separator & Name & Separator & Content);
 
    --  META-INF/encryption.xml declaring Algorithm for the resource at URI.
    function Encryption_XML (URI, Algorithm : String) return String is
@@ -42,4 +47,14 @@ package Fixtures is
    function Outer (Inner : String; Name : String := "Book.EPUB"; Other_Name, Other : String := "")
      return String;
    procedure Write (Path : String; Data : String);
+
+   --  A book of two renditions: book.opf ("Fixture", one.xhtml, paragraphs
+   --  p1 .. p6 beginning "First" .. "Sixth") and two.opf ("Zweite",
+   --  de.xhtml, q1 .. q6 beginning "Erste" .. "Sechste"), the second chosen
+   --  by Selection. Its rendition mapping document map.xhtml pairs p3 with
+   --  q3 by epub:rendition and p5 with q6 by CFIs into the packages, unless
+   --  Mapping is False. Each has a second chapter, end.xhtml ("End") and
+   --  ende.xhtml ("Ende").
+   function Renditions (Selection : String := "rendition:media=""(min-width: 1000px)""";
+                        Mapping : Boolean := True) return String;
 end Fixtures;

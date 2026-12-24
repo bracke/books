@@ -25,6 +25,23 @@ package Books.Publications is
    type Spread_Side is (Any_Side, Left_Side, Right_Side, Center_Side);
    type Spread_Rule is (Spread_Auto, Spread_None, Spread_Landscape, Spread_Both);
 
+   --  A package rootfile of the container: its path, and its rendition
+   --  selection attributes (Has_ for each one given).
+   type Rootfile is record
+      Path, Media, Language : Text;
+      Has_Media, Has_Language : Boolean := False;
+   end record;
+   package Rootfiles is new Ada.Containers.Vectors (Positive, Rootfile);
+   --  One location of a rendition mapping document's point (a ul): in the
+   --  rendition whose package is Rendition, the content document Path at
+   --  Fragment; Path is "" where the location is a CFI into the package.
+   type Map_Location is record
+      Rendition, Path, Fragment : Text;
+   end record;
+   package Map_Locations is new Ada.Containers.Vectors (Positive, Map_Location);
+   use type Map_Locations.Vector;
+   package Map_Points is new Ada.Containers.Vectors (Positive, Map_Locations.Vector);
+
    type Chapter is record
       ID : Types.Occurrence_ID;
       Reference : Text;
@@ -58,6 +75,10 @@ package Books.Publications is
       --  not load, the first that does.
       Rendition : Positive := 1;
       Alternatives : Natural := 0;
+      --  The container's package rootfiles, and the points of its rendition
+      --  mapping document (empty without one, or with one Books cannot read).
+      Renditions : Rootfiles.Vector;
+      Mapping : Map_Points.Vector;
       Missing_Images : Natural := 0;
       Manifest : Manifest_Maps.Map;
       Spine : Chapters.Vector;
@@ -106,7 +127,13 @@ package Books.Publications is
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Errors.Code; Allow_Missing_Images : Boolean := False;
-      Viewport : Styles.Preferences := (others => <>); Language : String := "");
+      Viewport : Styles.Preferences := (others => <>); Language : String := "";
+      Only : Natural := 0);
+   --  Only, when not zero, reads that rendition and no other.
+
+   --  The rendition Load would select among P's renditions for Viewport and
+   --  Language.
+   function Selected (P : Publication; Viewport : Styles.Preferences; Language : String) return Positive;
 
    --  Whether Tag (rendition:language) matches the language range Want, as
    --  RFC 4647 basic filtering: the same, or Want followed by a hyphen,

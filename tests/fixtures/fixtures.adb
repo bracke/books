@@ -1,3 +1,4 @@
+with Ada.Strings.Fixed;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with CryptoLib.Checksums;
@@ -33,7 +34,8 @@ package body Fixtures is
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
-      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "") return String is
+      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
+      Extra : String := "") return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
       procedure Add (Entry_Name, Text : String; Deflate : Boolean := False; Outside : Boolean := False) is
@@ -105,6 +107,20 @@ package body Fixtures is
          Add ("theme.css", CSS);
       end if;
       Add ((if Kind = Unsafe then "../one.xhtml" else "one.xhtml"), Chapter_XML, True);
+      declare
+         I : Natural := Extra'First;
+      begin
+         while I <= Extra'Last loop
+            declare
+               Name_End : constant Natural := Ada.Strings.Fixed.Index (Extra, [Separator], I + 1);
+               Next : constant Natural := Ada.Strings.Fixed.Index (Extra, [Separator], Name_End + 1);
+               Last : constant Natural := (if Next = 0 then Extra'Last else Next - 1);
+            begin
+               Add (Extra (I + 1 .. Name_End - 1), Extra (Name_End + 1 .. Last), True);
+               I := Last + 1;
+            end;
+         end loop;
+      end;
       if Kind = Duplicate then
          Add ("one.xhtml", "duplicate");
       end if;
@@ -173,6 +189,65 @@ package body Fixtures is
       end;
       return To_String (Content);
    end Outer;
+
+   function Renditions (Selection : String := "rendition:media=""(min-width: 1000px)""";
+                        Mapping : Boolean := True) return String is
+      function Word (I : Positive; German : Boolean) return String is
+        (if German then (case I is when 1 => "Erste", when 2 => "Zweite", when 3 => "Dritte", when 4 => "Vierte",
+                                    when 5 => "Fuenfte", when others => "Sechste")
+         else (case I is when 1 => "First", when 2 => "Second", when 3 => "Third", when 4 => "Fourth",
+                          when 5 => "Fifth", when others => "Sixth"));
+      Filler : constant String := " words to fill the page, and more words, so that every paragraph takes"
+        & " several lines of the narrow page and the chapter runs over several pages.";
+      function Body_Of (Prefix : String; Names : String) return String is
+         Result : Unbounded_String;
+      begin
+         for I in 1 .. 6 loop
+            Append (Result, "<p id=""" & Prefix & Character'Val (48 + I) & """>"
+                    & Word (I, Names = "de") & Filler & "</p>");
+         end loop;
+         return "<html xmlns=""http://www.w3.org/1999/xhtml""><head><title>t</title></head><body>"
+           & To_String (Result) & "</body></html>";
+      end Body_Of;
+      function Replaced (S, From, Into : String) return String is
+         At_From : constant Positive := Ada.Strings.Fixed.Index (S, From);
+      begin
+         return Ada.Strings.Fixed.Replace_Slice (S, At_From, At_From + From'Length - 1, Into);
+      end Replaced;
+      --  Each with a second chapter, "End" and "Ende".
+      function Two_Chapters (Package_XML, Second_Chapter : String) return String is
+        (Replaced (Replaced (Package_XML, "</manifest>", "<item id=""c2"" href=""" & Second_Chapter
+                             & """ media-type=""application/xhtml+xml""/></manifest>"),
+                   "</spine>", "<itemref idref=""c2""/></spine>"));
+      function Short (Word : String) return String is
+        ("<html xmlns=""http://www.w3.org/1999/xhtml""><head><title>t</title></head><body><p>" & Word
+         & "</p></body></html>");
+      First : constant String := Two_Chapters (OPF, "end.xhtml");
+      Second : constant String :=
+        Two_Chapters (Replaced (Replaced (OPF, ">Fixture<", ">Zweite<"), "href=""one.xhtml""", "href=""de.xhtml"""),
+                      "ende.xhtml");
+      Map : constant String :=
+        "<html xmlns=""http://www.w3.org/1999/xhtml"" xmlns:epub=""http://www.idpf.org/2007/ops""><head>"
+        & "<meta name=""epub.multiple.renditions.version"" content=""1.0""/></head><body>"
+        & "<nav epub:type=""resource-map"">"
+        & "<ul><li><a href=""one.xhtml#p3"" epub:rendition=""book.opf""/></li>"
+        & "<li><a href=""de.xhtml#q3"" epub:rendition=""two.opf""/></li></ul>"
+        & "<ul><li><a href=""book.opf#epubcfi(/6/2!/4/10)""/></li>"
+        & "<li><a href=""two.opf#epubcfi(/6/2!/4/12)""/></li></ul></nav></body></html>";
+   begin
+      return Build
+        (Package_XML => First, Chapter_XML => Body_Of ("p", "en"), Second_Package => Second,
+         Container_XML => "<container version=""1.0"" xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"" "
+           & "xmlns:rendition=""http://www.idpf.org/2013/rendition""><rootfiles>"
+           & "<rootfile full-path=""book.opf"" media-type=""application/oebps-package+xml""/>"
+           & "<rootfile full-path=""two.opf"" media-type=""application/oebps-package+xml"" " & Selection & "/>"
+           & "</rootfiles>"
+           & (if Mapping then "<links><link href=""map.xhtml"" rel=""mapping"" media-type=""application/xhtml+xml""/>"
+              & "</links>" else "")
+           & "</container>",
+         Extra => File ("de.xhtml", Body_Of ("q", "de")) & File ("end.xhtml", Short ("End"))
+           & File ("ende.xhtml", Short ("Ende")) & (if Mapping then File ("map.xhtml", Map) else ""));
+   end Renditions;
 
    procedure Write (Path : String; Data : String) is
       package IO renames Ada.Streams.Stream_IO;

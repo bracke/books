@@ -1,6 +1,7 @@
 with Ada.Strings.Fixed;
 with Ada.Characters.Handling;
 with Ada.Streams;
+with Books.CFI;
 with Books.CSS;
 with Books.URIs;
 with Books.XML;
@@ -76,13 +77,7 @@ package body Books.Publications is
       end loop;
    end Deobfuscate;
    Invalid, Unsupported, Cancel : exception;
-   --  A package rootfile: its path, and its rendition selection attributes
-   --  (Has_ for each one given).
-   type Rootfile is record
-      Path, Media, Language : Text;
-      Has_Media, Has_Language : Boolean := False;
-   end record;
-   package Paths is new Ada.Containers.Vectors (Positive, Rootfile);
+   package Paths renames Publications.Rootfiles;
    Rendition_NS : constant String := "http://www.idpf.org/2013/rendition";
 
    function Language_Matches (Tag, Want : String) return Boolean is
@@ -95,7 +90,7 @@ package body Books.Publications is
                            and then T (T'First + W'Length) = '-'));
    end Language_Matches;
 
-   function Rootfiles (Tree : XML.Elements.Vector) return Paths.Vector is
+   function Rootfiles_Of (Tree : XML.Elements.Vector) return Paths.Vector is
       List : Paths.Vector;
       Parent : Natural := 0;
    begin
@@ -141,7 +136,108 @@ package body Books.Publications is
          raise Invalid;
       end if;
       return List;
-   end Rootfiles;
+   end Rootfiles_Of;
+
+   --  The points of the container's rendition mapping document (EPUB
+   --  Multiple-Rendition Publications 1.1, section 5): the link of rel
+   --  mapping, its body's nav of epub:type resource-map, each ul a point,
+   --  each li's a one location, named by its epub:rendition package or as a
+   --  CFI into a package. Empty where there is no single such link or Books
+   --  cannot read the document; locations of other packages are left out.
+   function Mapping_Of
+     (Book : in out Containers.Source; Stop : Jobs.Cancellation; Tree : XML.Elements.Vector;
+      List : Paths.Vector) return Map_Points.Vector
+   is
+      EPUB_NS : constant String := "http://www.idpf.org/2007/ops";
+      XHTML_NS : constant String := "http://www.w3.org/1999/xhtml";
+      Max_Points : constant := 65_536;
+      Href : Text;
+      Links : Natural := 0;
+      Doc : XML.Elements.Vector;
+      Status : Code;
+      Result : Map_Points.Vector;
+      function Known (Path : Text) return Boolean is (for some R of List => R.Path = Path);
+      function Under (I, Ancestor : Natural) return Boolean is
+         K : Natural := I;
+      begin
+         while K /= 0 loop
+            if K = Ancestor then
+               return True;
+            end if;
+            K := Doc (K).Parent;
+         end loop;
+         return False;
+      end Under;
+   begin
+      for I in 2 .. Tree.Last_Index loop
+         if Tree (I).URI = OCF and then Tree (I).Name = "link" and then XML.Get (Tree (I), "rel") = "mapping"
+           and then XML.Get (Tree (I), "media-type") = "application/xhtml+xml"
+         then
+            Links := Links + 1;
+            Href := To_Unbounded_String (XML.Get (Tree (I), "href"));
+         end if;
+      end loop;
+      if Links /= 1 then
+         return Result;
+      end if;
+      declare
+         Where : constant URIs.Target := URIs.Resolve ("", To_String (Href));
+      begin
+         if not Where.Valid or else Where.Fragment /= "" or else Where.Query /= "" then
+            return Result;
+         end if;
+         XML.Load (Book, To_String (Where.Path), Stop, Doc, Status, Mixed => False);
+         if Status = Stopped then
+            raise Cancel;
+         elsif Status /= OK or else Doc.Is_Empty or else Doc (1).URI /= XHTML_NS or else Doc (1).Name /= "html" then
+            return Result;
+         end if;
+         for N in 2 .. Doc.Last_Index loop
+            if Doc (N).URI = XHTML_NS and then Doc (N).Name = "nav"
+              and then Doc (Doc (N).Parent).Name = "body" and then Doc (Doc (N).Parent).Parent = 1
+              and then XML.Get (Doc (N), "type", EPUB_NS) = "resource-map"
+            then
+               for U in N + 1 .. Doc.Last_Index loop
+                  if Doc (U).URI = XHTML_NS and then Doc (U).Name = "ul" and then Doc (U).Parent = N then
+                     declare
+                        Point : Map_Locations.Vector;
+                     begin
+                        for A in U + 1 .. Doc.Last_Index loop
+                           exit when not Under (A, U);
+                           if Doc (A).URI = XHTML_NS and then Doc (A).Name = "a" and then Doc (A).Parent /= 0
+                             and then Doc (Doc (A).Parent).Name = "li" and then Doc (Doc (A).Parent).Parent = U
+                           then
+                              declare
+                                 Base : constant String := To_String (Where.Path);
+                                 Link : constant URIs.Target := URIs.Resolve (Base, XML.Get (Doc (A), "href"));
+                                 Named : constant String := XML.Get (Doc (A), "rendition", EPUB_NS);
+                                 Owner : constant URIs.Target :=
+                                   (if Named = "" then (Valid => False) else URIs.Resolve (Base, Named));
+                              begin
+                                 if not Link.Valid or else Point.Last_Index = 16 then
+                                    null;
+                                 elsif Owner.Valid and then Known (Owner.Path) then
+                                    Point.Append (Map_Location'(Owner.Path, Link.Path, Link.Fragment));
+                                 elsif Named = "" and then Known (Link.Path)
+                                   and then CFI.Is_CFI (To_String (Link.Fragment))
+                                 then
+                                    Point.Append (Map_Location'(Link.Path, Null_Unbounded_String, Link.Fragment));
+                                 end if;
+                              end;
+                           end if;
+                        end loop;
+                        if Point.Last_Index >= 2 and then Result.Last_Index < Max_Points then
+                           Result.Append (Point);
+                        end if;
+                     end;
+                  end if;
+               end loop;
+               return Result;
+            end if;
+         end loop;
+      end;
+      return Result;
+   end Mapping_Of;
 
    procedure Validate_Fallbacks (P : Publication) is
    begin
@@ -521,12 +617,16 @@ package body Books.Publications is
       return 1;
    end Select_Rendition;
 
+   function Selected (P : Publication; Viewport : Styles.Preferences; Language : String) return Positive is
+     (if P.Renditions.Last_Index < 2 then P.Rendition else Select_Rendition (P.Renditions, Viewport, Language));
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False;
-      Viewport : Styles.Preferences := (others => <>); Language : String := "")
+      Viewport : Styles.Preferences := (others => <>); Language : String := "";
+      Only : Natural := 0)
    is
-      Tree : XML.Elements.Vector;
+      Tree, Tree_Of_Container : XML.Elements.Vector;
       List : Paths.Vector;
       Chosen : Positive := 1;
       Candidate : Publication;
@@ -540,11 +640,16 @@ package body Books.Publications is
       if Status /= OK then
          return;
       end if;
-      List := Rootfiles (Tree);
+      List := Rootfiles_Of (Tree);
+      Tree_Of_Container := Tree;
+      if Only > List.Last_Index then
+         Status := Invalid_Package;
+         return;
+      end if;
       --  The rendition selected first, then the others in their order, the
       --  first that loads read.
-      Chosen := Select_Rendition (List, Viewport, Language);
-      for Turn in 1 .. List.Last_Index loop
+      Chosen := (if Only /= 0 then Only else Select_Rendition (List, Viewport, Language));
+      for Turn in 1 .. (if Only /= 0 then 1 else List.Last_Index) loop
          declare
             Index : constant Positive :=
               (if Turn = 1 then Chosen elsif Turn <= Chosen then Turn - 1 else Turn);
@@ -562,6 +667,10 @@ package body Books.Publications is
                   Result := Candidate;
                   Result.Rendition := Index;
                   Result.Alternatives := List.Last_Index - 1;
+                  Result.Renditions := List;
+                  if List.Last_Index > 1 then
+                     Result.Mapping := Mapping_Of (Book, Stop, Tree_Of_Container, List);
+                  end if;
                   return;
                exception
                   when Invalid => Status := Invalid_Package;

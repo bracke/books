@@ -253,6 +253,48 @@ begin
       Annotate (S, "backwards", Blue);
       Assert (S.Marks.Last_Element.Quote = Both, "reverse quote");
    end;
+   --  The marks of a book's renditions are kept with their renditions.
+   declare
+      Book : constant String := Root & "/renditions.epub";
+      R, Back : Session;
+      Data : Unbounded_String;
+   begin
+      Fixtures.Write (Book, Fixtures.Renditions);
+      Open (R, Book, Font, 1200, 100);
+      Assert (Load (Store, R, Font) = Absent and then R.Pub.Rendition = 2, "wide: the second");
+      Annotate (R, "in two", Green, Is_Bookmark => True);
+      Resize (R, Font, 600, 100);
+      Assert (R.Pub.Rendition = 1 and then R.Aside.Last_Index = 1, "the first, its mark aside");
+      Execute (R, Font, Next);
+      Annotate (R, "in one", Blue, Is_Bookmark => True);
+      Assert (Save (Store, R) = Saved, "save both");
+      Data := To_Unbounded_String (Snapshot (R));
+      Assert (Ada.Strings.Fixed.Index (To_String (Data), """rendition"":""two.opf""") > 0
+              and then Ada.Strings.Fixed.Index (To_String (Data), """rendition"":""book.opf""") > 0,
+              "each mark names its rendition");
+      --  Read back in the second: its mark is shown, the first's kept aside,
+      --  and the position kept in the first is not looked for in it.
+      Open (Back, Book, Font, 1200, 100);
+      declare
+         O : constant Outcome := Load (Store, Back, Font);
+      begin
+         Assert (O = Saved, "loads in the other rendition " & O'Image & " " & Back.Notice'Image);
+      end;
+      Assert (Back.Pub.Rendition = 2 and then Back.Marks.Last_Index = 1 and then Back.Marks (1).Note = "in two"
+              and then Back.Aside.Last_Index = 1 and then Back.Aside (1).Note = "in one"
+              and then To_String (Back.Aside (1).Rendition) = "book.opf", "marks by rendition");
+      Assert (Back.Page = 1, "a position of another rendition is not looked for");
+      Resize (Back, Font, 600, 100);
+      Assert (Back.Marks.Last_Index = 1 and then Back.Marks (1).Note = "in one"
+              and then Back.Aside (1).Note = "in two", "switched back");
+      --  Read back in the first: at the position kept there.
+      Open (Back, Book, Font, 600, 100);
+      Assert (Load (Store, Back, Font) = Saved and then Back.Page = R.Page and then Back.Page > 1,
+              "the position kept in its rendition" & Back.Page'Image);
+      Assert (Export (Back, Root & "/marks.md", Markdown => True), "export");
+      Assert (Ada.Strings.Fixed.Index (To_String (Read (Root & "/marks.md", 65_536)), "in two") > 0,
+              "the export holds the marks set aside");
+   end;
    Assert (not Acquire (Store, ""), "release");
    Assert (Probe_Writer = 0, "another process can acquire after release");
    Assert (Load (Store, Other, Font) = Unavailable, "no lock");

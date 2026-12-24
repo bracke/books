@@ -2277,5 +2277,126 @@ begin
       Assert (To_String (S.Pub.Title) = "Fixture" and then S.Pub.Rendition = 1, "another language: the first");
       Ada.Directories.Delete_File (File);
    end;
+   --  Switching renditions as the window or the language changes, to the
+   --  place the rendition mapping document gives.
+   declare
+      File : constant String := "obj/switch.epub";
+      S : Session;
+      --  The page showing Text, and whether the page shown does.
+      function Page_Of (Text : String) return Natural is
+         At_Text : constant Natural := Index (S.Doc.Visible, Text) - 1;
+         Result : Natural := 0;
+      begin
+         for R of S.Flow.Rows loop
+            if R.First <= At_Text and then R.Height > 0.0 then
+               Result := R.Page;
+            end if;
+         end loop;
+         return Result;
+      end Page_Of;
+      function Shown (Text : String) return Boolean is
+        (Index (S.Doc.Visible, Text) > 0 and then Page_Of (Text) = S.Page);
+      Switched : Boolean;
+   begin
+      Fixtures.Write (File, Fixtures.Renditions);
+      Open (S, File, Font, 600, 100);
+      Assert (S.Status = OK and then S.Pub.Rendition = 1 and then S.Pub.Mapping.Last_Index = 2,
+              "narrow: the first" & S.Pub.Mapping.Last_Index'Image);
+      Assert (Page_Of ("Third") > 1 and then Page_Of ("Fifth") > Page_Of ("Third"), "points on their own pages");
+      --  An element starting a page is shown on that page, not the one
+      --  before, where the line break ahead of its text ends.
+      Follow (S, Font, (Occurrence => S.Doc.Occurrence, Fragment => To_Unbounded_String ("p5"),
+                         Accessible => True, others => <>));
+      Assert (S.Notice = OK and then Shown ("Fifth"), "a link to a paragraph starting a page" & S.Page'Image);
+      Go_To_CFI (S, Font, "epubcfi(/6/2!/4/6)");
+      Assert (S.Notice = OK and then Shown ("Third"), "a CFI to one" & S.Page'Image);
+      Assert (not S.Past.Is_Empty, "some history");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then To_String (S.Pub.Title) = "Zweite"
+              and then To_String (S.Doc.Path) = "de.xhtml", "wide: the second" & S.Pub.Rendition'Image);
+      Assert (Shown ("Dritte"), "at the point mapped by epub:rendition" & S.Page'Image & Page_Of ("Dritte")'Image);
+      Assert (S.Past.Is_Empty and then S.Future.Is_Empty, "the history of the other rendition is gone");
+      Resize (S, Font, 600, 100);
+      Assert (S.Pub.Rendition = 1 and then Shown ("Third"), "and back" & S.Page'Image);
+      S.Page := Page_Of ("Fifth");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then Shown ("Sechste"), "at the point mapped by CFIs" & S.Page'Image);
+      Resize (S, Font, 600, 100);
+      --  Only the points' locations in the rendition left are looked for:
+      --  q6's CFI, read in this rendition, names p6.
+      S.Page := Page_Of ("Sixth");
+      Assert (Page_Of ("Sixth") /= Page_Of ("Fifth"), "the sixth on a page of its own");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then S.Page = 1, "no point of the first rendition there" & S.Page'Image);
+      Resize (S, Font, 600, 100);
+      --  The same place in the reading order: the second chapter.
+      Execute (S, Font, Next_Chapter);
+      Assert (To_String (S.Doc.Path) = "end.xhtml", "the second chapter");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then To_String (S.Doc.Path) = "ende.xhtml", "its second chapter");
+      Execute (S, Font, Previous_Chapter);
+      Resize (S, Font, 600, 100);
+      S.Page := 1;
+      Assert (not Shown ("Third") and then not Shown ("Fifth"), "no point on the first page");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then S.Page = 1 and then To_String (S.Doc.Path) = "de.xhtml",
+              "no point shown: the same chapter's start" & S.Page'Image);
+      Resize (S, Font, 1100, 100);
+      Assert (S.Pub.Rendition = 2, "still wide: no switch");
+      --  The marks follow their renditions.
+      Resize (S, Font, 600, 100);
+      Annotate (S, "", Gold, Is_Bookmark => True);
+      Assert (S.Marks.Last_Index = 1 and then S.Aside.Is_Empty, "a bookmark");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Marks.Is_Empty and then S.Aside.Last_Index = 1
+              and then To_String (S.Aside (1).Rendition) = "book.opf", "set aside");
+      Resize (S, Font, 600, 100);
+      Assert (S.Marks.Last_Index = 1 and then S.Aside.Is_Empty and then Length (S.Marks (1).Rendition) = 0,
+              "and back");
+      Start_Over (S, Font);
+      Resize (S, Font, 1200, 100);
+      Annotate (S, "", Gold, Is_Bookmark => True);
+      Resize (S, Font, 600, 100);
+      Assert (S.Aside.Last_Index = 1, "aside again");
+      for I in 1 .. 300 loop
+         Annotate (S, "", Gold, Is_Bookmark => True);
+         exit when S.Notice /= OK;
+      end loop;
+      Assert (S.Notice = Too_Large and then S.Marks.Last_Index = 255, "256 marks, those set aside counted"
+              & S.Marks.Last_Index'Image);
+      Start_Over (S, Font);
+      Assert (S.Marks.Is_Empty and then S.Aside.Is_Empty, "a reset forgets marks set aside too");
+      --  Without a mapping document: the same chapter's start.
+      Fixtures.Write (File, Fixtures.Renditions (Mapping => False));
+      Open (S, File, Font, 600, 100);
+      Assert (S.Pub.Mapping.Is_Empty, "no mapping");
+      S.Page := Page_Of ("Third");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 2 and then S.Page = 1, "without a mapping, the start" & S.Page'Image);
+      --  The language.
+      Fixtures.Write (File, Fixtures.Renditions (Selection => "rendition:language=""de"""));
+      S.Language := To_Unbounded_String ("en");
+      Open (S, File, Font, 600, 100);
+      Assert (S.Pub.Rendition = 1, "English: the first");
+      S.Page := Page_Of ("Third");
+      Set_Language (S, Font, "de");
+      Assert (S.Pub.Rendition = 2 and then Shown ("Dritte"), "German: the second, at its point");
+      Set_Language (S, Font, "en");
+      Assert (S.Pub.Rendition = 1 and then Shown ("Third"), "English again");
+      --  A rendition that does not load is not switched to.
+      Fixtures.Write (File, Fixtures.Build
+        (Container_XML => "<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+           & "xmlns:rendition='http://www.idpf.org/2013/rendition'><rootfiles>"
+           & "<rootfile full-path='book.opf' media-type='application/oebps-package+xml'/>"
+           & "<rootfile full-path='absent.opf' media-type='application/oebps-package+xml' "
+           & "rendition:media='(min-width: 1000px)'/></rootfiles></container>"));
+      Open (S, File, Font, 600, 100);
+      Reselect (S, Font, Switched);
+      Assert (S.Status = OK and then S.Pub.Rendition = 1 and then not Switched, "opened in the first");
+      Resize (S, Font, 1200, 100);
+      Assert (S.Pub.Rendition = 1 and then S.Notice = OK and then S.Options.Width = 1200,
+              "a missing rendition: the first stays, laid out anew");
+      Ada.Directories.Delete_File (File);
+   end;
    Test_Endurance (Font);
 end Test_Reader;

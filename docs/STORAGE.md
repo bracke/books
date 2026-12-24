@@ -22,6 +22,12 @@ headless frame rendering leave user settings alone.
   is filled in for an anchor saved without one when its chapter is read. Where an anchor's
   context no longer fits at its offset, its CFI is tried first and taken where the context
   fits there; this tells apart places where the context occurs more than once. A changed digest selects independent state.
+- A book of several renditions keeps one state for all of them. The last location and each
+  mark name the package of the rendition they were kept in ("rendition"). Marks of another
+  rendition than the one read are kept as they are, set aside, and written back unchanged;
+  they come back when their rendition is read again, and exports list them, without a CFI.
+  A last location kept in another rendition is not looked for; the book opens where that
+  rendition starts. State saved before renditions were named belongs to the rendition read.
 - Position changes wait one second. Annotation changes commit promptly. A dedicated Ada task serializes
   writes, syncs private temporary files beside the target, renames and requests directory
   sync. A last valid snapshot goes to .bak. A reset updates both copies. Recovery can move
