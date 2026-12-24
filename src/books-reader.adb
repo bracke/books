@@ -301,7 +301,8 @@ package body Books.Reader is
       S.Height := Height;
       Containers.Open (S.Book, Path, S.Stop, S.Status);
       if S.Status = OK then
-         Publications.Load (S.Book, S.Stop, S.Pub, S.Status, Allow_Missing_Images => True);
+         Publications.Load (S.Book, S.Stop, S.Pub, S.Status, Allow_Missing_Images => True,
+                            Viewport => S.Options, Language => To_String (S.Language));
          if S.Pub.Missing_Images > 0 then
             S.Notice := Missing;
          end if;

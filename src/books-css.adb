@@ -1108,6 +1108,198 @@ package body Books.CSS is
       when Constraint_Error => raise Invalid;
    end Apply;
 
+   --  Whether a media query list holds at Options' viewport and scale.
+   function Media_Holds (Query : String; Options : Preferences) return Boolean is
+      --  One media feature, the text inside its parentheses. A feature the
+      --  reader cannot know (height, orientation, preferences) is false.
+      function Feature (Raw : String) return Boolean is
+         S : constant String := Trim (Raw);
+         Colon : constant Natural := Fixed.Index (S, ":");
+         --  The viewport in CSS pixels; an em is 16 CSS pixels in queries.
+         Viewport : constant Float := Float (Options.Width) / Options.Scale;
+         function Pixels_Of (V : String) return Float is (Dimension (Trim (V), 16.0, 16.0, Viewport));
+         function Dots_Of (V : String) return Float is
+            T : constant String := Trim (V);
+         begin
+            if T'Length > 4 and then T (T'Last - 3 .. T'Last) = "dppx" then
+               return Float'Value (T (T'First .. T'Last - 4));
+            elsif T'Length > 3 and then T (T'Last - 2 .. T'Last) = "dpi" then
+               return Float'Value (T (T'First .. T'Last - 3)) / 96.0;
+            elsif T'Length > 1 and then T (T'Last) = 'x' then
+               return Float'Value (T (T'First .. T'Last - 1));
+            end if;
+            raise Invalid;
+         end Dots_Of;
+         function Compare (Have : Float; Op : String; Want : Float) return Boolean is
+           (if Op = "<" then Have < Want elsif Op = "<=" then Have <= Want elsif Op = ">" then Have > Want
+            elsif Op = ">=" then Have >= Want elsif Op = "=" then Have = Want else raise Invalid);
+      begin
+         if Colon /= 0 then
+            declare
+               Name : constant String := Trim (S (S'First .. Colon - 1));
+               Value : constant String := Trim (S (Colon + 1 .. S'Last));
+            begin
+               if Name = "width" then
+                  return Viewport = Pixels_Of (Value);
+               elsif Name = "min-width" then
+                  return Viewport >= Pixels_Of (Value);
+               elsif Name = "max-width" then
+                  return Viewport <= Pixels_Of (Value);
+               elsif Name = "resolution" then
+                  return Options.Scale = Dots_Of (Value);
+               elsif Name = "min-resolution" then
+                  return Options.Scale >= Dots_Of (Value);
+               elsif Name = "max-resolution" then
+                  return Options.Scale <= Dots_Of (Value);
+               elsif Name in "monochrome" | "grid" then
+                  return Value = "0";
+               elsif Name in "color" | "min-color" then
+                  return Natural'Value (Value) <= 8;
+               elsif Name = "max-monochrome" then
+                  return True;
+               end if;
+               return False;
+            end;
+         elsif S = "color" then
+            return True;
+         elsif (for some C of S => C in '<' | '>' | '=') then
+            --  Ranges: width op value, value op width, value op width op value.
+            declare
+               Bounds : array (1 .. 3) of Unbounded_String;
+               Ops : array (1 .. 2) of Unbounded_String;
+               Count : Positive := 1;
+               I : Positive := S'First;
+            begin
+               while I <= S'Last loop
+                  if S (I) in '<' | '>' | '=' then
+                     if Count = 3 then
+                        raise Invalid;
+                     end if;
+                     Ops (Count) := U (if I < S'Last and then S (I + 1) = '=' then S (I .. I + 1) else S (I .. I));
+                     I := I + Length (Ops (Count));
+                     Count := Count + 1;
+                  else
+                     Append (Bounds (Count), S (I));
+                     I := I + 1;
+                  end if;
+               end loop;
+               declare
+                  Left : constant String := Trim (To_String (Bounds (1)));
+                  Middle : constant String := Trim (To_String (Bounds (2)));
+               begin
+                  if Count = 2 and then Left = "width" then
+                     return Compare (Viewport, To_String (Ops (1)), Pixels_Of (Middle));
+                  elsif Count = 2 and then Middle = "width" then
+                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport);
+                  elsif Count = 3 and then Middle = "width" then
+                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport)
+                       and then Compare (Viewport, To_String (Ops (2)), Pixels_Of (To_String (Bounds (3))));
+                  elsif Left in "height" | "aspect-ratio" or else Middle in "height" | "aspect-ratio" then
+                     return False;
+                  end if;
+                  raise Invalid;
+               end;
+            end;
+         end if;
+         return False;
+      exception
+         when Constraint_Error => raise Invalid;
+      end Feature;
+
+      --  A media query list: true when any of its queries is. A malformed
+      --  query is false, negated or not.
+      function Media (Query : String) return Boolean is
+         S : constant String := Lower (Trim (Query));
+
+         function One (Q : String) return Boolean is
+            I : Positive := Q'First;
+            Negate : Boolean := False;
+            Result : Boolean := True;
+            --  Whether the next item may be a feature without "and".
+            Fresh : Boolean := True;
+            procedure Skip is
+            begin
+               while I <= Q'Last and then Q (I) in Space loop
+                  I := I + 1;
+               end loop;
+            end Skip;
+         begin
+            Skip;
+            if I > Q'Last then
+               raise Invalid;
+            end if;
+            while I <= Q'Last loop
+               if Q (I) = '(' then
+                  declare
+                     Close : constant Positive := Find (Q, I + 1, ")");
+                  begin
+                     if Close > Q'Last or else not Fresh then
+                        raise Invalid;
+                     end if;
+                     Result := Feature (Q (I + 1 .. Close - 1)) and then Result;
+                     I := Close + 1;
+                     Fresh := False;
+                  end;
+               else
+                  declare
+                     J : Positive := I;
+                  begin
+                     while J <= Q'Last and then Q (J) not in Space | '(' loop
+                        J := J + 1;
+                     end loop;
+                     declare
+                        W : constant String := Q (I .. J - 1);
+                     begin
+                        I := J;
+                        if W = "and" and then not Fresh then
+                           Fresh := True;
+                        elsif not Fresh then
+                           raise Invalid;
+                        elsif W = "not" and then not Negate then
+                           Negate := True;
+                        elsif W = "only" then
+                           null;
+                        elsif W in "all" | "screen" then
+                           Fresh := False;
+                        elsif W in "and" | "or" then
+                           raise Invalid;
+                        else
+                           --  print, speech and every other device type.
+                           Result := False;
+                           Fresh := False;
+                        end if;
+                     end;
+                  end;
+               end if;
+               Skip;
+            end loop;
+            if Fresh then
+               raise Invalid;
+            end if;
+            return Result /= Negate;
+         exception
+            when Invalid => return False;
+         end One;
+
+         Start : Positive := S'First;
+         Stop_At : Positive;
+      begin
+         if S = "" then
+            return True;
+         end if;
+         while Start <= S'Last loop
+            Stop_At := Find (S, Start, ",");
+            if One (Trim (S (Start .. Stop_At - 1))) then
+               return True;
+            end if;
+            Start := Stop_At + 1;
+         end loop;
+         return False;
+      end Media;
+   begin
+      return Media (Query);
+   end Media_Holds;
+
    procedure Compute
      (Book : in out Containers.Source; Path : Unbounded_String;
       Tree : XML.Elements.Vector; Options : Preferences; Stop : Jobs.Cancellation;
@@ -1971,192 +2163,7 @@ package body Books.CSS is
          return False;
       end Matches;
 
-      --  One media feature, the text inside its parentheses. A feature the
-      --  reader cannot know (height, orientation, preferences) is false.
-      function Feature (Raw : String) return Boolean is
-         S : constant String := Trim (Raw);
-         Colon : constant Natural := Fixed.Index (S, ":");
-         --  The viewport in CSS pixels; an em is 16 CSS pixels in queries.
-         Viewport : constant Float := Float (Options.Width) / Options.Scale;
-         function Pixels_Of (V : String) return Float is (Dimension (Trim (V), 16.0, 16.0, Viewport));
-         function Dots_Of (V : String) return Float is
-            T : constant String := Trim (V);
-         begin
-            if T'Length > 4 and then T (T'Last - 3 .. T'Last) = "dppx" then
-               return Float'Value (T (T'First .. T'Last - 4));
-            elsif T'Length > 3 and then T (T'Last - 2 .. T'Last) = "dpi" then
-               return Float'Value (T (T'First .. T'Last - 3)) / 96.0;
-            elsif T'Length > 1 and then T (T'Last) = 'x' then
-               return Float'Value (T (T'First .. T'Last - 1));
-            end if;
-            raise Invalid;
-         end Dots_Of;
-         function Compare (Have : Float; Op : String; Want : Float) return Boolean is
-           (if Op = "<" then Have < Want elsif Op = "<=" then Have <= Want elsif Op = ">" then Have > Want
-            elsif Op = ">=" then Have >= Want elsif Op = "=" then Have = Want else raise Invalid);
-      begin
-         if Colon /= 0 then
-            declare
-               Name : constant String := Trim (S (S'First .. Colon - 1));
-               Value : constant String := Trim (S (Colon + 1 .. S'Last));
-            begin
-               if Name = "width" then
-                  return Viewport = Pixels_Of (Value);
-               elsif Name = "min-width" then
-                  return Viewport >= Pixels_Of (Value);
-               elsif Name = "max-width" then
-                  return Viewport <= Pixels_Of (Value);
-               elsif Name = "resolution" then
-                  return Options.Scale = Dots_Of (Value);
-               elsif Name = "min-resolution" then
-                  return Options.Scale >= Dots_Of (Value);
-               elsif Name = "max-resolution" then
-                  return Options.Scale <= Dots_Of (Value);
-               elsif Name in "monochrome" | "grid" then
-                  return Value = "0";
-               elsif Name in "color" | "min-color" then
-                  return Natural'Value (Value) <= 8;
-               elsif Name = "max-monochrome" then
-                  return True;
-               end if;
-               return False;
-            end;
-         elsif S = "color" then
-            return True;
-         elsif (for some C of S => C in '<' | '>' | '=') then
-            --  Ranges: width op value, value op width, value op width op value.
-            declare
-               Bounds : array (1 .. 3) of Unbounded_String;
-               Ops : array (1 .. 2) of Unbounded_String;
-               Count : Positive := 1;
-               I : Positive := S'First;
-            begin
-               while I <= S'Last loop
-                  if S (I) in '<' | '>' | '=' then
-                     if Count = 3 then
-                        raise Invalid;
-                     end if;
-                     Ops (Count) := U (if I < S'Last and then S (I + 1) = '=' then S (I .. I + 1) else S (I .. I));
-                     I := I + Length (Ops (Count));
-                     Count := Count + 1;
-                  else
-                     Append (Bounds (Count), S (I));
-                     I := I + 1;
-                  end if;
-               end loop;
-               declare
-                  Left : constant String := Trim (To_String (Bounds (1)));
-                  Middle : constant String := Trim (To_String (Bounds (2)));
-               begin
-                  if Count = 2 and then Left = "width" then
-                     return Compare (Viewport, To_String (Ops (1)), Pixels_Of (Middle));
-                  elsif Count = 2 and then Middle = "width" then
-                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport);
-                  elsif Count = 3 and then Middle = "width" then
-                     return Compare (Pixels_Of (Left), To_String (Ops (1)), Viewport)
-                       and then Compare (Viewport, To_String (Ops (2)), Pixels_Of (To_String (Bounds (3))));
-                  elsif Left in "height" | "aspect-ratio" or else Middle in "height" | "aspect-ratio" then
-                     return False;
-                  end if;
-                  raise Invalid;
-               end;
-            end;
-         end if;
-         return False;
-      exception
-         when Constraint_Error => raise Invalid;
-      end Feature;
-
-      --  A media query list: true when any of its queries is. A malformed
-      --  query is false, negated or not.
-      function Media (Query : String) return Boolean is
-         S : constant String := Lower (Trim (Query));
-
-         function One (Q : String) return Boolean is
-            I : Positive := Q'First;
-            Negate : Boolean := False;
-            Result : Boolean := True;
-            --  Whether the next item may be a feature without "and".
-            Fresh : Boolean := True;
-            procedure Skip is
-            begin
-               while I <= Q'Last and then Q (I) in Space loop
-                  I := I + 1;
-               end loop;
-            end Skip;
-         begin
-            Skip;
-            if I > Q'Last then
-               raise Invalid;
-            end if;
-            while I <= Q'Last loop
-               if Q (I) = '(' then
-                  declare
-                     Close : constant Positive := Find (Q, I + 1, ")");
-                  begin
-                     if Close > Q'Last or else not Fresh then
-                        raise Invalid;
-                     end if;
-                     Result := Feature (Q (I + 1 .. Close - 1)) and then Result;
-                     I := Close + 1;
-                     Fresh := False;
-                  end;
-               else
-                  declare
-                     J : Positive := I;
-                  begin
-                     while J <= Q'Last and then Q (J) not in Space | '(' loop
-                        J := J + 1;
-                     end loop;
-                     declare
-                        W : constant String := Q (I .. J - 1);
-                     begin
-                        I := J;
-                        if W = "and" and then not Fresh then
-                           Fresh := True;
-                        elsif not Fresh then
-                           raise Invalid;
-                        elsif W = "not" and then not Negate then
-                           Negate := True;
-                        elsif W = "only" then
-                           null;
-                        elsif W in "all" | "screen" then
-                           Fresh := False;
-                        elsif W in "and" | "or" then
-                           raise Invalid;
-                        else
-                           --  print, speech and every other device type.
-                           Result := False;
-                           Fresh := False;
-                        end if;
-                     end;
-                  end;
-               end if;
-               Skip;
-            end loop;
-            if Fresh then
-               raise Invalid;
-            end if;
-            return Result /= Negate;
-         exception
-            when Invalid => return False;
-         end One;
-
-         Start : Positive := S'First;
-         Stop_At : Positive;
-      begin
-         if S = "" then
-            return True;
-         end if;
-         while Start <= S'Last loop
-            Stop_At := Find (S, Start, ",");
-            if One (Trim (S (Start .. Stop_At - 1))) then
-               return True;
-            end if;
-            Start := Stop_At + 1;
-         end loop;
-         return False;
-      end Media;
+      function Media (Query : String) return Boolean is (Media_Holds (Query, Options));
 
       --  An @supports condition: declarations Books applies, selector() that
       --  it parses, combined with not, and, or and parentheses.

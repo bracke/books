@@ -1395,7 +1395,8 @@ begin
          Open (S, File, Font, 300, 600);
          Assert (S.Status = OK, "a tall region");
          for R of S.Flow.Rows loop
-            if R.Page = 2 and then R.X = 0.0 and then R.Height > 0.0 and then R.First < Index (S.Doc.Visible, "between") - 1
+            if R.Page = 2 and then R.X = 0.0 and then R.Height > 0.0
+              and then R.First < Index (S.Doc.Visible, "between") - 1
             then
                First_On_2 := (if First_On_2 = 0 then 1 else First_On_2);
                Home_Bottom_2 := Float'Max (Home_Bottom_2, R.Y + R.Height);
@@ -2250,6 +2251,31 @@ begin
               "and copied whole: " & To_String (Books.Documents.Own_Text (S.Doc, 0, Length (S.Doc.Visible))));
       Assert (S.Flow.Rows.Last_Index = 2 and then S.Flow.Rows (2).X > S.Flow.Rows (1).X + 10.0
               and then S.Flow.Rows (2).Y = S.Flow.Rows (1).Y, "the drop cap still floats beside its word");
+   end;
+   --  Open chooses among a book's renditions with the session's language.
+   declare
+      File : constant String := "obj/renditions.epub";
+      Fixture_OPF : constant String := Fixtures.OPF;
+      Title_At : constant Positive := Ada.Strings.Fixed.Index (Fixture_OPF, ">Fixture<");
+      Second : constant String :=
+        Ada.Strings.Fixed.Replace_Slice (Fixture_OPF, Title_At, Title_At + 8, ">Zweite<");
+      S : Session;
+   begin
+      Fixtures.Write (File, Fixtures.Build
+        (Container_XML => "<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+           & "xmlns:rendition='http://www.idpf.org/2013/rendition'><rootfiles>"
+           & "<rootfile full-path='book.opf' media-type='application/oebps-package+xml'/>"
+           & "<rootfile full-path='two.opf' media-type='application/oebps-package+xml' rendition:language='de'/>"
+           & "</rootfiles></container>",
+         Second_Package => Second));
+      S.Language := To_Unbounded_String ("de");
+      Open (S, File, Font, 600, 500);
+      Assert (S.Status = Books.Errors.OK and then To_String (S.Pub.Title) = "Zweite" and then S.Pub.Rendition = 2,
+              "the reader's language chooses the rendition " & S.Status'Image);
+      S.Language := To_Unbounded_String ("en");
+      Open (S, File, Font, 600, 500);
+      Assert (To_String (S.Pub.Title) = "Fixture" and then S.Pub.Rendition = 1, "another language: the first");
+      Ada.Directories.Delete_File (File);
    end;
    Test_Endurance (Font);
 end Test_Reader;

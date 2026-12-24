@@ -558,6 +558,7 @@ package body Books.Desktop is
             Active.Loading := True;
             Active.Path := To_Unbounded_String (Path);
             Active.Open_At := To_Unbounded_String (At_CFI);
+            Active.Language := To_Unbounded_String (Localization.Locale_Code);
             Pump;
          elsif Active /= null then
             Active.Notice := Too_Large;

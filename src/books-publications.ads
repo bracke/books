@@ -1,3 +1,4 @@
+with Books.Styles;
 with Ada.Containers.Ordered_Maps;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
@@ -52,7 +53,9 @@ package Books.Publications is
       Spread_Default : Spread_Rule := Spread_Auto;
       Viewport_Width, Viewport_Height : Natural := 0;
       --  The rendition read: the place of its rootfile among the container's
-      --  package rootfiles (the first that loads), and how many others it lists.
+      --  package rootfiles, and how many others it lists. It is the one
+      --  Multiple-Rendition selection chooses (Load), or where that one does
+      --  not load, the first that does.
       Rendition : Positive := 1;
       Alternatives : Natural := 0;
       Missing_Images : Natural := 0;
@@ -92,7 +95,21 @@ package Books.Publications is
    --  The caller keeps Book for lazy resource reads. A failure clears Result.
    --  Status is Encrypted when META-INF/encryption.xml encrypts anything but
    --  font faces of the manifest with a font obfuscation algorithm.
+   --  With several renditions, the one EPUB Multiple-Rendition Publications
+   --  1.1 selects (its section 4.5): the rootfiles from the last back to the
+   --  first, the first one all of whose selection attributes hold, else the
+   --  first. rendition:media holds where the query does at Viewport's width
+   --  and scale, and rendition:language where Language (a BCP 47 range, ""
+   --  for no preference) matches it by basic filtering; Books keeps no
+   --  layout or access-mode preference, so those are left out, as label is.
+   --  A rootfile with none of these to hold is not selected.
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
-      Result : out Publication; Status : out Errors.Code; Allow_Missing_Images : Boolean := False);
+      Result : out Publication; Status : out Errors.Code; Allow_Missing_Images : Boolean := False;
+      Viewport : Styles.Preferences := (others => <>); Language : String := "");
+
+   --  Whether Tag (rendition:language) matches the language range Want, as
+   --  RFC 4647 basic filtering: the same, or Want followed by a hyphen,
+   --  letter case aside.
+   function Language_Matches (Tag, Want : String) return Boolean;
 end Books.Publications;

@@ -1,6 +1,7 @@
 with Ada.Strings.Fixed;
 with Ada.Characters.Handling;
 with Ada.Streams;
+with Books.CSS;
 with Books.URIs;
 with Books.XML;
 with CryptoLib.Hashes;
@@ -75,7 +76,24 @@ package body Books.Publications is
       end loop;
    end Deobfuscate;
    Invalid, Unsupported, Cancel : exception;
-   package Paths is new Ada.Containers.Vectors (Positive, Text);
+   --  A package rootfile: its path, and its rendition selection attributes
+   --  (Has_ for each one given).
+   type Rootfile is record
+      Path, Media, Language : Text;
+      Has_Media, Has_Language : Boolean := False;
+   end record;
+   package Paths is new Ada.Containers.Vectors (Positive, Rootfile);
+   Rendition_NS : constant String := "http://www.idpf.org/2013/rendition";
+
+   function Language_Matches (Tag, Want : String) return Boolean is
+      T : constant String := Ada.Characters.Handling.To_Lower (Ada.Strings.Fixed.Trim (Tag, Ada.Strings.Both));
+      W : constant String := Ada.Characters.Handling.To_Lower (Ada.Strings.Fixed.Trim (Want, Ada.Strings.Both));
+   begin
+      return W /= "" and then T /= ""
+        and then (W = "*" or else T = W
+                  or else (T'Length > W'Length and then T (T'First .. T'First + W'Length - 1) = W
+                           and then T (T'First + W'Length) = '-'));
+   end Language_Matches;
 
    function Rootfiles (Tree : XML.Elements.Vector) return Paths.Vector is
       List : Paths.Vector;
@@ -101,7 +119,20 @@ package body Books.Publications is
                   then
                      raise Invalid;
                   end if;
-                  List.Append (Link.Path);
+                  declare
+                     Item : Rootfile := (Path => Link.Path, others => <>);
+                  begin
+                     for F of E.Fields loop
+                        if F.URI = Rendition_NS and then F.Name = "media" then
+                           Item.Media := F.Value;
+                           Item.Has_Media := True;
+                        elsif F.URI = Rendition_NS and then F.Name = "language" then
+                           Item.Language := F.Value;
+                           Item.Has_Language := True;
+                        end if;
+                     end loop;
+                     List.Append (Item);
+                  end;
                end;
             end if;
          end;
@@ -462,12 +493,42 @@ package body Books.Publications is
       Take (Content (Start .. Content'Last));
    end Parse_Viewport;
 
+   --  Multiple-Rendition selection (Load): from the last rootfile back, the
+   --  first whose selection attributes Books evaluates all hold; else the
+   --  first rootfile, the default.
+   function Select_Rendition (List : Paths.Vector; Viewport : Styles.Preferences; Language : String)
+                              return Positive is
+   begin
+      for K in reverse 2 .. List.Last_Index loop
+         declare
+            R : Rootfile renames List (K);
+            Conditions : Natural := 0;
+            Holds : Boolean := True;
+         begin
+            if R.Has_Media then
+               Conditions := Conditions + 1;
+               Holds := CSS.Media_Holds (To_String (R.Media), Viewport);
+            end if;
+            if R.Has_Language and then Language /= "" then
+               Conditions := Conditions + 1;
+               Holds := Holds and then Language_Matches (To_String (R.Language), Language);
+            end if;
+            if Conditions > 0 and then Holds then
+               return K;
+            end if;
+         end;
+      end loop;
+      return 1;
+   end Select_Rendition;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
-      Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False)
+      Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False;
+      Viewport : Styles.Preferences := (others => <>); Language : String := "")
    is
       Tree : XML.Elements.Vector;
       List : Paths.Vector;
+      Chosen : Positive := 1;
       Candidate : Publication;
    begin
       Result := (others => <>);
@@ -480,28 +541,36 @@ package body Books.Publications is
          return;
       end if;
       List := Rootfiles (Tree);
-      for Index in 1 .. List.Last_Index loop
-         XML.Load (Book, To_String (List (Index)), Stop, Tree, Status, Mixed => False);
-         if Status = OK then
-            begin
-               Decode (Tree, List (Index), Book, Stop, Candidate, Allow_Missing_Images);
-               if Containers.Contains (Book, "META-INF/encryption.xml") then
-                  Obfuscations (Book, Stop, Candidate, Status);
-                  if Status /= OK then
-                     return;
+      --  The rendition selected first, then the others in their order, the
+      --  first that loads read.
+      Chosen := Select_Rendition (List, Viewport, Language);
+      for Turn in 1 .. List.Last_Index loop
+         declare
+            Index : constant Positive :=
+              (if Turn = 1 then Chosen elsif Turn <= Chosen then Turn - 1 else Turn);
+         begin
+            XML.Load (Book, To_String (List (Index).Path), Stop, Tree, Status, Mixed => False);
+            if Status = OK then
+               begin
+                  Decode (Tree, List (Index).Path, Book, Stop, Candidate, Allow_Missing_Images);
+                  if Containers.Contains (Book, "META-INF/encryption.xml") then
+                     Obfuscations (Book, Stop, Candidate, Status);
+                     if Status /= OK then
+                        return;
+                     end if;
                   end if;
-               end if;
-               Result := Candidate;
-               Result.Rendition := Index;
-               Result.Alternatives := List.Last_Index - 1;
+                  Result := Candidate;
+                  Result.Rendition := Index;
+                  Result.Alternatives := List.Last_Index - 1;
+                  return;
+               exception
+                  when Invalid => Status := Invalid_Package;
+                  when Unsupported => Status := Unsupported_Content;
+               end;
+            elsif Status in Stopped | Source_Changed | Too_Large then
                return;
-            exception
-               when Invalid => Status := Invalid_Package;
-               when Unsupported => Status := Unsupported_Content;
-            end;
-         elsif Status in Stopped | Source_Changed | Too_Large then
-            return;
-         end if;
+            end if;
+         end;
       end loop;
    exception
       when Invalid => Status := Invalid_Package;

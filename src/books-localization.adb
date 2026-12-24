@@ -42,6 +42,9 @@ package body Books.Localization is
       end;
    end Text;
 
+   function Locale_Code return String is
+     (case Current is when English => "en", when German => "de", when Automatic => Detected);
+
    function Complete return Boolean is
       use Ada.Strings.Fixed;
       function Validate (Data : String) return Boolean is

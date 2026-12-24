@@ -4,4 +4,7 @@ package Books.Localization is
    procedure Select_Language (Value : Language);
    function Text (Key : String) return String;
    function Complete return Boolean;
+   --  The language the reader reads in, as a BCP 47 tag: the one chosen, or
+   --  the host's. Called by the UI thread only.
+   function Locale_Code return String;
 end Books.Localization;

@@ -11,6 +11,10 @@ package Books.CSS is
    --  Generated holds the elements' ::before, ::after and ::first-letter
    --  boxes in document order, their content evaluated: counters, quotes
    --  and attributes as they stand where each box is.
+   --  Whether a CSS media query list holds for a page laid out at Options'
+   --  width and scale (media types all and screen; an empty list holds).
+   function Media_Holds (Query : String; Options : Styles.Preferences) return Boolean;
+
    procedure Compute
      (Book : in out Containers.Source; Path : Ada.Strings.Unbounded.Unbounded_String;
       Tree : XML.Elements.Vector; Options : Styles.Preferences; Stop : Jobs.Cancellation;

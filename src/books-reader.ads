@@ -101,6 +101,9 @@ package Books.Reader is
       Path : Ada.Strings.Unbounded.Unbounded_String;
       --  An EPUB CFI to go to once the book is open (given with its path).
       Open_At : Ada.Strings.Unbounded.Unbounded_String;
+      --  The reader's language (a BCP 47 tag, "" for none), which chooses
+      --  among a book's renditions; set by the caller before Open.
+      Language : Ada.Strings.Unbounded.Unbounded_String;
       Match, Match_End : Natural := 0;
       Selection_Start, Selection_End : Natural := 0;
       Extending_Left : Boolean := False;

@@ -1,3 +1,4 @@
+with Books.Styles;
 with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -173,17 +174,21 @@ begin
    --  the container's order, and the others are counted.
    declare
       function Container (Rootfiles : String) return String is
-        ("<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles>"
+        ("<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+         & "xmlns:rendition='http://www.idpf.org/2013/rendition'><rootfiles>"
          & Rootfiles & "</rootfiles></container>");
-      function Rootfile (Path : String; Kind : String := "application/oebps-package+xml") return String is
-        ("<rootfile full-path='" & Path & "' media-type='" & Kind & "'/>");
+      function Rootfile (Path : String; Kind : String := "application/oebps-package+xml"; Extra : String := "")
+                         return String is
+        ("<rootfile full-path='" & Path & "' media-type='" & Kind & "' " & Extra & "/>");
       Second : constant String := Edited ("Fixture", "Second", "", "");
-      procedure Read (Rootfiles : String; Expected : Code := OK; Package_2 : String := Second) is
+      procedure Read (Rootfiles : String; Expected : Code := OK; Package_2 : String := Second;
+                      Width : Positive := 800; Language : String := "") is
       begin
          Fixtures.Write (Name, Fixtures.Build (Container_XML => Container (Rootfiles), Second_Package => Package_2));
          Books.Containers.Open (Book, Name, Stop, Status);
          Assert (Status = OK, "open");
-         Load (Book, Stop, P, Status);
+         Load (Book, Stop, P, Status, Viewport => (Books.Styles.Preferences'(others => <>) with delta Width => Width),
+               Language => Language);
          Assert (Status = Expected, "renditions " & Status'Image);
       end Read;
       Many : Unbounded_String;
@@ -200,6 +205,53 @@ begin
       --  A rootfile of another media type is no rendition.
       Read (Rootfile ("book.pdf", "application/pdf") & Rootfile ("two.opf"));
       Assert (P.Title = "Second" and then P.Rendition = 1 and then P.Alternatives = 0, "only packages");
+      --  Multiple-Rendition selection: from the last rootfile back, the first
+      --  whose selection attributes all hold; else the first.
+      declare
+         Wide : constant String := Rootfile ("two.opf", Extra => "rendition:media='(min-width: 1000px)'");
+         German : constant String := Rootfile ("two.opf", Extra => "rendition:language='de'");
+         function Picked (Title : String; Rendition : Positive) return Boolean is
+           (To_String (P.Title) = Title and then P.Rendition = Rendition);
+      begin
+         Read (Rootfile ("book.opf") & Wide);
+         Assert (Picked ("Fixture", 1), "a media query that does not hold" & P.Rendition'Image);
+         Read (Rootfile ("book.opf") & Wide, Width => 1200);
+         Assert (Picked ("Second", 2) and then P.Alternatives = 1, "a media query that holds");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:media='print'"), Width => 1200);
+         Assert (Picked ("Fixture", 1), "print media");
+         Read (Rootfile ("book.opf") & German, Language => "de");
+         Assert (Picked ("Second", 2), "the reader's language");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:language='DE-at'"), Language => "de");
+         Assert (Picked ("Second", 2), "a language range matching a longer tag");
+         Read (Rootfile ("book.opf") & German, Language => "en");
+         Assert (Picked ("Fixture", 1), "another language");
+         Read (Rootfile ("book.opf") & German);
+         Assert (Picked ("Fixture", 1), "no language preference: nothing to hold");
+         Read (Rootfile ("book.opf") & German & Rootfile ("book.opf", Extra => "rendition:language='de'"),
+               Language => "de");
+         Assert (Picked ("Fixture", 3), "the last that holds" & P.Rendition'Image);
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:language='de' "
+               & "rendition:media='(min-width: 1000px)'"), Language => "de");
+         Assert (Picked ("Fixture", 1), "all must hold");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:layout='pre-paginated' "
+               & "rendition:accessMode='visual' rendition:label='Big'"), Width => 1200, Language => "de");
+         Assert (Picked ("Fixture", 1), "layout, accessMode and label are not evaluated");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:flavour='x' "
+               & "rendition:media='(min-width: 1000px)'"), Width => 1200);
+         Assert (Picked ("Second", 2), "an unknown attribute is ignored");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "rendition:language='de' "
+               & "rendition:media='(min-width: 1000px)'"), Width => 1200);
+         Assert (Picked ("Second", 2), "a language without a preference is left out, the rest holds");
+         Read (Rootfile ("book.opf") & Rootfile ("two.opf", Extra => "media='all'")
+               & Rootfile ("book.opf", Extra => "xmlns:x='urn:x' x:media='all'"), Width => 1200);
+         Assert (Picked ("Fixture", 1), "media in no namespace or another is no condition" & P.Rendition'Image);
+         Read (Rootfile ("book.opf") & Rootfile ("absent.opf", Extra => "rendition:language='de'"), Language => "de");
+         Assert (Picked ("Fixture", 1), "the selected one missing: the first that loads");
+         Assert (Books.Publications.Language_Matches ("de", "de")
+                 and then not Books.Publications.Language_Matches ("del", "de")
+                 and then not Books.Publications.Language_Matches ("de", "de-AT")
+                 and then not Books.Publications.Language_Matches ("de", ""), "basic filtering");
+      end;
       Read (Rootfile ("absent.opf"), Missing);
       Read (Rootfile ("two.opf"), Unsupported_Content, Edited ("3.0", "4.0", "", ""));
       for I in 1 .. 17 loop
