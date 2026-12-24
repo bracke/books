@@ -44,6 +44,8 @@ private
       Index : Maps.Map;
       --  The index's share of Budgets.Indexes, across every open book.
       Reservation : Budgets.Lease;
+      --  The memory of a book that is the one EPUB inside the file.
+      Inner : Budgets.Lease;
       Work : Limits.Size := 0;
       Valid : Boolean := False;
    end record;

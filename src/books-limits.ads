@@ -18,6 +18,9 @@ package Books.Limits with Pure, SPARK_Mode is
    Max_Directory : constant Size := 16 * MiB;
    Max_Index_Scan : constant Size := 40 * MiB;
    Max_Resource : constant Size := 64 * MiB;
+   --  A book given as the one EPUB inside another ZIP is read into memory
+   --  whole: at most this much, and Inner_Cache across all open tabs.
+   Max_Inner_Book : constant Size := 128 * MiB;
    Max_Expanded : constant Size := 4_096 * MiB;
    Max_Work : constant Size := 512 * MiB;
    Max_Document : constant Size := 16 * MiB;
@@ -34,6 +37,7 @@ package Books.Limits with Pure, SPARK_Mode is
    --  and parsed chapters, enough for one at Max_Nodes and Max_Document.
    Index_Cache : constant Size := 64 * MiB;
    Document_Cache : constant Size := 512 * MiB;
+   Inner_Cache : constant Size := 256 * MiB;
    Max_Workers : constant := 4;
    Max_Queued : constant := 64;
 

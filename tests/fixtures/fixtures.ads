@@ -35,5 +35,9 @@ package Fixtures is
       & "xmlns:enc=""http://www.w3.org/2001/04/xmlenc#""><enc:EncryptedData>"
       & "<enc:EncryptionMethod Algorithm=""" & Algorithm & """/><enc:CipherData>"
       & "<enc:CipherReference URI=""" & URI & """/></enc:CipherData></enc:EncryptedData></encryption>");
+   --  A plain ZIP of Inner as Name, deflated, and of Other as Other_Name
+   --  where it is given: a book sent as the one EPUB in another archive.
+   function Outer (Inner : String; Name : String := "Book.EPUB"; Other_Name, Other : String := "")
+     return String;
    procedure Write (Path : String; Data : String);
 end Fixtures;

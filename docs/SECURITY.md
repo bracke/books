@@ -32,7 +32,10 @@ retained pixel data, embedded font atlases and glyph and line vector capacity ag
 the process-wide Books.Limits pools of 128, 64 and 256 MiB respectively. It also charges
 every open book's ZIP index (see Index above) against a 64 MiB pool, and every parsed
 chapter against a 512 MiB pool: its tree and node vectors at capacity, its visible text,
-its anchors at 64 bytes each and the strings of its tree. These pools hold across all
+its anchors at 64 bytes each and the strings of its tree. A book that is the one EPUB inside
+another ZIP is read into memory whole, at most 128 MiB (Limits.Max_Inner_Book), and charged
+against a 256 MiB pool while it is open; the outer file stays open and is still checked for
+changes before each read. These pools hold across all
 tabs, so a book or chapter past what other tabs leave is refused as too large. Shared
 leases return capacity when the last owner releases a resource. These limits exclude
 decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,

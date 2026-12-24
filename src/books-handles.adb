@@ -5,20 +5,34 @@ package body Books.Handles is
    use type OS.File_Descriptor;
    use type OS.Large_File_Size;
 
+   use Ada.Strings.Unbounded;
+
    procedure Close (File : in out Handle) is
    begin
       if File.FD /= OS.Invalid_FD then
          OS.Close (File.FD);
          File.FD := OS.Invalid_FD;
       end if;
+      File.Inner := Null_Unbounded_String;
+      File.Held := False;
    end Close;
 
    procedure Move (From, Into : in out Handle) is
    begin
       Close (Into);
       Into.FD := From.FD;
+      Into.Inner := From.Inner;
+      Into.Held := From.Held;
       From.FD := OS.Invalid_FD;
+      From.Inner := Null_Unbounded_String;
+      From.Held := False;
    end Move;
+
+   procedure Hold (File : in out Handle; Bytes : Unbounded_String) is
+   begin
+      File.Inner := Bytes;
+      File.Held := True;
+   end Hold;
 
    overriding procedure Finalize (File : in out Handle) is
    begin
@@ -49,6 +63,8 @@ package body Books.Handles is
    begin
       if Input.FD = OS.Invalid_FD then
          raise Ada.IO_Exceptions.Use_Error with "no open book";
+      elsif Input.Held then
+         return Ada.Directories.File_Size (Ada.Strings.Unbounded.Length (Input.Inner));
       end if;
       Length := OS.File_Length64 (Input.FD);
       if Length < 0 then
@@ -72,6 +88,18 @@ package body Books.Handles is
          return;
       elsif Bytes'Length = 0 then
          Status := Archive.Archives.Errors.Ok;
+         return;
+      elsif Input.Held then
+         if Offset <= Length (Input.Inner) and then Bytes'Length <= Length (Input.Inner) - Offset then
+            declare
+               Part : constant String := Slice (Input.Inner, Offset + 1, Offset + Bytes'Length);
+            begin
+               for I in Part'Range loop
+                  Bytes (Bytes'First + (I - Part'First)) := Character'Pos (Part (I));
+               end loop;
+            end;
+            Status := Archive.Archives.Errors.Ok;
+         end if;
          return;
       end if;
       OS.Lseek (Input.FD, Long_Integer (Offset), OS.Seek_Set);

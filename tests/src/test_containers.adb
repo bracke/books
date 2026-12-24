@@ -79,6 +79,42 @@ begin
            and then not Contains (Book, "A Book Title Longer Than Its Neighbours.epub/book.opf")
            and then Read (Book, "one.xhtml", Stop).Status = OK, "wrapped package read from its folder");
    Open (Fixtures.Wrapped_Stray, Invalid_Mimetype);
+   --  A ZIP holding one EPUB, beside a note: that EPUB, read into memory and
+   --  charged to its budget; with two, or with a non-EPUB alone, none.
+   declare
+      use type Books.Limits.Size;
+      Before : constant Books.Limits.Size := Books.Budgets.Used (Books.Budgets.Inner_Books);
+      Inner : constant String := Fixtures.Build;
+   begin
+      Fixtures.Write (Name, Fixtures.Outer (Inner, Other_Name => "readme.txt", Other => "notes"));
+      Open (Book, Name, Stop, Status);
+      Assert (Status = OK and then Contains (Book, "book.opf") and then not Contains (Book, "readme.txt")
+              and then Read (Book, "one.xhtml", Stop).Data = Fixtures.Chapter, "the EPUB inside a ZIP" & Status'Image);
+      Assert (Books.Budgets.Used (Books.Budgets.Inner_Books) = Before + Inner'Length, "its memory charged");
+      Fixtures.Write (Name, Inner);
+      Open (Book, Name, Stop, Status);
+      Assert (Status = OK and then Books.Budgets.Used (Books.Budgets.Inner_Books) = Before,
+              "released when another book opens");
+      Fixtures.Write (Name, Fixtures.Outer (Inner, Other_Name => "readme.txt", Other => "notes"));
+      Open (Book, Name, Stop, Status);
+      Fixtures.Write (Name, Fixtures.Outer (Inner, Other_Name => "__MACOSX/._Book.epub", Other => "x"));
+      Open (Book, Name, Stop, Status);
+      Assert (Status = OK, "beside macOS's resource fork");
+      Fixtures.Write (Name, Fixtures.Outer (Inner, Other_Name => "second.epub", Other => Inner));
+      Open (Book, Name, Stop, Status);
+      Assert (Status = Invalid_Mimetype, "two EPUBs: none chosen" & Status'Image);
+      Assert (Books.Budgets.Used (Books.Budgets.Inner_Books) = Before, "released when closed");
+      Fixtures.Write (Name, Fixtures.Outer ("not a zip", Name => "book.epub"));
+      Open (Book, Name, Stop, Status);
+      Assert (Status /= OK and then Books.Budgets.Used (Books.Budgets.Inner_Books) = Before,
+              "an inner EPUB that is no ZIP" & Status'Image);
+      Fixtures.Write (Name, Fixtures.Outer (Inner, Name => "book.txt"));
+      Open (Book, Name, Stop, Status);
+      Assert (Status = Invalid_Mimetype, "no EPUB inside");
+      Fixtures.Write (Name, Fixtures.Outer (Fixtures.Outer (Inner)));
+      Open (Book, Name, Stop, Status);
+      Assert (Status = Invalid_Mimetype, "one level only" & Status'Image);
+   end;
    Open (Fixtures.Wrapped_Calibre);
    Assert (Contains (Book, "book.opf") and then not Contains (Book, "META-INF/calibre_bookmarks.txt"),
            "files added beside the folder are left out");

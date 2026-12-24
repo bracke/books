@@ -40,7 +40,7 @@ procedure Books_Tests is
             use Books.Budgets;
             Max : constant Size := (case Kind is
               when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache,
-              when Indexes => Index_Cache, when Documents => Document_Cache);
+              when Indexes => Index_Cache, when Documents => Document_Cache, when Inner_Books => Inner_Cache);
             A, B : Lease;
          begin
             Assert (Reserve (A, Kind, Max), "exact retained budget");

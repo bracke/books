@@ -1,3 +1,4 @@
+with Ada.Characters.Handling;
 with Ada.Streams;
 with Ada.Directories;
 with Ada.Strings.Fixed;
@@ -19,6 +20,8 @@ package body Books.Containers is
       Into.Index.Move (From.Index);
       Into.Reservation := From.Reservation;
       Budgets.Release (From.Reservation);
+      Into.Inner := From.Inner;
+      Budgets.Release (From.Inner);
       Handles.Move (From.File, Into.File);
       Into.Valid := From.Valid;
       From.Valid := False;
@@ -243,11 +246,56 @@ package body Books.Containers is
       return (if Book.Index.Contains ("mimetype") then OK else Invalid_Mimetype);
    end Build_Index;
 
+   --  The one EPUB inside a ZIP that is not one itself: the name of the
+   --  only entry ending in .epub (any case) outside a __MACOSX folder, or
+   --  empty for none or more.
+   function Inner_Name (Book : Source) return String is
+      Found : Unbounded_String;
+      Count : Natural := 0;
+   begin
+      for C in Book.Index.Iterate loop
+         declare
+            Name : constant String := Maps.Key (C);
+            Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
+         begin
+            if Lower'Length > 5 and then Lower (Lower'Last - 4 .. Lower'Last) = ".epub"
+              and then not (Lower'Length >= 9 and then Lower (Lower'First .. Lower'First + 8) = "__macosx/")
+            then
+               Count := Count + 1;
+               Found := To_Unbounded_String (Name);
+            end if;
+         end;
+      end loop;
+      return (if Count = 1 then To_String (Found) else "");
+   end Inner_Name;
+
+   --  Read the one EPUB inside Book's file into memory, within its limit
+   --  and the memory budget, and index that instead.
+   function Open_Inner (Book : in out Source; Name : String; Stop : Jobs.Cancellation) return Code is
+   begin
+      Book.Valid := True;
+      declare
+         Inner : constant Resource := Read (Book, Name, Stop, Max_Inner_Book);
+      begin
+         Book.Valid := False;
+         if Inner.Status /= OK then
+            return Inner.Status;
+         elsif not Budgets.Reserve (Book.Inner, Budgets.Inner_Books, Size (Length (Inner.Data))) then
+            return Too_Large;
+         end if;
+         Handles.Hold (Book.File, Inner.Data);
+      end;
+      Book.Index.Clear;
+      Budgets.Release (Book.Reservation);
+      return Build_Index (Book, Stop);
+   end Open_Inner;
+
    procedure Open (Book : in out Source; Path : String; Stop : Jobs.Cancellation; Status : out Code) is
    begin
       Book.Valid := False;
       Book.Index.Clear;
       Budgets.Release (Book.Reservation);
+      Budgets.Release (Book.Inner);
       Book.Work := 0;
       Handles.Close (Book.File);
       if Stop.Requested then
@@ -260,6 +308,9 @@ package body Books.Containers is
       if Status = OK then
          Book.Path := To_Unbounded_String (Ada.Directories.Full_Name (Path));
          Status := Build_Index (Book, Stop);
+         if Status = Invalid_Mimetype and then Inner_Name (Book) /= "" then
+            Status := Open_Inner (Book, Inner_Name (Book), Stop);
+         end if;
       end if;
       if Status = OK then
          Book.Valid := True;
@@ -280,6 +331,7 @@ package body Books.Containers is
          Handles.Close (Book.File);
          Book.Index.Clear;
          Budgets.Release (Book.Reservation);
+         Budgets.Release (Book.Inner);
       end if;
    exception
       when Storage_Error =>
