@@ -280,6 +280,7 @@ Longer runs of the same tool, on 2026-12-24, under `prlimit --nofile=32`:
 |---|---|---|---|---|---|
 | 300,000 | 33,889 | 266,111 | 12:41 | 44,404 KiB | 6, 3 |
 | 1,500,000 | 68,673 | 1,431,327 | 58:05 | 43,568 KiB | 6, 3 |
+| 4,000,000 | 210,590 | 3,789,410 | 2:28:30 | 43,320 KiB | 6, 3 |
 
 Peak memory did not grow with the number of cycles, and every pool, descriptor
 and task count was back where it started after each cycle.
