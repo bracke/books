@@ -663,13 +663,25 @@ package body Books.Documents is
                   N.Style.Display := Block_Box;
                end;
             end if;
-            --  A float or an absolutely positioned box is a block box; Books
-            --  floats and positions none inside a table, and a positioned box
-            --  is not floated.
+            --  A float or an absolutely positioned box is a block box, and a
+            --  positioned box is not floated. Inside a table Books floats
+            --  nothing; it positions the table and its rows, and the absolutely
+            --  positioned elements taken out of its rows (Lift_From_Tables).
+            if N.Table_Node /= 0 and then N.Kind /= Table and then Current = N.Table_Node
+              and then N.Style.Position = Styles.Absolute_Position
+            then
+               --  Taken out of its row: no more in the table, nor what is in it.
+               N.Table_Node := 0;
+            end if;
             if N.Table_Node /= 0 then
                N.Style.Floating := Styles.No_Float;
-               N.Style.Position := Styles.Static_Position;
-            elsif N.Style.Position = Styles.Absolute_Position then
+               if not ((N.Kind in Table | Row and then N.Style.Position = Styles.Relative_Position)
+                       or else (N.Kind = Table and then N.Style.Position = Styles.Absolute_Position))
+               then
+                  N.Style.Position := Styles.Static_Position;
+               end if;
+            end if;
+            if N.Style.Position = Styles.Absolute_Position then
                N.Style.Floating := Styles.No_Float;
                N.Style.Display := (if N.Style.Display = Hidden then Hidden else Block_Box);
             elsif N.Style.Floating /= Styles.No_Float and then N.Style.Display = Inline_Box then
@@ -1073,6 +1085,103 @@ package body Books.Documents is
             end if;
          end loop;
       end Move_Flows;
+
+      --  A table row is laid out as one line, so an absolutely positioned
+      --  element inside a table is taken out of its row: it becomes its
+      --  table's last child, placed from there (from the table where that
+      --  is positioned), and keeps where it stands in the book for CFIs.
+      procedure Lift_From_Tables is
+         Old_Tree : constant XML.Elements.Vector := Result.Tree;
+         Old_Sheet : constant Styles.Table.Vector := Sheet;
+         Last : constant Natural := Old_Tree.Last_Index;
+         New_Index : array (0 .. Last) of Natural := [others => 0];
+         --  Each lifted element's table, by its old index; 0 for the others.
+         Lift_To : array (1 .. Last) of Natural := [others => 0];
+         Old_Moved : constant Moved_Maps.Map := Moved_From;
+         Old_Regions : constant Region_Marks.Map := Regions;
+         function Is_Table (K : Positive) return Boolean is
+           (not Old_Tree (K).Is_Text and then Old_Tree (K).URI = HTML and then Semantics (Old_Tree (K)) = Table);
+         procedure Copy (K : Positive; Parent : Natural) is
+            E : XML.Element := Old_Tree (K);
+            Here : Positive;
+            J : Positive := K + 1;
+         begin
+            E.Parent := Parent;
+            Result.Tree.Append (E);
+            Sheet.Append (Old_Sheet (K));
+            Here := Result.Tree.Last_Index;
+            New_Index (K) := Here;
+            while J <= Old_Tree (K).Last loop
+               if Lift_To (J) = 0 then
+                  Copy (J, Here);
+               end if;
+               J := Old_Tree (J).Last + 1;
+            end loop;
+            for D in K + 1 .. Old_Tree (K).Last loop
+               if Lift_To (D) = K then
+                  Copy (D, Here);
+               end if;
+            end loop;
+         end Copy;
+      begin
+         --  Lifted: one inside a table, under no lifted element of its own.
+         for K in 2 .. Last loop
+            if not Old_Tree (K).Is_Text and then Old_Tree (K).URI = HTML
+              and then Old_Sheet (K).Position = Styles.Absolute_Position and then Old_Sheet (K).Display /= Hidden
+              and then not Is_Table (K)
+            then
+               declare
+                  P : Natural := Old_Tree (K).Parent;
+               begin
+                  while P /= 0 loop
+                     exit when Lift_To (P) /= 0;
+                     if Is_Table (P) then
+                        Lift_To (K) := P;
+                        exit;
+                     end if;
+                     P := Old_Tree (P).Parent;
+                  end loop;
+               end;
+            end if;
+         end loop;
+         if (for all K in 1 .. Last => Lift_To (K) = 0) then
+            return;
+         end if;
+         Result.Tree.Clear;
+         Sheet.Clear;
+         Copy (1, 0);
+         Recompute_Last;
+         Moved_From.Clear;
+         for Position in Old_Moved.Iterate loop
+            declare
+               Key : constant Positive := Moved_Maps.Key (Position);
+               Value : constant Positive := Moved_Maps.Element (Position);
+            begin
+               if New_Index (Key) /= 0 and then New_Index (Value) /= 0 then
+                  Moved_From.Include (New_Index (Key), New_Index (Value));
+               end if;
+            end;
+         end loop;
+         for K in 1 .. Last loop
+            if Lift_To (K) /= 0 and then New_Index (K) /= 0 and then not Moved_From.Contains (New_Index (K)) then
+               Moved_From.Include (New_Index (K), New_Index (Old_Tree (K).Parent));
+            end if;
+         end loop;
+         Result.Moved := not Moved_From.Is_Empty;
+         Regions.Clear;
+         for Position in Old_Regions.Iterate loop
+            if New_Index (Region_Marks.Key (Position)) /= 0 then
+               Regions.Include (New_Index (Region_Marks.Key (Position)), Region_Marks.Element (Position));
+            end if;
+         end loop;
+         for I in reverse 1 .. Line_Boxes.Last_Index loop
+            if New_Index (Line_Boxes (I).Element) = 0 then
+               Line_Boxes.Delete (I);
+            else
+               Line_Boxes.Reference (I).Element := New_Index (Line_Boxes (I).Element);
+            end if;
+         end loop;
+      end Lift_From_Tables;
 
       procedure Load_Faces is
          Samples : array (1 .. Faces.Last_Index) of Unbounded_String;
@@ -1582,6 +1691,7 @@ package body Books.Documents is
          Insert_Generated (Generated);
          Split_By_Range;
          Move_Flows;
+         Lift_From_Tables;
       end;
       for I in 1 .. Result.Tree.Last_Index loop
          if Stop.Requested then

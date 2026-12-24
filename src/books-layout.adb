@@ -337,7 +337,7 @@ package body Books.Layout is
       Float_X, Float_Width, Float_Top, Saved_Top : Float := 0.0;
       Float_Page : Positive := 1;
       Float_First_Row, Float_First_Box : Positive := 1;
-      Float_Column, Float_Saved_Stop : Natural := 0;
+      Float_Column, Float_Saved_Stop, Float_Fragment, Float_Region : Natural := 0;
 
       --  The absolutely positioned box being laid out (0 when none), where
       --  and how wide it is, and the flow's state it goes on from.
@@ -372,6 +372,9 @@ package body Books.Layout is
       Multi_Root, Paused_Root, Span_Node : Natural := 0;
       Multi_Count, Multi_Col : Positive := 1;
       Multi_X, Multi_Step, Multi_Gap, Multi_Top, Saved_W, Saved_X : Float := 0.0;
+      --  The columns' box's edges inside the area they are in: in a region,
+      --  the columns are laid out again in each region the flow goes on in.
+      Multi_Left_Edge, Multi_Right_Edge : Float := 0.0;
       --  The run of columns being laid out (by its place among them), and the
       --  bottom its height on this page gives them, zero for none.
       Column_Run : Natural := 0;
@@ -407,6 +410,24 @@ package body Books.Layout is
       --  their flow, so not spread over them.
       Placed_Rows : Row_Sets.Set;
       function In_Columns (I : Positive) return Boolean is (not Placed_Rows.Contains (I));
+      --  The run of columns being laid out (Column_Run counts them all), the
+      --  float it is in (0 for none: a float then is in the columns), and
+      --  where margins stopped around it.
+      Multi_Run, Multi_Float, Multi_Saved_Stop : Natural := 0;
+      --  Columns inside columns (or inside a float in columns): the columns
+      --  around the ones being laid out, innermost last, and the lowest
+      --  height their balancing gives them on this page (0 for none).
+      type Multi_State is record
+         Root, Count, Col, Run, Float_Of, Saved_Stop, First_Float, Abs_Level_Of, Outer_Fragment : Natural := 0;
+         Page_First : Positive := 1;
+         X, Step, Gap, Top_Of, Saved_W_Of, Saved_X_Of, Left_Edge, Right_Edge, Cap : Float := 0.0;
+         Balance, Floated : Boolean := True;
+         Outer_Cap_Of : Float := 0.0;
+         Placed : Row_Sets.Set;
+      end record;
+      Multi_Outer : array (1 .. 4) of Multi_State;
+      Multi_Depth : Natural := 0;
+      Outer_Cap : Float := 0.0;
 
       --  CSS Regions (Start_Region). The region laying its flow's content
       --  out (0 when none), the flow, how far along the flow's regions it has
@@ -425,6 +446,10 @@ package body Books.Layout is
       Region_End_Top, Home_End_Top : Float := 0.0;
       Region_Fit, Home_Left : Boolean := False;
       Region_Saved_W, Region_Saved_X : Float := 0.0;
+      --  The content box of the region the flow is in, and the floats placed
+      --  before the flow went into it: those after are its own.
+      Region_X, Region_W : Float := 0.0;
+      Region_First_Float, Region_Start_Float : Natural := 0;
       Region_Saved_Stop, Region_Abs_Level : Natural := 0;
       --  Once the flow goes on in another region: the holding region's last
       --  row and box, and the first of those laid out in the others, which
@@ -483,7 +508,8 @@ package body Books.Layout is
       function Page_End return Float is
         (Float'Min ((if Region_Bottom > 0.0 then Float'Min (Region_Bottom, H - Clone_Edge (Open_Count, True))
                      else H - Clone_Edge (Open_Count, True)),
-                    (if Column_Cap > 0.0 and then Multi_Root /= 0 then Column_Cap else Float'Last)));
+                    Float'Min ((if Column_Cap > 0.0 and then Multi_Root /= 0 then Column_Cap else Float'Last),
+                               (if Outer_Cap > 0.0 and then Multi_Root /= 0 then Outer_Cap else Float'Last))));
 
       --  A region's height: its height, no more than its max-height, or its
       --  max-height alone (0 for neither).
@@ -523,9 +549,9 @@ package body Books.Layout is
       procedure Cap_Columns is
       begin
          Column_Cap := 0.0;
-         if Column_Limits.Contains (Column_Run) then
+         if Column_Limits.Contains (Multi_Run) then
             declare
-               L : Column_Limit renames Column_Limits.Reference (Column_Run);
+               L : Column_Limit renames Column_Limits.Reference (Multi_Run);
             begin
                if L.Limit > 0.0 and then L.Page = Result.Pages and then abs (L.Top - Multi_Top) < 0.01 then
                   Column_Cap := Multi_Top + L.Limit;
@@ -539,18 +565,68 @@ package body Books.Layout is
       --  height tried was too low; the first time, as high as they are.
       procedure Measure_Columns (Bottom : Float) is
       begin
-         if Column_Limits.Contains (Column_Run) and then Column_Limits (Column_Run).Tried then
+         if Column_Limits.Contains (Multi_Run) and then Column_Limits (Multi_Run).Tried then
             --  Too low where they went on to another page.
-            Column_Limits.Reference (Column_Run).Over := Column_Limits (Column_Run).Page /= Result.Pages;
+            Column_Limits.Reference (Multi_Run).Over := Column_Limits (Multi_Run).Page /= Result.Pages;
          elsif Multi_Balance and then Column_Floated and then not Measuring and then Abs_Root = 0
-           and then (not Column_Limits.Contains (Column_Run) or else Column_Limits (Column_Run).Page /= Result.Pages
-                     or else abs (Column_Limits (Column_Run).Top - Multi_Top) >= 0.01)
+           and then (not Column_Limits.Contains (Multi_Run) or else Column_Limits (Multi_Run).Page /= Result.Pages
+                     or else abs (Column_Limits (Multi_Run).Top - Multi_Top) >= 0.01)
          then
             Column_Limits.Include
-              (Column_Run, (Result.Pages, Multi_Top, 0.0, Bottom - Multi_Top, 0.0, False, False));
+              (Multi_Run, (Result.Pages, Multi_Top, 0.0, Bottom - Multi_Top, 0.0, False, False));
          end if;
          Column_Cap := 0.0;
       end Measure_Columns;
+
+      --  The columns being laid out, as kept while columns inside them are.
+      function Current_Multi return Multi_State is
+        (Root => Multi_Root, Count => Multi_Count, Col => Multi_Col, Run => Multi_Run, Float_Of => Multi_Float,
+         Saved_Stop => Multi_Saved_Stop, First_Float => Multi_First_Float, Abs_Level_Of => Multi_Abs_Level,
+         Outer_Fragment => Multi_Outer_Fragment, Page_First => Multi_Page_First, X => Multi_X, Step => Multi_Step,
+         Gap => Multi_Gap, Top_Of => Multi_Top, Saved_W_Of => Saved_W, Saved_X_Of => Saved_X,
+         Left_Edge => Multi_Left_Edge, Right_Edge => Multi_Right_Edge, Cap => Column_Cap, Balance => Multi_Balance,
+         Floated => Column_Floated, Outer_Cap_Of => Outer_Cap, Placed => Placed_Rows);
+      procedure Set_Multi (M : Multi_State) is
+      begin
+         Multi_Root := M.Root;
+         Multi_Count := Positive'Max (1, M.Count);
+         Multi_Col := Positive'Max (1, M.Col);
+         Multi_Run := M.Run;
+         Multi_Float := M.Float_Of;
+         Multi_Saved_Stop := M.Saved_Stop;
+         Multi_First_Float := M.First_Float;
+         Multi_Abs_Level := M.Abs_Level_Of;
+         Multi_Outer_Fragment := M.Outer_Fragment;
+         Multi_Page_First := M.Page_First;
+         Multi_X := M.X;
+         Multi_Step := M.Step;
+         Multi_Gap := M.Gap;
+         Multi_Top := M.Top_Of;
+         Saved_W := M.Saved_W_Of;
+         Saved_X := M.Saved_X_Of;
+         Multi_Left_Edge := M.Left_Edge;
+         Multi_Right_Edge := M.Right_Edge;
+         Column_Cap := M.Cap;
+         Multi_Balance := M.Balance;
+         Column_Floated := M.Floated;
+         Outer_Cap := M.Outer_Cap_Of;
+         Placed_Rows := M.Placed;
+      end Set_Multi;
+      --  Keep the columns being laid out while columns inside them are: their
+      --  height on this page bounds the inner ones too.
+      procedure Push_Multi is
+      begin
+         Multi_Depth := Multi_Depth + 1;
+         Multi_Outer (Multi_Depth) := Current_Multi;
+         if Column_Cap > 0.0 then
+            Outer_Cap := (if Outer_Cap > 0.0 then Float'Min (Outer_Cap, Column_Cap) else Column_Cap);
+         end if;
+      end Push_Multi;
+      procedure Pop_Multi is
+      begin
+         Set_Multi (Multi_Outer (Multi_Depth));
+         Multi_Depth := Multi_Depth - 1;
+      end Pop_Multi;
 
       procedure Collapse (Margin : Float) is
       begin
@@ -581,13 +657,21 @@ package body Books.Layout is
       --  Where floats are placed: the page, or the absolutely positioned
       --  box being laid out (its margin box, as the page's lines are).
       --  In columns, the column.
-      function Area_X return Float is (if In_Column then Column_Base elsif Abs_Root /= 0 then Abs_X else 0.0);
+      --  Whether floats go in the region the flow is in: in it, and not in
+      --  columns or an absolutely positioned box inside it.
+      function In_Region return Boolean is
+        (Region_Root /= 0 and then Abs_Level = Region_Abs_Level and then not In_Column);
+      function Area_X return Float is
+        (if In_Column then Column_Base elsif In_Region then Region_X elsif Abs_Root /= 0 then Abs_X else 0.0);
       function Area_W return Float is
-        (if In_Column then Multi_Step - Multi_Gap elsif Abs_Root /= 0 then Abs_Width else Page_W);
+        (if In_Column then Multi_Step - Multi_Gap elsif In_Region then Region_W elsif Abs_Root /= 0 then Abs_Width
+         else Page_W);
       function Area_Column return Natural is (if In_Column then Multi_Col else 0);
+      function Area_Region return Natural is (if In_Region then Region_At else 0);
       --  The floats placed before the area's: they are not in it. (In the
       --  columns, their column tells.)
-      function Area_First return Natural is (if Abs_Root /= 0 and then not In_Column then Abs_First_Float else 0);
+      function Area_First return Natural is
+        (if In_Column then 0 elsif In_Region then Region_First_Float elsif Abs_Root /= 0 then Abs_First_Float else 0);
       --  Whether float I is in the area, on this page.
       function Here (I : Positive) return Boolean is
         (I > Area_First and then Floats (I).Page = Result.Pages and then Floats (I).Column = Area_Column);
@@ -663,6 +747,8 @@ package body Books.Layout is
          Width_Of := Float'Min (Width_Of, Area_W);
          Float_Root := A;
          Float_Column := Area_Column;
+         Float_Fragment := Current_Fragment;
+         Float_Region := Area_Region;
          Column_Floated := Column_Floated or else In_Column;
          Float_Saved_Stop := Column_Stop;
          Column_Stop := Doc.Tree (A).Parent;
@@ -692,7 +778,7 @@ package body Books.Layout is
          Run := 0.0;
          --  Not one that went on in another column.
          if Float_Shrinks and then Float_First_Row <= Result.Rows.Last_Index
-           and then (Area_Column = Float_Column or else Float_Column = 0)
+           and then (Area_Column = Float_Column or else Float_Column = 0) and then Area_Region = Float_Region
          then
             for I in Float_First_Row .. Result.Rows.Last_Index loop
                Used := Float'Max (Used, Result.Rows (I).X - Column_X + Result.Rows (I).Width);
@@ -725,14 +811,40 @@ package body Books.Layout is
             Column_Stop := Float_Saved_Stop;
             Column_X := Area_X;
             W := Area_W;
-            if Result.Pages = Float_Page and then Area_Column = Float_Column then
+            if Result.Pages = Float_Page and then Area_Column = Float_Column and then Area_Region = Float_Region then
                Floats.Append
                  (Exclusion'(Float_Page, Float_Top, Bottom, Left_Edge, Right_Edge, Float_On_Left, Float_Column));
                Top := Saved_Top;
+            elsif Result.Pages = Float_Page and then In_Column and then Float_Column /= 0
+              and then Area_Column > Float_Column and then Area_Region = Float_Region
+            then
+               --  It went on in a later column of this page: an exclusion in
+               --  each column it is in, and the text after it beside its
+               --  start, in its first column.
+               declare
+                  Column_Bottom : constant Float := Page_End;
+                  Last_Column : constant Positive := Area_Column;
+               begin
+                  for C in Float_Column .. Last_Column loop
+                     declare
+                        Back : constant Float := Float (Last_Column - C) * Multi_Step;
+                     begin
+                        Floats.Append
+                          (Exclusion'(Float_Page, (if C = Float_Column then Float_Top else Multi_Top),
+                                      (if C = Last_Column then Bottom else Column_Bottom),
+                                      Left_Edge - Back, Right_Edge - Back, Float_On_Left, C));
+                     end;
+                  end loop;
+                  Multi_Col := Float_Column;
+                  Column_X := Area_X;
+                  W := Area_W;
+                  Current_Fragment := Float_Fragment;
+                  Top := Saved_Top;
+               end;
             else
-               --  It went on in a later column or page: beside the text from
-               --  that one's top.
-               Top := (if In_Column then Multi_Top else Restart);
+               --  It went on in a later column, region or page: beside the text
+               --  from that one's top.
+               Top := (if In_Column then Multi_Top elsif In_Region then Region_Top else Restart);
                Floats.Append (Exclusion'(Result.Pages, Top, Bottom, Left_Edge, Right_Edge, Float_On_Left, Area_Column));
             end if;
          end;
@@ -862,18 +974,15 @@ package body Books.Layout is
          then
             return;
          end if;
-         declare
-            Before : Natural := 0;
-         begin
-            for I in Multi_Page_First .. Result.Rows.Last_Index loop
-               if In_Columns (I) then
-                  if Before /= 0 and then Result.Rows (I).Y <= Result.Rows (Before).Y then
-                     Used := Used + 1;
-                  end if;
-                  Before := I;
-               end if;
-            end loop;
-         end;
+         --  The columns used: where the columns' rows are (columns inside
+         --  them have rows of their own side by side).
+         for I in Multi_Page_First .. Result.Rows.Last_Index loop
+            if In_Columns (I) and then Multi_Step > 0.0 then
+               Used := Positive'Max
+                 (Used, Natural'Min (Multi_Count, Natural (Float'Floor
+                    (Float'Max (0.0, Result.Rows (I).X - Multi_X + 0.5) / Multi_Step)) + 1));
+            end if;
+         end loop;
          for C in 1 .. Natural'Min (Used, Multi_Count) - 1 loop
             Result.Rules.Append
               (Rule'(Multi_Root, Result.Pages, Multi_X + Float (C) * Multi_Step - Multi_Gap / 2.0,
@@ -1005,7 +1114,118 @@ package body Books.Layout is
          --  kept in the next.
          Shift : constant Float := (if Multi_Root /= 0 then Column_X - Column_Base else 0.0);
          Old_Base : constant Float := (if Multi_Root /= 0 then Column_Base else 0.0);
+         --  Columns inside the region: the next column, and, once the region
+         --  goes on, the columns again there, from its top.
+         Region_Columns : constant Boolean :=
+           Region_Root /= 0 and then Abs_Level = Region_Abs_Level and then Multi_Root /= 0 and then In_Column
+           and then Multi_Float = 0;
+         --  Where the text is in the region (a float's place in it).
+         Region_Shift : constant Float := Column_X - Region_X;
+         Old_Region_X : constant Float := Region_X;
+         procedure Next_Column is
+         begin
+            Multi_Col := Multi_Col + 1;
+            Current_Fragment := New_Fragment (Column_Base, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
+            Column_X := Column_Base + Shift;
+            if Float_Root /= 0 and then Multi_Float = 0 then
+               Float_X := Float_X + Column_Base - Old_Base;
+            end if;
+            Top := Multi_Top;
+         end Next_Column;
+         --  The region moved on (to the next page, or region): where the
+         --  text is laid out there, and the columns in it again.
+         procedure Region_Moved (Jumped : Boolean := False) is
+         begin
+            if Region_Columns then
+               declare
+                  Content : constant Float := Float'Max (1.0, Region_W - Multi_Left_Edge - Multi_Right_Edge);
+               begin
+                  Multi_Step := (Content - Float (Multi_Count - 1) * Multi_Gap) / Float (Multi_Count) + Multi_Gap;
+                  Multi_X := Region_X + Multi_Left_Edge;
+                  Saved_X := Region_X;
+                  Saved_W := Region_W;
+                  Multi_Col := 1;
+                  if Jumped then
+                     --  In the next region's fragment.
+                     Multi_Outer_Fragment := Current_Fragment;
+                  end if;
+                  Current_Fragment := New_Fragment (Multi_X, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
+                  Column_X := Multi_X + Shift;
+                  if Float_Root /= 0 and then Multi_Float = 0 then
+                     Float_X := Float_X + Multi_X - Old_Base;
+                  else
+                     W := Multi_Step - Multi_Gap;
+                  end if;
+                  Multi_Top := Top;
+                  Multi_Page_First := Result.Rows.Last_Index + 1;
+                  Column_Floated := Float_Root /= 0;
+                  Cap_Columns;
+               end;
+            else
+               Column_X := Region_X + Region_Shift;
+               if Float_Root /= 0 then
+                  Float_X := Float_X + Region_X - Old_Region_X;
+               else
+                  W := Region_W;
+               end if;
+            end if;
+            --  The floats of the region left are not in this one.
+            Region_First_Float := Floats.Last_Index;
+         end Region_Moved;
       begin
+         if Multi_Depth > 0 and then Multi_Root /= 0 and then In_Column and then Abs_Root = 0 then
+            --  Columns inside columns: the next inner column, or once they
+            --  are all full, the outer columns' break, and the inner columns
+            --  again from where that leaves the text.
+            if not Whole and then Multi_Col < Multi_Count then
+               Next_Column;
+               return;
+            end if;
+            declare
+               Inner : Multi_State := Current_Multi;
+               Float_Inside : constant Boolean := Float_Root /= 0 and then Multi_Float = 0;
+               Old_Inner_Base : constant Float := Column_Base;
+               Kept_Float_X : constant Float := Float_X;
+               Kept_W : constant Float := W;
+            begin
+               Add_Rules (Rows_Bottom);
+               Pop_Multi;
+               Column_X := Inner.Saved_X_Of;
+               W := Inner.Saved_W_Of;
+               Break_Page (Whole);
+               Inner.Saved_X_Of := Column_X;
+               Inner.Saved_W_Of := W;
+               Push_Multi;
+               Set_Multi (Inner);
+               declare
+                  Content : constant Float := Float'Max (1.0, W - Multi_Left_Edge - Multi_Right_Edge);
+               begin
+                  Multi_Step := (Content - Float (Multi_Count - 1) * Multi_Gap) / Float (Multi_Count) + Multi_Gap;
+               end;
+               Multi_X := Column_X + Multi_Left_Edge;
+               Multi_Col := 1;
+               Multi_Top := Top;
+               Multi_Page_First := Result.Rows.Last_Index + 1;
+               Multi_Outer_Fragment := Current_Fragment;
+               Current_Fragment := New_Fragment (Multi_X, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
+               Column_X := Multi_X + Shift;
+               if Float_Inside then
+                  Float_X := Kept_Float_X + Multi_X - Old_Inner_Base;
+                  W := Kept_W;
+               else
+                  W := Multi_Step - Multi_Gap;
+               end if;
+               Column_Floated := Float_Inside;
+               Cap_Columns;
+            end;
+            return;
+         end if;
+         if Region_Columns and then not Whole and then Multi_Col < Multi_Count then
+            Next_Column;
+            return;
+         elsif Region_Columns then
+            Add_Rules (Rows_Bottom);
+         end if;
          if Region_Root /= 0 and then Abs_Level = Region_Abs_Level then
             if Region_Bounded and then Result.Pages < Region_End_Page then
                --  On in the same region, taller than its page: on the next.
@@ -1013,6 +1233,7 @@ package body Books.Layout is
                Top := Restart;
                Region_Top := Top;
                Region_Bottom := (if Result.Pages = Region_End_Page then Region_End_Top else H);
+               Region_Moved;
             elsif Region_Bounded and then Measuring then
                --  The first pass: what the holding region has no room for
                --  goes on beyond it, and is not kept.
@@ -1022,6 +1243,7 @@ package body Books.Layout is
                Region_Bounded := False;
                Region_Bottom := 0.0;
                Home_Left := True;
+               Region_Moved;
             elsif Region_Bounded then
                --  On in the flow's next region, where it is.
                if Region_At = 1 then
@@ -1041,32 +1263,28 @@ package body Books.Layout is
                   Result.Pages := F.Page;
                   Top := F.Y;
                   Region_Top := F.Y;
-                  Column_X := F.X;
-                  W := F.Width;
+                  Region_X := F.X;
+                  Region_W := F.Width;
                   Current_Fragment := New_Fragment (F.X, F.Width, Region_Outer_Fragment, Jumped => True);
                   Region_Bounded := F.Height > 0.0 and then Next /= 0 and then Places.Contains (Next);
                   Region_End_Page := F.Last_Page;
                   Region_End_Top := F.Last_Top;
                   Region_Bottom := (if not Region_Bounded then 0.0 elsif F.Last_Page = F.Page then F.Last_Top else H);
                end;
+               Region_Moved (Jumped => True);
             elsif Abs_Root = 0 and then not Doc.Fixed then
                --  The last region grows onto the next page, where it is.
                Result.Pages := Result.Pages + 1;
                Top := Restart;
                Region_Top := Top;
+               Region_Moved;
             end if;
             return;
          elsif Abs_Root /= 0 then
             --  An absolutely positioned box breaks nowhere.
             return;
          elsif Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
-            Multi_Col := Multi_Col + 1;
-            Current_Fragment := New_Fragment (Column_Base, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
-            Column_X := Column_Base + Shift;
-            if Float_Root /= 0 then
-               Float_X := Float_X + Column_Base - Old_Base;
-            end if;
-            Top := Multi_Top;
+            Next_Column;
          else
             if Multi_Root /= 0 then
                Add_Rules (Rows_Bottom);
@@ -1077,12 +1295,12 @@ package body Books.Layout is
                Multi_Col := 1;
                Current_Fragment := New_Fragment (Multi_X, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
                Column_X := Multi_X + Shift;
-               if Float_Root /= 0 then
+               if Float_Root /= 0 and then Multi_Float = 0 then
                   Float_X := Float_X + Multi_X - Old_Base;
                end if;
                Multi_Top := Top;
                Multi_Page_First := Result.Rows.Last_Index + 1;
-               Column_Floated := Float_Root /= 0;
+               Column_Floated := Float_Root /= 0 and then Multi_Float = 0;
                Cap_Columns;
             end if;
          end if;
@@ -1111,7 +1329,14 @@ package body Books.Layout is
             return;
          end if;
          Flush;
+         if Multi_Root /= 0 then
+            Push_Multi;
+         end if;
+         Multi_Float := Float_Root;
+         Multi_Saved_Stop := Column_Stop;
          Multi_Root := A;
+         Multi_Left_Edge := Left_Edge;
+         Multi_Right_Edge := Inset (A, False) + S.Border.Right + S.Padding.Right;
          Multi_Count := Count;
          Multi_Col := 1;
          Multi_Gap := Gap;
@@ -1135,6 +1360,7 @@ package body Books.Layout is
          Multi_Outer_Fragment := Current_Fragment;
          Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
          Column_Run := Column_Run + 1;
+         Multi_Run := Column_Run;
          Cap_Columns;
       end Start_Multi;
 
@@ -1162,11 +1388,17 @@ package body Books.Layout is
          Add_Rules (Bottom);
          W := Saved_W;
          Column_X := Saved_X;
-         Column_Stop := 0;
+         Column_Stop := Multi_Saved_Stop;
          Multi_Root := 0;
          Current_Fragment := Multi_Outer_Fragment;
          Top := Bottom;
          Previous_First := 0;
+         if Multi_Depth > 0 then
+            --  Back in the columns around them, which their rows now keep
+            --  from being spread (they are balanced by height instead).
+            Pop_Multi;
+            Column_Floated := True;
+         end if;
       end End_Multi;
 
       --  column-span: all: the columns so far end, balanced, and A takes the
@@ -1205,6 +1437,7 @@ package body Books.Layout is
          Previous_First := 0;
          Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
          Column_Run := Column_Run + 1;
+         Multi_Run := Column_Run;
          Cap_Columns;
       end Resume_Columns;
 
@@ -1241,6 +1474,10 @@ package body Books.Layout is
          Region_Abs_Level := Abs_Level;
          Column_X := Column_X + Left;
          W := Float'Max (1.0, W - Left - Right);
+         Region_X := Column_X;
+         Region_W := W;
+         Region_First_Float := Floats.Last_Index;
+         Region_Start_Float := Floats.Last_Index;
          Column_Stop := A;
          Region_Outer_Fragment := Current_Fragment;
          Current_Fragment := New_Fragment (Column_X, W, Region_Outer_Fragment);
@@ -1262,6 +1499,17 @@ package body Books.Layout is
       --  and the flow's other regions keep where the flow went on in them.
       procedure End_Region is
       begin
+         --  Its floats are left with it: what is after it does not wrap
+         --  beside them, here or on the pages of its other regions.
+         --  A region grows to hold its floats too.
+         for I in Region_First_Float + 1 .. Floats.Last_Index loop
+            if Floats (I).Page = Result.Pages and then Floats (I).Column = 0 then
+               Top := Float'Max (Top, Floats (I).Bottom);
+            end if;
+         end loop;
+         if Floats.Last_Index > Region_Start_Float then
+            Floats.Set_Length (Ada.Containers.Count_Type (Region_Start_Float));
+         end if;
          if Region_At > 1 then
             Ends.Include (Region_Node_At, (Result.Pages, Top, Past => False));
             Jumped_Rows.Append (Index_Span'(Region_Jump_Row, Result.Rows.Last_Index));
@@ -1611,7 +1859,7 @@ package body Books.Layout is
                S : Computed renames Doc.Info (A).Style;
             begin
                if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
-                  if S.Span_All and then Multi_Root /= 0 then
+                  if S.Span_All and then Multi_Root /= 0 and then Multi_Depth = 0 then
                      Pause_Columns (A);
                   end if;
                   if S.Clearing /= No_Clear and then Float_Root = 0 then
@@ -1619,9 +1867,7 @@ package body Books.Layout is
                   end if;
                   if S.Position = Absolute_Position and then Abs_Depth < Abs_Outer'Last and then Paused_Root = 0 then
                      Start_Absolute (A);
-                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Paused_Root = 0
-                    and then Region_Root = 0
-                  then
+                  elsif S.Floating /= No_Float and then Float_Root = 0 and then Paused_Root = 0 then
                      Start_Float (A);
                   end if;
                   if A /= Abs_Root then
@@ -1651,8 +1897,8 @@ package body Books.Layout is
                     and then Float_Root = 0
                   then
                      Start_Region (A);
-                  elsif (S.Columns > 0 or else S.Column_Width > 0.0) and then Multi_Root = 0 and then Paused_Root = 0
-                    and then Float_Root = 0 and then Region_Root = 0
+                  elsif (S.Columns > 0 or else S.Column_Width > 0.0) and then Paused_Root = 0
+                    and then Multi_Depth < Multi_Outer'Last
                   then
                      Start_Multi (A);
                   end if;

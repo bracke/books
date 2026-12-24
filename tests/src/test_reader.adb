@@ -10,6 +10,7 @@ with Books.Colors;
 with Books.Rendering; use Books.Rendering;
 with Books.Errors; use Books.Errors;
 with Books.Navigation;
+with Books.CFI;
 with Books.Layout;
 with Books.Last_Resort;
 with Books.Jobs;
@@ -1192,6 +1193,79 @@ begin
               "an absolute box in an absolute box" & Row (3).X'Image & Row (3).Y'Image & Row (4).X'Image
               & Row (4).Y'Image & Row (5).Y'Image);
    end;
+   --  Floats and columns inside a region.
+   declare
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.05);
+      Head : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+        & "<p style='margin:0'>before</p>";
+      function Dump_Rows return String is
+         Out_Text : Unbounded_String;
+      begin
+         for R of S.Flow.Rows loop
+            Append (Out_Text, " [" & Integer (R.X)'Image & Integer (R.Y)'Image & Integer (R.Height)'Image
+                    & R.Page'Image & "]");
+         end loop;
+         return To_String (Out_Text);
+      end Dump_Rows;
+      L, H1, Top_2 : Float;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Head & "</body></html>"));
+      Open (S, File, Font, 300, 600);
+      L := Row (1).Height;
+      --  A float in a region: in its content box, the flow's text beside
+      --  it; the region holds it, and what follows does not wrap beside it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Head
+        & "<div style='margin:0;flow-from:a;padding-left:10px'></div><p style='margin:0'>after</p>"
+        & "<div style='flow-into:a'><p style='margin:0;float:left;width:40px'>F<br/>G</p>"
+        & "<p style='margin:0'>x</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 5 and then Near (Row (2).X, 10.0)
+              and then Near (Row (2).Y, L) and then Near (Row (3).Y, 2.0 * L) and then Near (Row (4).X, 50.0)
+              and then Near (Row (4).Y, L) and then Row (5).X = 0.0 and then Near (Row (5).Y, 3.0 * L),
+              "a float in a region" & Dump_Rows);
+      --  Columns in two regions: filled in the first, as tall as it, and
+      --  laid out again in the second, as wide as it, balanced there.
+      H1 := Float (Integer (2.0 * L) + 1);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Head
+        & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (H1)) & "px'></div>"
+        & "<p style='margin:0'>between</p><div style='margin:0;flow-from:a;padding-left:10px'></div>"
+        & "<p style='margin:0'>after</p><div style='flow-into:a'><div style='column-count:2;column-gap:20px'>"
+        & "<p style='margin:0'>a</p><p style='margin:0'>b</p><p style='margin:0'>c</p><p style='margin:0'>d</p>"
+        & "<p style='margin:0'>e</p><p style='margin:0'>f</p></div><p style='margin:0'>g</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Top_2 := L + H1 + L;
+      Assert (S.Status = OK and then Row (2).X = 0.0 and then Near (Row (2).Y, L)
+              and then Row (3).X = 0.0 and then Near (Row (3).Y, 2.0 * L)
+              and then Near (Row (4).X, 160.0) and then Near (Row (4).Y, L)
+              and then Near (Row (5).X, 160.0) and then Near (Row (5).Y, 2.0 * L)
+              and then Near (Row (6).X, 10.0) and then Near (Row (6).Y, Top_2)
+              and then Near (Row (7).X, 165.0) and then Near (Row (7).Y, Top_2)
+              and then Near (Row (8).X, 10.0) and then Near (Row (8).Y, Top_2 + L),
+              "columns in two regions" & Dump_Rows);
+      --  After columns in a region, a block is in the region's content box.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Head
+        & "<div style='margin:0;flow-from:a;padding-left:10px'></div><div style='flow-into:a'>"
+        & "<div style='margin:0;column-count:2;column-gap:20px'><p style='margin:0'>a</p><p style='margin:0'>b</p>"
+        & "</div><p style='margin:0'>c</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 4 and then Near (Row (2).X, 10.0) and then Near (Row (3).X, 165.0)
+              and then Near (Row (4).X, 10.0) and then Near (Row (4).Y, 2.0 * L),
+              "after columns in a region" & Dump_Rows);
+      --  A float going on in a region placed higher on the page: the text
+      --  of the flow beside it there, and none of the page's beside it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Head
+        & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (L) + 1) & "px'></div>"
+        & "<p style='margin:0'>between</p><div style='margin:0;flow-from:a;position:absolute;top:0;left:200px;"
+        & "width:100px'></div><p style='margin:0'>after</p><div style='flow-into:a'><p style='margin:0'>x</p>"
+        & "<p style='margin:0;float:left;width:40px'>F<br/>G<br/>H<br/>I</p><p style='margin:0'>y</p></div>"
+        & "</body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then Near (Row (2).Y, L) and then Near (Row (3).X, 200.0) and then Near (Row (3).Y, 0.0)
+              and then Near (Row (6).X, 200.0) and then Near (Row (7).X, 240.0) and then Near (Row (7).Y, 0.0)
+              and then Row (8).X = 0.0 and then Near (Row (8).Y, L + Float (Integer (L) + 1)),
+              "a float on in another region, kept in it" & Dump_Rows);
+   end;
    --  CSS Regions: a named flow's content laid out in its first region, on
    --  in the next where it is, a region break, the last region growing, a
    --  region on a later page, a flow without a region and a region's own
@@ -1720,12 +1794,16 @@ begin
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;column-fill:auto",
         "<p style='margin:0;float:left;width:40px'>F<br/>G<br/>H<br/>I</p>" & Paragraphs (5))));
       Open (S, File, Font, 300, Positive (3.5 * Row (1).Height));
-      --  Four lines to three a column: its last in the second, the text
-      --  after it beside that one, as a float going on to the next page.
+      --  Four lines to three a column: its last in the second; the text
+      --  after it starts beside its start in the first column, and goes on
+      --  in the second beside its last line, then below it.
       Assert ((for all R in 1 .. 3 => Row (R).X = 0.0) and then Near (Row (4).X, 160.0) and then Row (4).Page = 1
-              and then Near (Row (4).Y, Row (1).Y) and then Near (Row (5).X, 200.0)
-              and then Near (Row (5).Y, Row (1).Y) and then Near (Row (6).X, 160.0),
-              "a float going on in the next column" & Row (4).X'Image & Row (5).X'Image & Row (6).X'Image);
+              and then Near (Row (4).Y, Row (1).Y)
+              and then (for all R in 5 .. 7 => Near (Row (R).X, 40.0) and then Near (Row (R).Y, Row (R - 4).Y)
+                        and then Row (R).Page = 1)
+              and then Near (Row (8).X, 200.0) and then Near (Row (8).Y, Row (1).Y)
+              and then Near (Row (9).X, 160.0) and then Near (Row (9).Y, Row (2).Y),
+              "a float going on in the next column" & Dump_Rows);
       --  One in the last column going on to the next page: in its first
       --  column there, at its right.
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;column-fill:auto",
@@ -1756,6 +1834,57 @@ begin
       Assert (S.Flow.Rows.Last_Index = 5 and then Row (5).X = 0.0
               and then Row (5).Y >= Row (3).Y + Row (3).Height + 30.0 - 0.01,
               "after the columns, below their floats" & Row (5).Y'Image & Row (3).Y'Image);
+      --  Columns inside a float: in the float's width, and the text after it
+      --  beside it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><div style='margin:0;float:left;"
+        & "width:200px;column-count:2;column-gap:20px'><p style='margin:0'>a</p><p style='margin:0'>b</p></div>"
+        & "<p style='margin:0'>beside</p></body></html>"));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 3 and then Row (1).X = 0.0 and then Near (Row (2).X, 110.0)
+              and then Near (Row (2).Y, Row (1).Y) and then Near (Row (3).X, 200.0) and then Near (Row (3).Y, 0.0),
+              "columns in a float" & Dump_Rows);
+      --  Over two pages: the float, and its columns, keep their place.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><div style='margin:0;float:left;"
+        & "width:200px;column-count:2;column-gap:20px;column-fill:auto'>" & Paragraphs (6) & "</div>"
+        & "<p style='margin:0'>beside</p></body></html>"));
+      Open (S, File, Font, 300, Positive (2.5 * Row (1).Height));
+      Assert (S.Flow.Rows.Last_Index = 7 and then Row (5).Page = 2 and then Row (5).X = 0.0
+              and then Near (Row (7).X, 200.0) and then Row (7).Page = 2,
+              "columns in a float over two pages" & Dump_Rows);
+      --  Column rules between the columns used: one for two, none for
+      --  inner columns inside the first of two.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+        ("column-count:2;column-gap:20px;column-rule:2px solid", Paragraphs (4))));
+      Open (S, File, Font, 300, 600);
+      Assert (Natural (S.Flow.Rules.Length) = 1, "a rule between two columns" & S.Flow.Rules.Length'Image);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+        ("column-count:2;column-gap:20px;column-rule:2px solid;column-fill:auto",
+         "<div style='margin:0;column-count:2;column-gap:20px'>" & Paragraphs (4) & "</div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rules.Is_Empty, "no rule beside one outer column" & S.Flow.Rules.Length'Image);
+      --  Columns inside columns: in their column; the outer ones balanced
+      --  by height, what follows the inner ones in their next column.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        "<div style='margin:0;column-count:2;column-gap:20px'>" & Paragraphs (4) & "</div>"
+        & "<p style='margin:0'>e</p>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Row (1).X = 0.0 and then Row (2).X = 0.0
+              and then Near (Row (3).X, 80.0) and then Near (Row (3).Y, Row (1).Y) and then Near (Row (4).X, 80.0)
+              and then Near (Row (5).X, 160.0) and then Near (Row (5).Y, Row (1).Y),
+              "columns in columns" & Dump_Rows);
+      --  Full inner columns go on in the outer columns' next column, where
+      --  they start again.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;column-fill:auto",
+        "<div style='margin:0;column-count:2;column-gap:20px;column-fill:auto'>" & Paragraphs (6) & "</div>")));
+      Open (S, File, Font, 300, Positive (2.5 * Row (1).Height));
+      Assert (S.Flow.Rows.Last_Index = 6 and then Row (1).X = 0.0 and then Row (2).X = 0.0
+              and then Near (Row (3).X, 80.0) and then Near (Row (4).X, 80.0) and then Near (Row (3).Y, Row (1).Y)
+              and then Near (Row (5).X, 160.0) and then Near (Row (5).Y, Row (1).Y)
+              and then Near (Row (6).X, 160.0) and then Near (Row (6).Y, Row (2).Y)
+              and then (for all R of S.Flow.Rows => R.Page = 1),
+              "inner columns on in the outer next column" & Dump_Rows);
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
         Paragraphs (1) & Paragraphs (1, ";break-before:column") & Paragraphs (1))));
       Open (S, File, Font, 300, 600);
@@ -1841,6 +1970,77 @@ begin
               "letter-spacing" & Plain_Width'Image & Spaced_Width'Image);
       Lay ("word-spacing:10px", "ab cd");
       Assert (abs (S.Flow.Rows (1).Width - Plain_Width - 10.0) < 0.5, "word-spacing");
+   end;
+   --  Positioning in tables: an absolutely positioned element in a cell is
+   --  taken out of its row (the row stays one line) and placed from the
+   --  table where that is positioned; a row and a table move relatively.
+   declare
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.05);
+      function Dump_Rows return String is
+         Out_Text : Unbounded_String;
+      begin
+         for R of S.Flow.Rows loop
+            Append (Out_Text, " [" & Integer (R.X)'Image & Integer (R.Y)'Image & Integer (R.Height)'Image
+                    & R.First'Image & R.Limit'Image & "]");
+         end loop;
+         return To_String (Out_Text);
+      end Dump_Rows;
+      function Table (Table_Style, Row_Style, Inside : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>top</p>"
+         & "<table style='margin:0;" & Table_Style & "'><tr style='" & Row_Style & "'><td>a</td><td>b" & Inside
+         & "</td></tr><tr><td>c</td><td>d</td></tr></table><p style='margin:0'>after</p></body></html>");
+      L, Plain_X, Plain_Y : Float;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table ("", "", "")));
+      Open (S, File, Font, 300, 600);
+      L := Row (1).Height;
+      Plain_X := Row (2).X;
+      Plain_Y := Row (2).Y;
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 4, "a table of two rows" & Dump_Rows);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table
+        ("position:relative", "", "<span style='position:absolute;top:100px;left:50px'>x</span>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 5 and then Near (Row (2).Y, Plain_Y)
+              and then Near (Row (3).Y, Plain_Y + Row (2).Height) and then Near (Row (4).X, 50.0)
+              and then Near (Row (4).Y, Plain_Y + 100.0) and then Near (Row (5).Y, Row (3).Y + Row (3).Height)
+              and then Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "x") /= 0,
+              "an absolute box in a cell, out of its row" & Dump_Rows);
+      --  Where it stands in the book, for a CFI: as when it is in its cell.
+      declare
+         Lifted : constant String := Books.CFI.Local
+           (S.Doc, Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "x") - 1);
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table ("position:relative", "", "<span>x</span>")));
+         Open (S, File, Font, 300, 600);
+         Assert (Lifted'Length > 0 and then Lifted = Books.CFI.Local
+                   (S.Doc, Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "x") - 1),
+                 "named where it stands: " & Lifted);
+      end;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table
+        ("position:relative", "", "<span style='position:absolute;top:100px;left:50px'>x</span>")));
+      Open (S, File, Font, 300, 600);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table
+        ("", "", "<span style='position:absolute;top:100px;left:50px'>x</span>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Near (Row (4).X, 50.0) and then Near (Row (4).Y, 100.0),
+              "placed from the page where the table is not positioned" & Dump_Rows);
+      --  One inside it is placed in it, and a float in it floats.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table
+        ("position:relative", "", "<span style='position:absolute;top:100px;left:50px;width:100px'>x"
+         & "<span style='position:absolute;top:10px;left:20px'>y</span></span>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 6 and then Near (Row (4).X, 50.0) and then Near (Row (5).X, 70.0)
+              and then Near (Row (5).Y, Plain_Y + 110.0),
+              "an absolute box in one taken out of a row" & Dump_Rows);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table ("", "position:relative;left:20px;top:5px", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (2).X, Plain_X + 20.0) and then Near (Row (2).Y, Plain_Y + 5.0)
+              and then Near (Row (3).Y, Plain_Y + L) and then Near (Row (4).Y, Row (3).Y + Row (3).Height),
+              "a row moved relatively" & Dump_Rows);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table ("position:relative;left:30px", "", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (2).X, Plain_X + 30.0) and then Row (4).X = 0.0, "a table moved relatively" & Dump_Rows);
    end;
    --  A heading avoids a page break after it: at a page height where it
    --  would end a page with break-after:auto, it moves to the next page
