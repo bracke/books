@@ -137,8 +137,10 @@ package body Books.Documents is
    procedure Load
      (Book : in out Containers.Source; P : Publications.Publication; ID : Types.Occurrence_ID;
       Stop : Jobs.Cancellation; Result : out Chapter; Status : out Code;
-      Options : Preferences := (others => <>); Load_Images : Boolean := False)
+      Options : Preferences := (others => <>); Load_Images : Boolean := False;
+      Locked_Text : String := Default_Locked_Text)
    is
+      Locked : Boolean := False;
       Sheet : Styles.Table.Vector;
       Faces : Embedded.Faces.Vector;
       --  The ::first-line styles, each with its element in Result.Tree.
@@ -1665,16 +1667,39 @@ package body Books.Documents is
       end if;
       Result.Path := P.Manifest (P.Spine (Positive (ID)).Reference).Path;
       Result.Occurrence := ID;
-      XML.Load (Book, To_String (Result.Path), Stop, Result.Tree, Status);
+      Locked := P.Manifest (P.Spine (Positive (ID)).Reference).Locked;
+      Result.Locked := Locked;
+      if Locked then
+         declare
+            Name : constant String := Publications.Scheme_Name (P.DRM);
+            Said : constant String := (if Name = "" then Locked_Text else Locked_Text & " (" & Name & ")");
+            Escaped : Unbounded_String;
+         begin
+            for C of Said loop
+               case C is
+                  when '&' => Append (Escaped, "&amp;");
+                  when '<' => Append (Escaped, "&lt;");
+                  when '>' => Append (Escaped, "&gt;");
+                  when others => Append (Escaped, C);
+               end case;
+            end loop;
+            XML.Parse ("<html xmlns='" & HTML & "'><body><p>" & To_String (Escaped) & "</p></body></html>", Stop,
+                       Result.Tree, Status, Mixed => True);
+         end;
+      else
+         XML.Load (Book, To_String (Result.Path), Stop, Result.Tree, Status);
+      end if;
       if Status /= OK then
          Result := (others => <>);
          return;
+      elsif Locked then
+         null;
       elsif P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type = "image/svg+xml" then
          Wrap_Drawing;
       elsif Result.Tree (1).Name /= "html" or else Result.Tree (1).URI /= HTML then
          raise Invalid;
       end if;
-      if P.Spine (Positive (ID)).Fixed then
+      if P.Spine (Positive (ID)).Fixed and then not Locked then
          Fit_Page;
       end if;
       Result.Scale := Styled.Scale;
@@ -1721,6 +1746,10 @@ package body Books.Documents is
             Result := (others => <>);
             return;
          end if;
+      end if;
+      if Locked then
+         Result.Generated.Clear;
+         Result.Generated.Append (Text_Span'(0, Length (Result.Visible)));
       end if;
       declare
          use type Limits.Size;

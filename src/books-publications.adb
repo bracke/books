@@ -286,7 +286,7 @@ package body Books.Publications is
             P.Missing_Images := P.Missing_Images + 1;
          end if;
          P.Manifest.Insert (ID, Item'(Target.Path, To_Unbounded_String (Media), To_Unbounded_String (Props),
-                                      To_Unbounded_String (XML.Get (E, "fallback")), None));
+                                      To_Unbounded_String (XML.Get (E, "fallback")), None, False));
          if XML.Token (Props, "nav") then
             if P.Navigation /= "" then
                raise Invalid;
@@ -442,11 +442,14 @@ package body Books.Publications is
       end if;
    end Decode;
 
-   --  Mark the manifest's obfuscated fonts from META-INF/encryption.xml. Any
-   --  other encryption, or an obfuscated resource of the manifest that is no
-   --  font, is Encrypted: Books cannot read it.
+   --  Mark the manifest's obfuscated fonts from META-INF/encryption.xml. A
+   --  book Scheme protects has the resources it encrypts Locked, and each
+   --  read of them is DRM_Protected (its keys are only skipped); without
+   --  DRM, any other encryption, or an obfuscated resource of the manifest
+   --  that is no font, is Encrypted: Books cannot read it.
    procedure Obfuscations
-     (Book : in out Containers.Source; Stop : Jobs.Cancellation; P : in out Publication; Status : out Code)
+     (Book : in out Containers.Source; Stop : Jobs.Cancellation; P : in out Publication; Scheme : DRM_Scheme;
+      Status : out Code)
    is
       Tree : XML.Elements.Vector;
    begin
@@ -464,7 +467,7 @@ package body Books.Publications is
             Method : Obfuscation := None;
             Found : Natural := 0;
          begin
-            if E.URI = ENC and then E.Name = "EncryptedKey" then
+            if E.URI = ENC and then E.Name = "EncryptedKey" and then Scheme = No_DRM then
                Status := Encrypted;
                return;
             elsif E.URI = ENC and then E.Name = "EncryptedData" then
@@ -482,7 +485,23 @@ package body Books.Publications is
                      Found := J;
                   end if;
                end loop;
-               if Method = None or else Found = 0 then
+               if Method = None and then Scheme /= No_DRM and then Found /= 0 then
+                  declare
+                     Target : constant URIs.Target := URIs.Resolve ("", XML.Get (Tree (Found), "URI"));
+                  begin
+                     if Target.Valid then
+                        Containers.Protect (Book, To_String (Target.Path));
+                        for M of P.Manifest loop
+                           if M.Path = Target.Path then
+                              M.Locked := True;
+                           end if;
+                        end loop;
+                     end if;
+                  end;
+                  goto Next;
+               elsif Method = None and then Scheme /= No_DRM then
+                  goto Next;
+               elsif Method = None or else Found = 0 then
                   Status := Encrypted;
                   return;
                end if;
@@ -505,38 +524,47 @@ package body Books.Publications is
                end;
             end if;
          end;
+         <<Next>>
       end loop;
       Status := OK;
    end Obfuscations;
 
-   --  DRM_Protected when META-INF/encryption.xml names a key or encrypts with
-   --  any algorithm but the two font obfuscations, as Apple FairPlay, Adobe
-   --  ADEPT and Readium LCP do: told before anything else is read, since such
-   --  a book's other files need not parse. Otherwise OK, and Obfuscations
-   --  judges the file against the manifest.
-   function Protection (Book : in out Containers.Source; Stop : Jobs.Cancellation) return Code is
+   --  The DRM protecting the book, if META-INF/encryption.xml names a key or
+   --  encrypts with any algorithm but the two font obfuscations, as Apple
+   --  FairPlay, Adobe ADEPT and Readium LCP do: found before anything else
+   --  is read, since such a book's other files need not parse. Status is OK
+   --  unless the read is stopped or the book changed.
+   procedure Find_DRM
+     (Book : in out Containers.Source; Stop : Jobs.Cancellation; Scheme : out DRM_Scheme; Status : out Code)
+   is
       Tree : XML.Elements.Vector;
-      Status : Code;
+      function Names_License (E : XML.Element) return Boolean is
+        (E.URI = "http://www.w3.org/2000/09/xmldsig#" and then E.Name = "RetrievalMethod"
+         and then Ada.Strings.Fixed.Index (XML.Get (E, "URI"), "license.lcpl#") = 1);
    begin
+      Scheme := No_DRM;
+      Status := OK;
       if not Containers.Contains (Book, "META-INF/encryption.xml") then
-         return OK;
+         return;
       end if;
       XML.Load (Book, "META-INF/encryption.xml", Stop, Tree, Status, Mixed => False);
       if Status in Stopped | Source_Changed then
-         return Status;
-      elsif Status /= OK then
-         return OK;
+         return;
       end if;
-      for E of Tree loop
-         if E.URI = ENC and then (E.Name = "EncryptedKey"
+      Status := OK;
+      if (for some E of Tree =>
+            E.URI = ENC and then (E.Name = "EncryptedKey"
                                   or else (E.Name = "EncryptionMethod"
-                                           and then XML.Get (E, "Algorithm") not in IDPF_Method | Adobe_Method))
-         then
-            return DRM_Protected;
-         end if;
-      end loop;
-      return OK;
-   end Protection;
+                                           and then XML.Get (E, "Algorithm") not in IDPF_Method | Adobe_Method)))
+      then
+         Scheme := (if Containers.Contains (Book, "META-INF/license.lcpl")
+                      or else (for some E of Tree => Names_License (E))
+                    then Readium_LCP
+                    elsif Containers.Contains (Book, "META-INF/sinf.xml") then Apple_FairPlay
+                    elsif Containers.Contains (Book, "META-INF/rights.xml") then Adobe_ADEPT
+                    else Unnamed_DRM);
+      end if;
+   end Find_DRM;
 
    procedure Parse_Viewport (Content : String; Width, Height : out Natural) is
       Start : Positive := Content'First;
@@ -630,59 +658,84 @@ package body Books.Publications is
       List : Paths.Vector;
       Chosen : Positive := 1;
       Candidate : Publication;
+      Scheme : DRM_Scheme;
+      --  A protected book Books cannot open: for its DRM, which may be why.
+      procedure Refuse is
+      begin
+         if Scheme /= No_DRM and then Status not in OK | Stopped | Source_Changed | Too_Large then
+            Status := Refusal (Scheme);
+         end if;
+      end Refuse;
+      procedure Read_Package;
+      procedure Read_Package is
+      begin
+         XML.Load (Book, "META-INF/container.xml", Stop, Tree, Status, Mixed => False);
+         if Status /= OK then
+            return;
+         end if;
+         List := Rootfiles_Of (Tree);
+         Tree_Of_Container := Tree;
+         if Only > List.Last_Index then
+            Status := Invalid_Package;
+            return;
+         end if;
+         --  The rendition selected first, then the others in their order, the
+         --  first that loads read.
+         Chosen := (if Only /= 0 then Only else Select_Rendition (List, Viewport, Language));
+         for Turn in 1 .. (if Only /= 0 then 1 else List.Last_Index) loop
+            declare
+               Index : constant Positive :=
+                 (if Turn = 1 then Chosen elsif Turn <= Chosen then Turn - 1 else Turn);
+            begin
+               XML.Load (Book, To_String (List (Index).Path), Stop, Tree, Status, Mixed => False);
+               if Status = OK then
+                  begin
+                     Decode (Tree, List (Index).Path, Book, Stop, Candidate, Allow_Missing_Images);
+                     if Containers.Contains (Book, "META-INF/encryption.xml") then
+                        Obfuscations (Book, Stop, Candidate, Scheme, Status);
+                        if Status /= OK then
+                           return;
+                        elsif not (for some C of Candidate.Spine =>
+                                     C.Linear and then not Candidate.Manifest (C.Reference).Locked)
+                        then
+                           --  Nothing of it to read.
+                           Status := Refusal (Scheme);
+                           return;
+                        end if;
+                     end if;
+                     Candidate.DRM := Scheme;
+                     Result := Candidate;
+                     Result.Rendition := Index;
+                     Result.Alternatives := List.Last_Index - 1;
+                     Result.Renditions := List;
+                     if List.Last_Index > 1 then
+                        Result.Mapping := Mapping_Of (Book, Stop, Tree_Of_Container, List);
+                     end if;
+                     return;
+                  exception
+                     when Invalid => Status := Invalid_Package;
+                     when Unsupported => Status := Unsupported_Content;
+                  end;
+               elsif Status in Stopped | Source_Changed | Too_Large then
+                  return;
+               end if;
+            end;
+         end loop;
+      end Read_Package;
    begin
       Result := (others => <>);
-      Status := Protection (Book, Stop);
+      Find_DRM (Book, Stop, Scheme, Status);
       if Status /= OK then
          return;
       end if;
-      XML.Load (Book, "META-INF/container.xml", Stop, Tree, Status, Mixed => False);
-      if Status /= OK then
-         return;
-      end if;
-      List := Rootfiles_Of (Tree);
-      Tree_Of_Container := Tree;
-      if Only > List.Last_Index then
-         Status := Invalid_Package;
-         return;
-      end if;
-      --  The rendition selected first, then the others in their order, the
-      --  first that loads read.
-      Chosen := (if Only /= 0 then Only else Select_Rendition (List, Viewport, Language));
-      for Turn in 1 .. (if Only /= 0 then 1 else List.Last_Index) loop
-         declare
-            Index : constant Positive :=
-              (if Turn = 1 then Chosen elsif Turn <= Chosen then Turn - 1 else Turn);
-         begin
-            XML.Load (Book, To_String (List (Index).Path), Stop, Tree, Status, Mixed => False);
-            if Status = OK then
-               begin
-                  Decode (Tree, List (Index).Path, Book, Stop, Candidate, Allow_Missing_Images);
-                  if Containers.Contains (Book, "META-INF/encryption.xml") then
-                     Obfuscations (Book, Stop, Candidate, Status);
-                     if Status /= OK then
-                        return;
-                     end if;
-                  end if;
-                  Result := Candidate;
-                  Result.Rendition := Index;
-                  Result.Alternatives := List.Last_Index - 1;
-                  Result.Renditions := List;
-                  if List.Last_Index > 1 then
-                     Result.Mapping := Mapping_Of (Book, Stop, Tree_Of_Container, List);
-                  end if;
-                  return;
-               exception
-                  when Invalid => Status := Invalid_Package;
-                  when Unsupported => Status := Unsupported_Content;
-               end;
-            elsif Status in Stopped | Source_Changed | Too_Large then
-               return;
-            end if;
-         end;
-      end loop;
+      begin
+         Read_Package;
+      exception
+         when Invalid => Status := Invalid_Package;
+         when Storage_Error => Status := Too_Large;
+      end;
+      Refuse;
    exception
-      when Invalid => Status := Invalid_Package;
       when Cancel => Status := Stopped;
       when Storage_Error => Status := Too_Large;
    end Load;

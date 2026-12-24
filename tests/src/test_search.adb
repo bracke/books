@@ -52,6 +52,55 @@ begin
    Token.Cancel;
    Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status);
    Assert (Status = Stopped, "cancel");
+   --  A chapter DRM locks shows its notice, in the reader's words, which
+   --  search passes over to the chapters Books can read.
+   declare
+      use Ada.Strings.Unbounded;
+      Two_OPF : constant String := Ada.Strings.Fixed.Insert
+        (Ada.Strings.Fixed.Insert
+           (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "</spine>"), "<itemref idref='t'/>"),
+         Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>"),
+         "<item id='t' href='two.xhtml' media-type='application/xhtml+xml'/>");
+   begin
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => Two_OPF, Encryption =>
+           Fixtures.Encryption_XML ("one.xhtml", "http://www.w3.org/2001/04/xmlenc#aes128-cbc"),
+         Extra => Fixtures.File ("META-INF/rights.xml", "<rights/>")
+                  & Fixtures.File ("two.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                                   & "<p>Gesperrt? Second chapter</p></body></html>")));
+      S.Locked_Text := To_Unbounded_String ("Gesperrt");
+      Books.Reader.Open (S, File, Font, 400, 300);
+      Assert (S.Status = OK and then S.Doc.Locked and then To_String (S.Doc.Visible) = "Gesperrt (Adobe ADEPT)",
+              "a locked chapter's notice " & S.Status'Image & " " & To_String (S.Doc.Visible));
+      Assert (Books.Reader.Find (S, Font, "Gesperrt") and then S.Doc.Occurrence = 2
+              and then S.Match = Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "Gesperrt?") - 1,
+              "search passes over the notice");
+      declare
+         Fresh : Books.Jobs.Cancellation;
+         Read : constant Books.Containers.Resource := Books.Containers.Read (S.Book, "one.xhtml", Fresh);
+      begin
+         Assert (Read.Status = DRM_Protected, "locked after the loader hands the book over " & Read.Status'Image);
+      end;
+      --  A background turn back to it: still locked, in the reader's words,
+      --  the book handed back with it.
+      declare
+         Turned : Books.Reader.Session;
+         Fresh : Books.Jobs.Cancellation;
+      begin
+         S.Pending := Books.Reader.Turn;
+         S.Destination := (1, 0);
+         Books.Reader.Start_Work (S, Turned);
+         Assert (Books.Containers.Read (Turned.Book, "one.xhtml", Fresh).Status = DRM_Protected,
+                 "locked in the worker");
+         Books.Reader.Process (Turned, Font);
+         Books.Reader.Collect (S, Turned);
+         Assert (S.Doc.Occurrence = 1 and then S.Doc.Locked
+                 and then To_String (S.Doc.Visible) = "Gesperrt (Adobe ADEPT)"
+                 and then Books.Containers.Read (S.Book, "one.xhtml", Fresh).Status = DRM_Protected,
+                 "a background turn to a locked chapter " & To_String (S.Doc.Visible));
+      end;
+      S.Locked_Text := To_Unbounded_String (Books.Documents.Default_Locked_Text);
+   end;
    --  Generated content is drawn but neither searched nor copied: the
    --  book's own text is, across it.
    declare

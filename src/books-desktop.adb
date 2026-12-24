@@ -559,6 +559,7 @@ package body Books.Desktop is
             Active.Path := To_Unbounded_String (Path);
             Active.Open_At := To_Unbounded_String (At_CFI);
             Active.Language := To_Unbounded_String (Localization.Locale_Code);
+            Active.Locked_Text := To_Unbounded_String (Localization.Text ("notice.drm_chapter"));
             Pump;
          elsif Active /= null then
             Active.Notice := Too_Large;
@@ -1064,6 +1065,9 @@ package body Books.Desktop is
             Select_Language (V.Preferences.Locale);
             --  The language chooses among a book's renditions too.
             for I in 1 .. V.Count loop
+               if Tabs (I) /= null then
+                  Tabs (I).Locked_Text := To_Unbounded_String (Localization.Text ("notice.drm_chapter"));
+               end if;
                if Tabs (I) /= null and then not Tabs (I).Loading then
                   Reader.Set_Language (Tabs (I).all, Font, Localization.Locale_Code);
                end if;

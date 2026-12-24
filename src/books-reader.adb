@@ -182,7 +182,8 @@ package body Books.Reader is
    begin
       S.Notice := OK;
       if Changed then
-         Documents.Load (S.Book, S.Pub, At_Point.Spine, S.Stop, Doc, S.Notice, S.Options, True);
+         Documents.Load (S.Book, S.Pub, At_Point.Spine, S.Stop, Doc, S.Notice, S.Options, True,
+                         Locked_Text => To_String (S.Locked_Text));
          if S.Notice /= OK then
             return;
          end if;
@@ -328,7 +329,8 @@ package body Books.Reader is
       if S.Status = OK then
          for C of S.Pub.Spine loop
             if C.Linear then
-               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Doc, S.Status, S.Options, True);
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Doc, S.Status, S.Options, True,
+                               Locked_Text => To_String (S.Locked_Text));
                if S.Status not in Invalid_XML | Unsupported_Content then
                   return;
                end if;
@@ -1027,7 +1029,8 @@ package body Books.Reader is
       for Step in 1 .. Total - 1 loop
          Index := (Origin - 1 + (if Reverse_Order then -Step else Step)) mod Total + 1;
          if S.Pub.Spine (Index).Linear then
-            Documents.Load (S.Book, S.Pub, Types.Occurrence_ID (Index), S.Stop, Candidate, S.Notice, S.Options);
+            Documents.Load (S.Book, S.Pub, Types.Occurrence_ID (Index), S.Stop, Candidate, S.Notice, S.Options,
+                            Locked_Text => To_String (S.Locked_Text));
             if S.Notice /= OK then
                return False;
             end if;
@@ -1077,7 +1080,8 @@ package body Books.Reader is
                Doc.Visible := S.Doc.Visible;
                Doc.Generated := S.Doc.Generated;
             else
-               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Doc, S.Notice, S.Options);
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Doc, S.Notice, S.Options,
+                               Locked_Text => To_String (S.Locked_Text));
                exit when S.Notice /= OK;
             end if;
             Search.Scan (Documents.Searchable (Doc), To_String (S.Query), 0, False, S.Stop, Hit, Other,
@@ -1143,7 +1147,8 @@ package body Books.Reader is
             if C.ID = S.Doc.Occurrence then
                Count := Count + S.Flow.Pages;
             else
-               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Chapter, S.Notice, S.Options, True);
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, Chapter, S.Notice, S.Options, True,
+                               Locked_Text => To_String (S.Locked_Text));
                if S.Notice /= OK then
                   return;
                end if;
@@ -1342,6 +1347,7 @@ package body Books.Reader is
       Candidate.Pending := S.Pending;
       Candidate.Pub := S.Pub;
       Candidate.Options := S.Options;
+      Candidate.Locked_Text := S.Locked_Text;
       Candidate.Doc.Occurrence := S.Doc.Occurrence;
       Candidate.Doc.Visible := S.Doc.Visible;
       Candidate.Doc.Generated := S.Doc.Generated;

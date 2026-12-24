@@ -4,6 +4,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Containers;
+with Books.Documents;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Books.Publications; use Books.Publications;
@@ -136,11 +137,20 @@ begin
       Encrypt (Fixtures.Encryption_XML ("one.xhtml", "http://www.idpf.org/2008/embedding"), Encrypted,
                Fixtures.OPF);
       Encrypt (Fixtures.Encryption_XML ("absent.otf", "http://ns.adobe.com/pdf/enc#RC"), OK, Fixtures.OPF);
-      Encrypt (Fixtures.Encryption_XML ("image", "http://www.w3.org/2001/04/xmlenc#aes256-cbc"), DRM_Protected,
-               Fixtures.OPF);
+      --  DRM on a resource the book can go without: it opens, the resource
+      --  locked; a key alone locks nothing.
+      Encrypt (Fixtures.Encryption_XML ("image", "http://www.w3.org/2001/04/xmlenc#aes256-cbc"), OK, Font_OPF);
+      Assert (P.DRM = Unnamed_DRM and then P.Manifest (To_Unbounded_String ("f")).Locked
+              and then not P.Manifest (To_Unbounded_String ("c")).Locked, "DRM on a font: locked");
+      declare
+         Read : constant Books.Containers.Resource := Books.Containers.Read (Book, "image", Stop);
+      begin
+         Assert (Read.Status = DRM_Protected, "a locked resource is not read " & Read.Status'Image);
+      end;
       Encrypt ("<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
-               & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedKey/></encryption>", DRM_Protected,
+               & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedKey/></encryption>", OK,
                Fixtures.OPF);
+      Assert (P.DRM = Unnamed_DRM and then not (for some M of P.Manifest => M.Locked), "a key alone");
       Encrypt ("<other/>", Encrypted, Fixtures.OPF);
       Encrypt (Fixtures.Encryption_XML ("image", "http://www.idpf.org/2008/embedding"), OK);
       Assert (P.Manifest (To_Unbounded_String ("f")).Obfuscated = IDPF
@@ -169,6 +179,103 @@ begin
          Deobfuscate (P, To_Unbounded_String ("image"), Data, Valid);
          Assert (not Valid, "an Adobe font needs a UUID");
       end;
+   end;
+   --  The DRM scheme is named by what it keeps in META-INF, so a book it
+   --  refuses says which; a book with a chapter left to read opens, its
+   --  locked chapters a notice.
+   declare
+      Locked_One : constant String :=
+        Fixtures.Encryption_XML ("one.xhtml", "http://www.w3.org/2001/04/xmlenc#aes128-cbc");
+      procedure Scheme (Extra : String; Expected : Code; Package_XML : String := Fixtures.OPF;
+                        Encryption : String := Locked_One) is
+      begin
+         Fixtures.Write (Name, Fixtures.Build (Package_XML => Package_XML, Encryption => Encryption, Extra => Extra));
+         Books.Containers.Open (Book, Name, Stop, Status);
+         Load (Book, Stop, P, Status);
+         Assert (Status = Expected, "scheme " & Expected'Image & " " & Status'Image);
+      end Scheme;
+      Two_OPF : constant String := Ada.Strings.Fixed.Insert
+        (Ada.Strings.Fixed.Insert
+           (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "</spine>"), "<itemref idref='t'/>"),
+         Ada.Strings.Fixed.Index (Fixtures.OPF, "</manifest>"),
+         "<item id='t' href='two.xhtml' media-type='application/xhtml+xml'/>");
+      Two : constant String := Fixtures.File
+        ("two.xhtml", "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Second chapter</p></body></html>");
+      Doc : Books.Documents.Chapter;
+   begin
+      Scheme ("", DRM_Protected);
+      Scheme (Fixtures.File ("META-INF/rights.xml", "<rights/>"), DRM_Adobe);
+      Scheme (Fixtures.File ("META-INF/license.lcpl", "{}"), DRM_LCP);
+      Scheme (Fixtures.File ("META-INF/sinf.xml", "<sinf/>"), DRM_Apple);
+      Scheme (Fixtures.File ("META-INF/sinf.xml", "<sinf/>") & Fixtures.File ("META-INF/license.lcpl", "{}"),
+              DRM_LCP);
+      Scheme (Fixtures.File ("META-INF/sinf.xml", "<sinf/>") & Fixtures.File ("META-INF/rights.xml", "<r/>"),
+              DRM_Apple);
+      Scheme ("", DRM_LCP, Encryption =>
+                "<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+                & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#' xmlns:ds='http://www.w3.org/2000/09/xmldsig#'>"
+                & "<enc:EncryptedData><enc:EncryptionMethod Algorithm='http://www.w3.org/2001/04/xmlenc#aes256-cbc'/>"
+                & "<ds:KeyInfo><ds:RetrievalMethod URI='license.lcpl#/encryption/content_key'/></ds:KeyInfo>"
+                & "<enc:CipherData><enc:CipherReference URI='one.xhtml'/></enc:CipherData></enc:EncryptedData>"
+                & "</encryption>");
+      Scheme ("", DRM_Protected, Encryption =>
+                "<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+                & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#' xmlns:ds='http://www.w3.org/2000/09/xmldsig#'>"
+                & "<enc:EncryptedData><enc:EncryptionMethod Algorithm='http://www.w3.org/2001/04/xmlenc#aes256-cbc'/>"
+                & "<ds:KeyInfo><ds:RetrievalMethod URI='keys.xml#/license.lcpl#'/></ds:KeyInfo>"
+                & "<enc:CipherData><enc:CipherReference URI='one.xhtml'/></enc:CipherData></enc:EncryptedData>"
+                & "</encryption>");
+      --  DRM data naming no resource locks nothing.
+      Scheme (Fixtures.File ("META-INF/rights.xml", "<rights/>"), OK, Encryption =>
+                "<encryption xmlns='urn:oasis:names:tc:opendocument:xmlns:container' "
+                & "xmlns:enc='http://www.w3.org/2001/04/xmlenc#'><enc:EncryptedData>"
+                & "<enc:EncryptionMethod Algorithm='http://www.w3.org/2001/04/xmlenc#aes256-cbc'/>"
+                & "</enc:EncryptedData></encryption>");
+      Assert (P.DRM = Adobe_ADEPT and then not (for some M of P.Manifest => M.Locked), "DRM naming no resource");
+      --  Named where the package cannot be read either.
+      Scheme (Fixtures.File ("META-INF/rights.xml", "<rights/>"), DRM_Adobe, Package_XML => "<package");
+      --  One chapter locked, one to read.
+      Scheme (Two & Fixtures.File ("META-INF/rights.xml", "<rights/>"), OK, Package_XML => Two_OPF);
+      Assert (P.DRM = Adobe_ADEPT and then P.Spine.Last_Index = 2
+              and then P.Manifest (P.Spine (1).Reference).Locked and then not P.Manifest (P.Spine (2).Reference).Locked,
+              "a book with a chapter to read opens");
+      Books.Documents.Load (Book, P, 1, Stop, Doc, Status);
+      Assert (Status = OK and then Doc.Locked
+              and then To_String (Doc.Visible) = Books.Documents.Default_Locked_Text & " (Adobe ADEPT)"
+              and then Doc.Generated.Last_Index = 1 and then Doc.Generated (1).First = 0
+              and then Doc.Generated (1).Limit = Length (Doc.Visible)
+              and then Books.Documents.Is_Generated (Doc, Length (Doc.Visible) - 1),
+              "a locked chapter is a notice: " & To_String (Doc.Visible));
+      Books.Documents.Load (Book, P, 1, Stop, Doc, Status, Locked_Text => "Gesperrt <&>");
+      Assert (Status = OK and then To_String (Doc.Visible) = "Gesperrt <&> (Adobe ADEPT)",
+              "in the reader's words: " & To_String (Doc.Visible));
+      Books.Documents.Load (Book, P, 2, Stop, Doc, Status);
+      Assert (Status = OK and then not Doc.Locked
+              and then Ada.Strings.Fixed.Index (To_String (Doc.Visible), "Second chapter") /= 0
+              and then Doc.Generated.Is_Empty, "the open chapter is read");
+      --  A locked fixed page is a notice laid out as a reflowable chapter.
+      Scheme (Two & Fixtures.File ("META-INF/rights.xml", "<rights/>"), OK,
+              Package_XML => Ada.Strings.Fixed.Replace_Slice
+                (Two_OPF, Ada.Strings.Fixed.Index (Two_OPF, "<itemref idref=""c""/>"),
+                 Ada.Strings.Fixed.Index (Two_OPF, "<itemref idref=""c""/>") + 19,
+                 "<itemref idref='c' properties='rendition:layout-pre-paginated'/>"));
+      Books.Documents.Load (Book, P, 1, Stop, Doc, Status);
+      Assert (Status = OK and then P.Spine (1).Fixed and then Doc.Locked and then not Doc.Fixed,
+              "a locked fixed page");
+      --  Unnamed DRM is not named.
+      Scheme (Two, OK, Package_XML => Two_OPF);
+      Books.Documents.Load (Book, P, 1, Stop, Doc, Status);
+      Assert (To_String (Doc.Visible) = Books.Documents.Default_Locked_Text, "unnamed: " & To_String (Doc.Visible));
+      --  Every linear chapter locked: refused.
+      Scheme (Two & Fixtures.File ("META-INF/rights.xml", "<rights/>"), DRM_Adobe,
+              Package_XML => Two_OPF, Encryption => Ada.Strings.Fixed.Replace_Slice
+                (Locked_One, Ada.Strings.Fixed.Index (Locked_One, "</encryption>"),
+                 Ada.Strings.Fixed.Index (Locked_One, "</encryption>") - 1,
+                 "<enc:EncryptedData><enc:EncryptionMethod Algorithm='x'/><enc:CipherData>"
+                 & "<enc:CipherReference URI='two.xhtml'/></enc:CipherData></enc:EncryptedData>"));
+      Scheme (Two, DRM_Protected, Package_XML => Ada.Strings.Fixed.Replace_Slice
+                (Two_OPF, Ada.Strings.Fixed.Index (Two_OPF, "<itemref idref='t'/>"),
+                 Ada.Strings.Fixed.Index (Two_OPF, "<itemref idref='t'/>") + 19, "<itemref idref='t' linear='no'/>"));
    end;
    --  Several renditions: the first package rootfile that loads is read, in
    --  the container's order, and the others are counted.

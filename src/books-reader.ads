@@ -108,6 +108,9 @@ package Books.Reader is
       --  among a book's renditions; set by the caller before Open, or with
       --  Set_Language.
       Language : Ada.Strings.Unbounded.Unbounded_String;
+      --  What a chapter DRM locks shows, in the reader's language.
+      Locked_Text : Ada.Strings.Unbounded.Unbounded_String :=
+        Ada.Strings.Unbounded.To_Unbounded_String (Documents.Default_Locked_Text);
       --  The marks of the book's other renditions, kept as they are until
       --  their rendition is read again; Marks and Aside hold 256 at most.
       Aside : Annotations.Vector;

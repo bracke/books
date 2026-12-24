@@ -56,6 +56,8 @@ package Books.Documents is
    package Spans is new Ada.Containers.Vectors (Positive, Text_Span);
    type Chapter is record
       Occurrence : Types.Occurrence_ID := 1;
+      --  DRM locks it: built from Load's Locked_Text, not the book's.
+      Locked : Boolean := False;
       Path, Visible : Unbounded_String;
       --  The parts of Visible the style sheets generated (::before and
       --  ::after content, and the line break that ends a drop cap), in
@@ -99,9 +101,16 @@ package Books.Documents is
    function Is_Generated (Doc : Chapter; Offset : Natural) return Boolean;
    function From_Own (Doc : Chapter; Own : Natural; Side : Types.Affinity := Types.After) return Natural;
 
+   --  What a chapter DRM locks shows in its place, in the reader's language.
+   Default_Locked_Text : constant String := "This part of the book is protected by DRM, which Books cannot open.";
+
    --  Build one chapter. Result is empty after an error and does not borrow Book.
+   --  A chapter DRM locks (its manifest item Locked) is built as a paragraph
+   --  of Locked_Text, with the scheme's name where it is known, all of it
+   --  Generated: drawn, but no text of the book.
    procedure Load
      (Book : in out Containers.Source; P : Publications.Publication; ID : Types.Occurrence_ID;
       Stop : Jobs.Cancellation; Result : out Chapter; Status : out Errors.Code;
-      Options : Styles.Preferences := (others => <>); Load_Images : Boolean := False);
+      Options : Styles.Preferences := (others => <>); Load_Images : Boolean := False;
+      Locked_Text : String := Default_Locked_Text);
 end Books.Documents;

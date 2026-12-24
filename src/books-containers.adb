@@ -18,6 +18,7 @@ package body Books.Containers is
       Into.ID := From.ID;
       Into.Work := From.Work;
       Into.Index.Move (From.Index);
+      Into.Locked.Move (From.Locked);
       Into.Reservation := From.Reservation;
       Budgets.Release (From.Reservation);
       Into.Inner := From.Inner;
@@ -123,6 +124,11 @@ package body Books.Containers is
       end;
    end Check;
 
+   procedure Protect (Book : in out Source; Name : String) is
+   begin
+      Book.Locked.Include (Name);
+   end Protect;
+
    function Read
      (Book : in out Source; Name : String; Stop : Jobs.Cancellation;
       Maximum : Size := Max_Resource) return Resource
@@ -149,6 +155,8 @@ package body Books.Containers is
          return (Status => Source_Changed);
       elsif not Book.Index.Contains (Name) then
          return (Status => Missing);
+      elsif Book.Locked.Contains (Name) then
+         return (Status => DRM_Protected);
       end if;
       declare
          Item : constant Archive_Entry := Book.Index.Element (Name);
@@ -320,6 +328,7 @@ package body Books.Containers is
    begin
       Book.Valid := False;
       Book.Index.Clear;
+      Book.Locked.Clear;
       Budgets.Release (Book.Reservation);
       Budgets.Release (Book.Inner);
       Book.Work := 0;

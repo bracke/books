@@ -3,6 +3,7 @@ private with Ada.Directories;
 private with Books.Budgets;
 private with Books.Handles;
 with Ada.Containers.Indefinite_Ordered_Maps;
+with Ada.Containers.Indefinite_Ordered_Sets;
 with Ada.Strings.Unbounded;
 with Archive.Archives.Entries;
 with Books.Errors;
@@ -31,6 +32,10 @@ package Books.Containers is
    function Fingerprint (Book : Source) return Types.Publication_ID with Pre => Ready (Book);
    function Contains (Book : Source; Name : String) return Boolean;
 
+   --  Mark an entry as encrypted by DRM: a read of it is DRM_Protected from
+   --  then on, until the book is opened again.
+   procedure Protect (Book : in out Source; Name : String);
+
    --  Return owned bytes only after integrity checks. Name is a ZIP name, never a host path.
    function Read
      (Book : in out Source; Name : String; Stop : Jobs.Cancellation;
@@ -46,8 +51,10 @@ private
       Time : Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
       Known : Boolean := False;
    end record;
+   package Name_Sets is new Ada.Containers.Indefinite_Ordered_Sets (String);
    type Source is limited record
       File : Handles.Handle;
+      Locked : Name_Sets.Set;
       Seen : Stamp;
       Path : Ada.Strings.Unbounded.Unbounded_String;
       ID : Types.Publication_ID := [others => 0];

@@ -13,10 +13,31 @@ package Books.Publications is
    --  How a font resource is obfuscated, as META-INF/encryption.xml declares:
    --  the IDPF algorithm of EPUB 3 or Adobe's older one.
    type Obfuscation is (None, IDPF, Adobe);
+   --  Locked: encrypted by DRM, so Books cannot read it.
    type Item is record
       Path, Media_Type, Properties, Fallback : Text;
       Obfuscated : Obfuscation := None;
+      Locked : Boolean := False;
    end record;
+   --  The DRM META-INF/encryption.xml shows protects a book: any encryption
+   --  but the two font obfuscations, or a key. Its scheme is named by what
+   --  it keeps beside it (Readium LCP's license.lcpl, also named in the
+   --  file, Apple FairPlay's sinf.xml, Adobe ADEPT's rights.xml), else
+   --  Unnamed_DRM.
+   type DRM_Scheme is (No_DRM, Unnamed_DRM, Adobe_ADEPT, Readium_LCP, Apple_FairPlay);
+   --  The status a book Books cannot open for it is refused with.
+   function Refusal (Scheme : DRM_Scheme) return Errors.Code is
+     (case Scheme is
+         when Adobe_ADEPT => Errors.DRM_Adobe,
+         when Readium_LCP => Errors.DRM_LCP,
+         when Apple_FairPlay => Errors.DRM_Apple,
+         when No_DRM | Unnamed_DRM => Errors.DRM_Protected);
+   function Scheme_Name (Scheme : DRM_Scheme) return String is
+     (case Scheme is
+         when Adobe_ADEPT => "Adobe ADEPT",
+         when Readium_LCP => "Readium LCP",
+         when Apple_FairPlay => "Apple FairPlay",
+         when No_DRM | Unnamed_DRM => "");
    package Manifest_Maps is new Ada.Containers.Ordered_Maps (Text, Item);
    --  Which page of a spread a fixed page takes (page-spread-left, -right
    --  or -center), and when its pages are shown in spreads
@@ -86,6 +107,9 @@ package Books.Publications is
       --  children (6 after metadata and manifest).
       Spine_Step : Positive := 6;
       UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
+      --  The DRM protecting some of its resources (manifest items Locked),
+      --  never all of its linear spine: that book is refused.
+      DRM : DRM_Scheme := No_DRM;
    end record;
 
    --  The width and height in CSS pixels a viewport declaration gives
