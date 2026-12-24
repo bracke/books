@@ -33,7 +33,7 @@ package body Fixtures is
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
-      Encryption : String := "") return String is
+      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "") return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
       procedure Add (Entry_Name, Text : String; Deflate : Boolean := False; Outside : Boolean := False) is
@@ -84,10 +84,14 @@ package body Fixtures is
                         elsif Kind = Long_Mime then "application/epub+zip!" else "application/epub+zip"),
            Kind = Deflated_Mime);
       Add ((if Kind = No_Container then "other.xml" else "META-INF/container.xml"),
-           "<container version=""1.0"" xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"">"
-           & "<rootfiles><rootfile full-path=""book.opf"" media-type=""application/oebps-package+xml""/>"
-           & "</rootfiles></container>");
+           (if Container_XML /= "" then Container_XML
+            else "<container version=""1.0"" xmlns=""urn:oasis:names:tc:opendocument:xmlns:container"">"
+                 & "<rootfiles><rootfile full-path=""book.opf"" media-type=""application/oebps-package+xml""/>"
+                 & "</rootfiles></container>"));
       Add ("book.opf", Package_XML);
+      if Second_Package /= "" then
+         Add ("two.opf", Second_Package);
+      end if;
       if Kind = DRM then
          Add ("META-INF/encryption.xml", Encryption_XML ("one.xhtml", "http://www.w3.org/2001/04/xmlenc#aes128-cbc"));
       elsif Encryption /= "" then

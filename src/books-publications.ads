@@ -51,6 +51,9 @@ package Books.Publications is
       Fixed_Default : Boolean := False;
       Spread_Default : Spread_Rule := Spread_Auto;
       Viewport_Width, Viewport_Height : Natural := 0;
+      --  The rendition read: the place of its rootfile among the container's
+      --  package rootfiles (the first that loads), and how many others it lists.
+      Rendition : Positive := 1;
       Alternatives : Natural := 0;
       Missing_Images : Natural := 0;
       Manifest : Manifest_Maps.Map;

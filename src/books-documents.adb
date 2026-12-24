@@ -1438,10 +1438,83 @@ package body Books.Documents is
       --  its viewport meta, else the package's rendition:viewport, else
       --  the page area, into Options' area (or width) and height; at CSS's medium
       --  size and with the publisher's styles, as it was designed.
+      --  An SVG content document: its svg root placed in the body of an
+      --  XHTML page of its own, as an inline drawing there is shown (and a
+      --  fixed one sized by its viewBox, or its width and height).
+      procedure Wrap_Drawing is
+         Shift : constant := 3;
+         Count : constant Natural := Result.Tree.Last_Index;
+         Drawing : XML.Elements.Vector;
+      begin
+         if Count = 0 or else Result.Tree (1).Is_Text or else Result.Tree (1).Name /= "svg"
+           or else Result.Tree (1).URI /= "http://www.w3.org/2000/svg"
+         then
+            raise Invalid;
+         end if;
+         Drawing.Append (XML.Element'(Parent => 0, Last => Count + Shift, Name => To_Unbounded_String ("html"),
+                                      URI => To_Unbounded_String (HTML), others => <>));
+         Drawing.Append (XML.Element'(Parent => 1, Last => 2, Name => To_Unbounded_String ("head"),
+                                      URI => To_Unbounded_String (HTML), others => <>));
+         Drawing.Append (XML.Element'(Parent => 1, Last => Count + Shift, Name => To_Unbounded_String ("body"),
+                                      URI => To_Unbounded_String (HTML), others => <>));
+         for E of Result.Tree loop
+            Drawing.Append ((E with delta Parent => (if E.Parent = 0 then Shift else E.Parent + Shift),
+                                          Last => E.Last + Shift));
+         end loop;
+         Result.Tree := Drawing;
+      end Wrap_Drawing;
+
+      --  The size an SVG content document gives itself: its viewBox, else its
+      --  width and height as plain numbers or px.
+      procedure Drawing_Size (E : XML.Element; Width, Height : out Natural) is
+         function Number (Value : String) return Natural is
+            Text : constant String := Ada.Strings.Fixed.Trim
+              ((if Value'Length > 2 and then Value (Value'Last - 1 .. Value'Last) = "px"
+                then Value (Value'First .. Value'Last - 2) else Value), Ada.Strings.Both);
+            Last : Natural := Text'First - 1;
+         begin
+            while Last < Text'Last and then Text (Last + 1) in '0' .. '9' and then Last - Text'First < 5 loop
+               Last := Last + 1;
+            end loop;
+            return (if Last < Text'First or else (Last < Text'Last and then Text (Last + 1) /= '.') then 0
+                    else Natural'Value (Text (Text'First .. Last)));
+         end Number;
+         Box : constant String := XML.Get (E, "viewBox");
+         Parts : array (1 .. 4) of Natural := [others => 0];
+         Part, First : Natural := 0;
+      begin
+         Width := 0;
+         Height := 0;
+         if Box /= "" then
+            First := Box'First;
+            for I in Box'First .. Box'Last + 1 loop
+               if I > Box'Last or else Box (I) in ' ' | ',' | ASCII.HT | ASCII.LF | ASCII.CR then
+                  if I > First then
+                     Part := Part + 1;
+                     exit when Part > 4;
+                     Parts (Part) := Number (Box (First .. I - 1));
+                  end if;
+                  First := I + 1;
+               end if;
+            end loop;
+            if Part = 4 then
+               Width := Parts (3);
+               Height := Parts (4);
+            end if;
+         end if;
+         if Width = 0 or else Height = 0 then
+            Width := Number (XML.Get (E, "width"));
+            Height := Number (XML.Get (E, "height"));
+         end if;
+      end Drawing_Size;
+
       procedure Fit_Page is
          Area : constant Positive := (if Options.Area > 0 then Options.Area else Options.Width);
          Page_W, Page_H : Natural := 0;
       begin
+         if P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type = "image/svg+xml" then
+            Drawing_Size (Result.Tree (4), Page_W, Page_H);
+         end if;
          for E of Result.Tree loop
             if not E.Is_Text and then E.URI = HTML and then E.Name = "meta"
               and then Ada.Characters.Handling.To_Lower (XML.Get (E, "name")) = "viewport"
@@ -1486,6 +1559,8 @@ package body Books.Documents is
       if Status /= OK then
          Result := (others => <>);
          return;
+      elsif P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type = "image/svg+xml" then
+         Wrap_Drawing;
       elsif Result.Tree (1).Name /= "html" or else Result.Tree (1).URI /= HTML then
          raise Invalid;
       end if;

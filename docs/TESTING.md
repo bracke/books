@@ -132,6 +132,39 @@ bin/books --check /absolute/path/to/corpus/*.epub
 with that file from the corpus directory before and after the checks.
 No external publication is included in the reader or test suite.
 
+### The whole W3C test suite
+
+All 209 publications in the same test sources (eb2a2eb) were packed as above, one
+EPUB per directory that holds a mimetype file, and each was run through
+`bin/books --check` and `bin/books --headless-smoke`. The smoke opens the book,
+pages, resizes, zooms, searches, selects across a page edge and saves state.
+
+205 pass both. The other four are refused, which each test allows or asks for:
+
+| Publication | Result | What the test asks |
+|---|---|---|
+| pub-foreign_bad-fallback | unsupported format | A disk image with a Photoshop fallback; an error is allowed. |
+| pub-xml-external-id | XML error | The external entity must not be resolved; an error is allowed. |
+| pub-xml-names | XML error | An element name with two colons; an error is required. |
+| pub-xml-non-validating_unclosed | XML error | An unclosed element; an error is required. |
+
+The first run refused 20. Fixing them changed Books in four ways:
+
+- An SVG content document in the spine is read as a chapter (11 tests). It is
+  shown as a page holding that drawing; a fixed one is sized by its viewBox.
+- A package version below 3.0 (here "0") is attempted, as reading systems must.
+  A version is digits with an optional dot and digits; 4 and later are refused.
+- A reference is parsed against the container root as EPUB says: parent segments
+  past the root stay at the root, and a path-absolute one starts there (2 tests).
+  Neither can leave the container.
+- The headless smoke no longer requires text on every page: a fixed page of
+  artwork skips the drag test, and a selection carried from the chapter before
+  counts on a chapter without text (2 tests).
+
+These results show that the suite's publications open and render without error.
+Most of its tests are checked by looking at the page, which this does not do, so
+they do not establish EPUB conformance.
+
 ## Earlier measurements
 
 One development-build command smoke run with GNU time recorded the following
@@ -181,6 +214,21 @@ returned 126. The measurements above were taken after check_all completed.
 - Test_Storage selects across a non-linear spine gap with Drag_Page and Drag_To and
   then reverses direction. Test_Search checks worker-driven chapter and style changes.
 
+## Layout and loader stress
+
+Test_Stress ("layout and loader stress") runs in every test run.
+
+- It lays out one chapter of 250 copies of a mixed paragraph set (600 copies pass
+  the XML node limit) at 240, 640 and 1600 pixels. Each must finish within 20
+  seconds and end on its last page. Here they gave 500, 249 and 151 pages in 2.3
+  to 2.9 seconds. A 125-copy chapter took 8.9 seconds before shaping looked up
+  font tables in place (shaping 400097f), and 1.1 seconds after.
+- It then makes 600 deferred chapter moves over a 24-chapter spine, with a loader
+  task of its own laying them out as the desktop does. A move staged while
+  another is loading cancels it. The session must end on the last move asked
+  for, with no notice and no lease left in any budget pool. In the last run 406
+  moves landed and 173 were overtaken; scheduling changes the split.
+
 ## Short write and cleanup
 
 On Linux, use the uninstrumented test binary with a 32-byte file size limit.
@@ -228,5 +276,5 @@ Elapsed time was 81.14 seconds and peak RSS was 23,316 KiB.
 
 Ten child writers were terminated when a temporary file appeared. In each trial
 the parent reacquired the lock, verified a complete old or new generation and
-saved again. This exercises process interruption. Power loss and a completely
-full filesystem remain untested.
+saved again. This exercises process interruption. Power loss remains untested; a
+full filesystem is tested by check_disk_full (see above).

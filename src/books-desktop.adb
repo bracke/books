@@ -1585,6 +1585,11 @@ package body Books.Desktop is
                          Active.Pub.Spine (I).Linear);
             GX, GY : Float := -1.0;
          begin
+            --  A page with no text (a fixed page of artwork) has no glyph to
+            --  hold; the drag is then skipped.
+            if Active.Flow.Rows.Is_Empty then
+               goto Dragged;
+            end if;
             Find :
             for Row in 0 .. Height (V) / 3 loop
                for Column in 0 .. Width (V) / 5 loop
@@ -1621,7 +1626,9 @@ package body Books.Desktop is
                return False;
             end if;
             Drain;
-            if Active.Selection_End <= Active.Selection_Start
+            --  On a chapter with no text the selection is the part carried
+            --  from the one before (Completed).
+            if (Active.Selection_End <= Active.Selection_Start and then Active.Completed.Is_Empty)
               or else (More and then Active.Doc.Occurrence = Spine and then Active.Page = Page)
             then
                return False;
@@ -1632,6 +1639,7 @@ package body Books.Desktop is
             if Win.Count /= 0 then
                return False;
             end if;
+            <<Dragged>>
          end;
          Press (K.F, True);
          Press (K.F4);

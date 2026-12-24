@@ -44,6 +44,15 @@ begin
    Assert (P.Title = "Fixture" and then P.Navigation = "nav.xhtml" and then P.Identifier = "urn:example:books"
            and then P.Manifest (To_Unbounded_String ("c")).Path = "one.xhtml", "metadata");
    Check ("3.0", "2.0", OK);
+   --  An earlier version is attempted, a later minor one read, a later major
+   --  one or a version that is no number refused.
+   Check ("3.0", "0", OK);
+   Check ("3.0", "1.0", OK);
+   Check ("3.0", "3.3", OK);
+   Check ("3.0", "4.0", Unsupported_Content);
+   Check ("3.0", "3.x", Unsupported_Content);
+   Check ("3.0", "", Unsupported_Content);
+   Check ("3.0", "3.", Unsupported_Content);
    Check ("<manifest>", "<manifest><item id='absent' href='absent.svg' media-type='image/svg+xml'/>");
    Load (Book, Stop, P, Status, Allow_Missing_Images => True);
    Assert (Status = OK and then P.Missing_Images = 1, "reader tolerates missing optional illustrations");
@@ -59,10 +68,14 @@ begin
    Check ("properties=""nav""", "properties=' x nav y'", OK);
    Assert (P.Navigation = "nav.xhtml", "property tokens");
    Check ("id=""c""", "id='c' properties='nav'");
+   --  An SVG content document is a chapter; another type needs a fallback.
    Check ("id=""c"" href=""one.xhtml"" media-type=""application/xhtml+xml""",
-          "id='c' href='one.xhtml' media-type='image/svg+xml'", Unsupported_Content);
+          "id='c' href='one.xhtml' media-type='image/svg+xml'", OK);
+   Assert (P.Spine (1).Reference = "c", "an SVG chapter");
    Check ("id=""c"" href=""one.xhtml"" media-type=""application/xhtml+xml""",
-          "id='c' href='one.xhtml' media-type='image/svg+xml' fallback='n'", OK);
+          "id='c' href='one.xhtml' media-type='application/x-apple-diskimage'", Unsupported_Content);
+   Check ("id=""c"" href=""one.xhtml"" media-type=""application/xhtml+xml""",
+          "id='c' href='one.xhtml' media-type='application/x-apple-diskimage' fallback='n'", OK);
    Assert (P.Spine (1).Reference = "n", "fallback");
    Check ("Fixture", "M&#xFC;ller", OK);
    Assert (Length (P.Title) = 7, "Unicode title");
@@ -155,6 +168,45 @@ begin
          Deobfuscate (P, To_Unbounded_String ("image"), Data, Valid);
          Assert (not Valid, "an Adobe font needs a UUID");
       end;
+   end;
+   --  Several renditions: the first package rootfile that loads is read, in
+   --  the container's order, and the others are counted.
+   declare
+      function Container (Rootfiles : String) return String is
+        ("<container version='1.0' xmlns='urn:oasis:names:tc:opendocument:xmlns:container'><rootfiles>"
+         & Rootfiles & "</rootfiles></container>");
+      function Rootfile (Path : String; Kind : String := "application/oebps-package+xml") return String is
+        ("<rootfile full-path='" & Path & "' media-type='" & Kind & "'/>");
+      Second : constant String := Edited ("Fixture", "Second", "", "");
+      procedure Read (Rootfiles : String; Expected : Code := OK; Package_2 : String := Second) is
+      begin
+         Fixtures.Write (Name, Fixtures.Build (Container_XML => Container (Rootfiles), Second_Package => Package_2));
+         Books.Containers.Open (Book, Name, Stop, Status);
+         Assert (Status = OK, "open");
+         Load (Book, Stop, P, Status);
+         Assert (Status = Expected, "renditions " & Status'Image);
+      end Read;
+      Many : Unbounded_String;
+   begin
+      Read (Rootfile ("two.opf") & Rootfile ("book.opf"));
+      Assert (P.Title = "Second" and then P.Rendition = 1 and then P.Alternatives = 1, "the first listed");
+      Read (Rootfile ("book.opf") & Rootfile ("two.opf"));
+      Assert (P.Title = "Fixture" and then P.Rendition = 1 and then P.Alternatives = 1, "in the container's order");
+      --  A missing package and one of an unsupported version are passed over.
+      Read (Rootfile ("absent.opf") & Rootfile ("two.opf") & Rootfile ("book.opf"),
+            Package_2 => Edited ("3.0", "4.0", "", ""));
+      Assert (P.Title = "Fixture" and then P.Rendition = 3 and then P.Alternatives = 2,
+              "the first that loads" & P.Rendition'Image);
+      --  A rootfile of another media type is no rendition.
+      Read (Rootfile ("book.pdf", "application/pdf") & Rootfile ("two.opf"));
+      Assert (P.Title = "Second" and then P.Rendition = 1 and then P.Alternatives = 0, "only packages");
+      Read (Rootfile ("absent.opf"), Missing);
+      Read (Rootfile ("two.opf"), Unsupported_Content, Edited ("3.0", "4.0", "", ""));
+      for I in 1 .. 17 loop
+         Append (Many, Rootfile ("book.opf"));
+      end loop;
+      Read (To_String (Many), Invalid_Package);
+      Read ("", Invalid_Package);
    end;
    Ada.Directories.Delete_File (Name);
 end Test_Publications;

@@ -2,6 +2,7 @@ with Ada.Text_IO;
 with Ada.Streams.Stream_IO;
 with Test_Media;
 with Test_Damaged;
+with Test_Stress;
 with Test_Storage;
 with Test_Search;
 with Test_Reader;
@@ -122,7 +123,16 @@ procedure Books_Tests is
       Assert (Resolve ("", "content.opf").Path = "content.opf", "root");
       Assert (Resolve (Base, "../.././x").Path = "x", "parent");
       Assert (Resolve (Base, "?q").Query = "q", "query");
-      Reject ("../../../x");
+      --  As EPUB parses a URL against the container root: parent segments
+      --  past it stay at the root, and a path-absolute one starts there.
+      Assert (Resolve (Base, "../../../x").Path = "x" and then Resolve (Base, "../../../../a/x").Path = "a/x",
+              "parent segments stop at the container root");
+      Assert (Resolve (Base, "/x").Path = "x" and then Resolve (Base, "/a/../b/x#f").Path = "b/x"
+              and then Resolve (Base, "/a/../b/x#f").Fragment = "f", "path-absolute from the container root");
+      Reject ("/");
+      Reject ("/a/");
+      Reject ("/..");
+      Reject ("//host/x");
       Reject ("%2e%2E/x");
       Reject ("a%2fb");
       Reject ("a%5Cb");
@@ -136,7 +146,6 @@ procedure Books_Tests is
       Reject ("file:///etc/passwd");
       Reject ("C:/x");
       Reject ("//host");
-      Reject ("/x");
       Reject ("x//y");
       Reject ("x/");
       Reject ("..");
@@ -207,6 +216,12 @@ procedure Books_Tests is
       Test_Damaged;
    end Damaged;
 
+   procedure Stress (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Stress;
+   end Stress;
+
    function Suite return AUnit.Test_Suites.Access_Test_Suite is
       S : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
    begin
@@ -222,6 +237,7 @@ procedure Books_Tests is
       S.Add_Test (Caller.Create ("reading state and annotations", Storage'Access));
       S.Add_Test (Caller.Create ("image aspect and fallbacks", Media'Access));
       S.Add_Test (Caller.Create ("damaged and hostile books", Damaged'Access));
+      S.Add_Test (Caller.Create ("layout and loader stress", Stress'Access));
       return S;
    end Suite;
 

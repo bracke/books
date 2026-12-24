@@ -839,5 +839,41 @@ begin
       Assert (S.Doc.Pictures.Length = 1 and then Alpha (S.Doc.Pictures.First_Element, 0, 0) = 0,
               "nothing from outside the publication");
    end;
+   --  An SVG content document in the spine: drawn as a page of its own, a
+   --  fixed one sized by its viewBox.
+   declare
+      use type Ada.Containers.Count_Type;
+      Item : constant String := "one.xhtml"" media-type=""application/xhtml+xml""";
+      At_Item : constant Positive := Ada.Strings.Fixed.Index (Fixtures.OPF, Item);
+      SVG_OPF : constant String := Ada.Strings.Fixed.Replace_Slice
+        (Fixtures.OPF, At_Item, At_Item + Item'Length - 1, "one.xhtml"" media-type=""image/svg+xml""");
+      Fixed_OPF : constant String := Ada.Strings.Fixed.Insert
+        (SVG_OPF, Ada.Strings.Fixed.Index (SVG_OPF, "</metadata>"),
+         "<meta property=""rendition:layout"">pre-paginated</meta>");
+      Picture_Doc : constant String :=
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 100' width='100%' height='100%'>"
+        & "<rect width='200' height='100' fill='#ff0000'/></svg>";
+      function Red (P : Books.Media.Picture; X, Y : Natural) return Natural is
+        (Natural (Guikit.Shared_Bytes.Element (P.Pixels, (Y * P.Width + X) * 4 + 1)));
+   begin
+      Fixtures.Write (File, Fixtures.Build (Package_XML => SVG_OPF, Chapter_XML => Picture_Doc));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status = OK and then S.Doc.Pictures.Length = 1, "an SVG chapter" & S.Status'Image);
+      Assert (Red (S.Doc.Pictures.First_Element, S.Doc.Pictures.First_Element.Width / 2,
+                   S.Doc.Pictures.First_Element.Height / 2) = 255, "drawn");
+      Fixtures.Write (File, Fixtures.Build (Package_XML => Fixed_OPF, Chapter_XML => Picture_Doc));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status = OK and then S.Doc.Fixed and then S.Doc.Page_Width = 300 and then S.Doc.Page_Height = 150
+              and then S.Doc.Pictures.Length = 1,
+              "a fixed one, by its viewBox" & S.Doc.Page_Width'Image & S.Doc.Page_Height'Image);
+      Fixtures.Write (File, Fixtures.Build (Package_XML => SVG_OPF, Chapter_XML =>
+        "<svg viewBox='0 0 200 100'><rect width='200' height='100'/></svg>"));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status /= OK, "an SVG chapter whose root is no SVG element" & S.Status'Image);
+      Fixtures.Write (File, Fixtures.Build (Package_XML => SVG_OPF, Chapter_XML =>
+        "<g xmlns='http://www.w3.org/2000/svg'><rect width='200' height='100'/></g>"));
+      Books.Reader.Open (S, File, Font, 300, 400);
+      Assert (S.Status /= OK, "an SVG chapter whose root is no svg" & S.Status'Image);
+   end;
    Ada.Directories.Delete_File (File);
 end Test_Media;

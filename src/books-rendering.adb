@@ -963,6 +963,10 @@ package body Books.Rendering is
                   Field (To_String (S.Pub.Creator));
                   Field (To_String (S.Pub.Language));
                   Field ("EPUB " & To_String (S.Pub.Version));
+                  if S.Pub.Alternatives > 0 then
+                     Field (Text ("rendition") & S.Pub.Rendition'Image & " /"
+                            & Natural'Image (S.Pub.Alternatives + 1));
+                  end if;
                   Field (To_String (S.Pub.Identifier));
                   Field (To_String (S.Doc.Path));
                   Field (Text ("chapter") & S.Doc.Occurrence'Image & " /" & S.Pub.Spine.Last_Index'Image);

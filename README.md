@@ -2,7 +2,7 @@
 
 [![ci](https://github.com/bracke/books/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bracke/books/actions/workflows/ci.yml)
 
-Books is an Ada 2022 EPUB reader in development. It opens local reflowable books in place.
+Books is an Ada 2022 EPUB reader in development. It opens local books, reflowable and fixed-layout, in place.
 The Linux desktop uses Guikit, GLFW and Vulkan. Live presentation still needs verification.
 
 ## Build and run
@@ -12,7 +12,7 @@ messages, textrender, shaping, guikit, a11ykit, humanize, hostkit, imagelib, gif
 development libraries. The tools also need project_tools, at fd59b48 or later for the macOS packages. The test crate uses
 AUnit 26. Alire needs writable build directories for its dependencies.
 
-Books needs Archive at 9fe1a19 or later, Zlib at c6cee13 or later, Shaping at f8e51d1 or later, Textrender at 3f6ccd7 or later, Guikit at 775fd03 or later and Imagelib at a83a633 or later.
+Books needs Archive at 9fe1a19 or later, Zlib at c6cee13 or later, Shaping at 400097f or later, Textrender at 3f6ccd7 or later, Guikit at 775fd03 or later and Imagelib at a83a633 or later.
 
 ```
 alr -n update

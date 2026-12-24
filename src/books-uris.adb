@@ -132,8 +132,10 @@ package body Books.URIs is
          N : constant Natural := Length (Result.Path);
       begin
          if Raw = ".." then
+            --  Past the container root, as an EPUB reading system parses a
+            --  URL against it: a parent segment there stays at the root.
             if N = 0 then
-               raise Invalid;
+               return;
             end if;
             Mark := Ada.Strings.Fixed.Index (Slice (Result.Path, 1, N - 1), "/", Ada.Strings.Backward);
             Delete (Result.Path, Mark + 1, N);
@@ -162,6 +164,21 @@ package body Books.URIs is
       end if;
       if Last = 0 then
          Result.Path := To_Unbounded_String (Base);
+      elsif Ref (1) = '/' then
+         --  Path-absolute: from the container root. A network-path ("//")
+         --  names another host: its empty first segment is refused (Step).
+         First := 2;
+         for I in 2 .. Last loop
+            if Ref (I) = '/' then
+               Step (Ref (First .. I - 1));
+               First := I + 1;
+            end if;
+         end loop;
+         if Ref (First .. Last) in "." | ".." then
+            return (Valid => False);
+         end if;
+         Step (Ref (First .. Last));
+         Delete (Result.Path, Length (Result.Path), Length (Result.Path));
       else
          Mark := Ada.Strings.Fixed.Index (Base, "/", Ada.Strings.Backward);
          if Mark > 0 then

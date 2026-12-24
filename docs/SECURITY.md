@@ -3,8 +3,11 @@
 All ZIP reads use the sibling Archive implementation. Books never extracts an entry.
 Member names are validated as UTF-8. Invalid segments, backslashes, controls, absolute
 paths and colons are refused. URI components are separated before percent decoding.
-Escaped separators and encoded dot segments are rejected. Literal parent segments can
-only pop an existing container path component. No result can open a host resource.
+Escaped separators and encoded dot segments are rejected. A reference is resolved as an
+EPUB reading system parses it against the container root: a literal parent segment pops
+a container path component, and past the root stays there; a path-absolute reference
+starts at the root; a network-path (//), scheme or drive letter is refused. No result can
+name anything outside the container or open a host resource.
 
 Initial open and source checks use Hostkit.Regular_Files.Open_Read to validate the
 opened descriptor and reject devices, FIFOs and directories. The original source

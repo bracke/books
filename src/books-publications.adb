@@ -192,7 +192,8 @@ package body Books.Publications is
          if not P.Manifest.Contains (ID) or else Linear not in "" | "yes" | "no" then
             raise Invalid;
          end if;
-         while P.Manifest (ID).Media_Type /= "application/xhtml+xml" loop
+         --  An XHTML or an SVG content document; anything else by its fallbacks.
+         while To_String (P.Manifest (ID).Media_Type) not in "application/xhtml+xml" | "image/svg+xml" loop
             ID := P.Manifest (ID).Fallback;
             if ID = "" then
                raise Unsupported;
@@ -204,6 +205,18 @@ package body Books.Publications is
                                            and then not XML.Token (Properties, "rendition:layout-reflowable")),
                                   Side_Of (Properties), Spread_Of (Properties), others => <>));
       end Add_Chapter;
+      --  A version number (digits, a dot and digits, or digits alone) below
+      --  4: EPUB 3 is read, and an earlier version is attempted, as reading
+      --  systems must; a later major version is not.
+      function Readable_Version (Value : String) return Boolean is
+         Dot : constant Natural := Ada.Strings.Fixed.Index (Value, ".");
+         Major : constant String := (if Dot = 0 then Value else Value (Value'First .. Dot - 1));
+         Minor : constant String := (if Dot = 0 then "0" else Value (Dot + 1 .. Value'Last));
+      begin
+         return Major'Length in 1 .. 4 and then Minor'Length in 1 .. 4
+           and then (for all C of Major => C in '0' .. '9') and then (for all C of Minor => C in '0' .. '9')
+           and then Natural'Value (Major) < 4;
+      end Readable_Version;
    begin
       P := (others => <>);
       P.Package_Path := Path;
@@ -211,7 +224,7 @@ package body Books.Publications is
       P.Version := To_Unbounded_String (XML.Get (Root, "version"));
       if Root.Name /= "package" or else Root.URI /= OPF or else UID = "" then
          raise Invalid;
-      elsif P.Version /= "2.0" and then P.Version /= "3.0" then
+      elsif not Readable_Version (To_String (P.Version)) then
          raise Unsupported;
       end if;
       for I in 2 .. Tree.Last_Index loop
@@ -467,11 +480,11 @@ package body Books.Publications is
          return;
       end if;
       List := Rootfiles (Tree);
-      for File of List loop
-         XML.Load (Book, To_String (File), Stop, Tree, Status, Mixed => False);
+      for Index in 1 .. List.Last_Index loop
+         XML.Load (Book, To_String (List (Index)), Stop, Tree, Status, Mixed => False);
          if Status = OK then
             begin
-               Decode (Tree, File, Book, Stop, Candidate, Allow_Missing_Images);
+               Decode (Tree, List (Index), Book, Stop, Candidate, Allow_Missing_Images);
                if Containers.Contains (Book, "META-INF/encryption.xml") then
                   Obfuscations (Book, Stop, Candidate, Status);
                   if Status /= OK then
@@ -479,6 +492,7 @@ package body Books.Publications is
                   end if;
                end if;
                Result := Candidate;
+               Result.Rendition := Index;
                Result.Alternatives := List.Last_Index - 1;
                return;
             exception

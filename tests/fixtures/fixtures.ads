@@ -27,7 +27,9 @@ package Fixtures is
    function Build
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
-      Encryption : String := "") return String;
+      Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "") return String;
+   --  Container_XML, when given, replaces META-INF/container.xml (which lists
+   --  book.opf); Second_Package, when given, is written as two.opf.
 
    --  META-INF/encryption.xml declaring Algorithm for the resource at URI.
    function Encryption_XML (URI, Algorithm : String) return String is
