@@ -13,6 +13,7 @@ with Ada.Unchecked_Deallocation;
 with Books.Colors;
 with Ada.Directories;
 with Books.Limits;
+with Books.Last_Resort;
 with Guikit.Fonts;
 
 package body Books.Rendering is
@@ -766,6 +767,9 @@ package body Books.Rendering is
          end loop;
       end Page;
    begin
+      --  The face of last resort, where layout has asked for it, at the same
+      --  place in this renderer's chain as in layout's.
+      Last_Resort.Sync (Font);
       V.Access_Tree.Clear;
       Describe (Role_Window, Text ("title"), 0, 0, V.Width, V.Height);
       Box (0, 0, V.Width, V.Height, Main_Color);

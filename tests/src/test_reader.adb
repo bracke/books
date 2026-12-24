@@ -11,6 +11,7 @@ with Books.Rendering; use Books.Rendering;
 with Books.Errors; use Books.Errors;
 with Books.Navigation;
 with Books.Layout;
+with Books.Last_Resort;
 with Books.Jobs;
 with Guikit.Vulkan;
 with Guikit.Utf8;
@@ -546,6 +547,39 @@ begin
       end;
       Draw (S'Access, V, Font, Batch);
       Assert (Batch.Glyph_Vertex_Count > 0, "Korean drawn");
+   end if;
+   --  Old Hangul: a chapter with an archaic jamo loads the face of last
+   --  resort (Noto Sans CJK's Korean face), which no renderer loads before;
+   --  the syllable hon (hieuh, arae-a, nieun) is shaped in it, one cluster of
+   --  all three jamo with every glyph from that face. A renderer that draws
+   --  loads it at the same place in its chain.
+   if Books.Last_Resort.Path /= "" then
+      Assert (not Books.Last_Resort.Wanted and then Books.Last_Resort.Index (Font) = 0,
+              "the face of last resort not loaded before Old Hangul");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>" & Guikit.Utf8.Encode (16#1112#)
+        & Guikit.Utf8.Encode (16#119E#) & Guikit.Utf8.Encode (16#11AB#) & " x</p></body></html>"));
+      Open (S, File, Font, 300, 180);
+      Assert (S.Status = OK and then Books.Last_Resort.Wanted and then Books.Last_Resort.Index (Font) /= 0,
+              "Old Hangul loads the face of last resort" & S.Status'Image);
+      declare
+         Old : constant Natural := Books.Last_Resort.Index (Font);
+         Count : Natural := 0;
+         Drawing : Textrender.Renderer;
+      begin
+         for G of S.Flow.Items loop
+            if G.First < 9 then
+               Count := Count + 1;
+               Assert (G.Font_Index = Old and then G.Glyph_Index /= 0 and then G.First = 0 and then G.Limit = 9,
+                       "Old Hangul shaped in it:" & G.Font_Index'Image & G.Glyph_Index'Image & G.Limit'Image);
+            end if;
+         end loop;
+         Assert (Count > 0, "Old Hangul glyphs");
+         Assert (Books.Rendering.Initialize (Drawing), "a drawing renderer");
+         Draw (S'Access, V, Drawing, Batch);
+         Assert (Books.Last_Resort.Index (Drawing) = Old and then Batch.Glyph_Vertex_Count > 0,
+                 "drawn from the same face" & Books.Last_Resort.Index (Drawing)'Image);
+      end;
    end if;
    --  Devanagari from a host fallback font is shaped in that font: the vowel
    --  sign i is written after ka and drawn before it, one cluster of both.

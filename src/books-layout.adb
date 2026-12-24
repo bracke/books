@@ -19,6 +19,7 @@ with Shaping.Tags;
 with Shaping.Text;
 with Textrender.Fonts;
 with Books.Limits;
+with Books.Last_Resort;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Guikit.Bidi;
 with Guikit.Utf8;
@@ -182,7 +183,7 @@ package body Books.Layout is
       Result.Path := To_Unbounded_String (Path);
       declare
          Data : constant Unbounded_String :=
-           Files.Read (Textrender.Fonts.Face_File (Path), 16 * Limits.MiB);
+           Files.Read (Textrender.Fonts.Face_File (Path), Positive (Limits.Max_Shaping_Face));
          Bytes : constant Indic_Bytes := new Shaping.Byte_Array (1 .. Length (Data));
          Face : Shaping.Faces.Face;
       begin
@@ -2141,6 +2142,26 @@ package body Books.Layout is
                Output := Output + 1;
             end Emit;
 
+            --  The host font a complex-script cluster is shaped in: the font
+            --  of last resort for one with an Old Hangul jamo, where it is
+            --  loaded, so that all its jamo come from the face that composes
+            --  them; otherwise the chain's font for its first codepoint.
+            function Host_Source (P : Cluster) return Natural is
+               Pos : Integer := P.First + 1;
+               C : Natural;
+               Old : constant Natural := Last_Resort.Index (Font);
+            begin
+               if Old /= 0 then
+                  while Pos <= P.Limit loop
+                     Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                     if Last_Resort.Is_Old_Hangul (C) then
+                        return Old;
+                     end if;
+                  end loop;
+               end if;
+               return Font.Font_Index_For (First_Of (P));
+            end Host_Source;
+
             --  Shape clusters A .. B, one complex script in font Source of the
             --  chain, into one cluster per syllable or per grapheme or
             --  ligature (in logical order), and place the
@@ -2275,14 +2296,12 @@ package body Books.Layout is
                   if Indic (Head) /= Shaping.Scripts.Unknown_Script then
                      declare
                         Source : constant Natural :=
-                          (if Doc.Info (Head.Node).Face /= 0 then Embedded.Book_Font
-                           else Font.Font_Index_For (First_Of (Head)));
+                          (if Doc.Info (Head.Node).Face /= 0 then Embedded.Book_Font else Host_Source (Head));
                      begin
                         while Finish < Points.Last_Index and then Points (Finish + 1).Limit - Head.First < 500
                           and then Points (Finish + 1).Node = Head.Node
                           and then Indic (Points (Finish + 1)) = Indic (Head)
-                          and then (Source = Embedded.Book_Font
-                                    or else Font.Font_Index_For (First_Of (Points (Finish + 1))) = Source)
+                          and then (Source = Embedded.Book_Font or else Host_Source (Points (Finish + 1)) = Source)
                         loop
                            Finish := Finish + 1;
                         end loop;
@@ -3128,6 +3147,11 @@ package body Books.Layout is
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
    is
    begin
+      --  Old Hangul has its own face, loaded once a chapter needs it.
+      if not Last_Resort.Wanted and then Last_Resort.Has_Old_Hangul (To_String (Doc.Visible)) then
+         Last_Resort.Want;
+      end if;
+      Last_Resort.Sync (Font);
       if not Doc.Fixed then
          Reflow_Regions (Doc, Font, Width, Height, Stop, Result, Status);
          return;

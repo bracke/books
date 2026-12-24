@@ -32,6 +32,9 @@ package Books.Limits with Pure, SPARK_Mode is
    Font_Cache : constant Size := 64 * MiB;
    --  Host fonts each renderer loads whole for its per-glyph fallback chain.
    Max_Fallback_Fonts : constant Size := 48 * MiB;
+   --  The largest host font read whole for shaping: Noto Sans CJK's
+   --  collection, the face of last resort for Old Hangul, is 19.5 MB.
+   Max_Shaping_Face : constant Size := 24 * MiB;
    Layout_Cache : constant Size := 256 * MiB;
    --  Across all open tabs: the ZIP indexes books keep (four at Max_Index),
    --  and parsed chapters, enough for one at Max_Nodes and Max_Document.

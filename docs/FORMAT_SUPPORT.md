@@ -74,8 +74,10 @@ retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and Ger
   with Shaping.Hangul: decomposed jamo, as macOS writes them, compose into the face's
   syllable, and Old Hangul jamo form theirs through the face's ljmo, vjmo and tjmo. Korean
   comes from the host's Korean face (Droid Sans Fallback, Nanum Gothic or Un Dotum on Linux,
-  Apple SD Gothic Neo, Malgun Gothic); Old Hangul draws only in one that has its jamo, such
-  as Malgun Gothic, not in Droid Sans Fallback. Not shaped: Thai and Lao beyond the face's
+  Apple SD Gothic Neo, Malgun Gothic). Old Hangul draws in a face that has its jamo: on
+  Linux Noto Sans CJK's Korean face, a 19.5 MB face of last resort that a renderer loads
+  only once a chapter has an archaic jamo, and in which every cluster with one is shaped;
+  on Windows Malgun Gothic. Droid Sans Fallback does not compose it. Not shaped: Thai and Lao beyond the face's
   default features. A Hangul tone mark moves before its syllable, where it is written.
 - Chapter layout uses measured advances, Unicode grapheme and line boundaries
   and Guikit bidi ordering. In paragraphs without bidi layout, runs of letters of one script (Latin
