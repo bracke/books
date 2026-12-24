@@ -10,7 +10,9 @@ with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Books.Types;
 with Fixtures;
+with Ada.Strings.Fixed;
 with Hostkit.Fs;
+with Hostkit.Metadata;
 with Hostkit.Host;
 
 procedure Test_Containers is
@@ -147,6 +149,26 @@ begin
    Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed and then not Ready (Book), "changed");
    Open (Fixtures.Basic);
    Assert (ID = Fingerprint (Book), "identity");
+   --  Touched, its bytes the same: still the book. Changed in place to the
+   --  same size and modification time, which a read does not hash again
+   --  for: the changed entry fails its CRC-32 rather than being read, the
+   --  others still read.
+   declare
+      T : constant Long_Long_Integer := 1_700_000_000;
+      Data : String := Fixtures.Build;
+      Here : constant Natural := Ada.Strings.Fixed.Index (Data, "Contents");
+   begin
+      Fixtures.Write (Name, Data);
+      Assert (Hostkit.Metadata.Set_File_Times (Name, T, T), "times set");
+      Open (Book, Name, Stop, Status);
+      Assert (Status = OK and then Hostkit.Metadata.Set_File_Times (Name, T + 60, T + 60), "touched");
+      Assert (Read (Book, "one.xhtml", Stop).Status = OK, "touched, the same bytes");
+      Data (Here + 7) := 'z';
+      Fixtures.Write (Name, Data);
+      Assert (Hostkit.Metadata.Set_File_Times (Name, T + 60, T + 60), "times kept");
+      Assert (Read (Book, "nav.xhtml", Stop).Status = Integrity_Error, "changed in place: its CRC-32 fails");
+      Assert (Read (Book, "one.xhtml", Stop).Status = OK, "the others still read");
+   end;
    Ada.Directories.Delete_File (Name);
    Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed, "removed");
    Open (Book, Name, Stop, Status);

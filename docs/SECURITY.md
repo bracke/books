@@ -10,10 +10,16 @@ Initial open and source checks use Hostkit.Regular_Files.Open_Read to validate t
 opened descriptor and reject devices, FIFOs and directories. The original source
 descriptor stays open across all Archive requests, which read it as a byte source
 (Archive.Archives.Byte_Sources) by seeking and reading, with no descriptor filesystem
-such as /proc/self/fd on any host. The selected file's
-SHA-256 is checked at resource boundaries. This is expensive on large books.
-A path change to different bytes or disappearance invalidates the source. This is
-not an atomic filesystem snapshot against concurrent in-place writes and restoration.
+such as /proc/self/fd on any host. Before and after each resource read Books checks
+that the path still holds the book: where its size and modification time (to the
+nanosecond where the host keeps them) are those it had when the file's SHA-256 last
+matched, without hashing again; otherwise a regular file there must have the book's
+SHA-256, which is then the size and time a read relies on. A path change to different
+bytes, a non-regular file or disappearance invalidates the source. An in-place write
+that keeps both the size and the modification time is not hashed for; each entry read
+is still checked against the CRC-32 and size of the index read at open, so a changed
+entry fails as corrupt and is not used. Books reads the file in place: this is not an
+atomic snapshot of the file's bytes.
 
 | Budget | Enforcement |
 |---|---|

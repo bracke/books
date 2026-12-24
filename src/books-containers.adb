@@ -1,6 +1,6 @@
 with Ada.Characters.Handling;
 with Ada.Streams;
-with Ada.Directories;
+with Hostkit.Fs;
 with Ada.Strings.Fixed;
 with Books.URIs;
 with Archive.Archives.Readers.Zip;
@@ -21,6 +21,7 @@ package body Books.Containers is
       Into.Reservation := From.Reservation;
       Budgets.Release (From.Reservation);
       Into.Inner := From.Inner;
+      Into.Seen := From.Seen;
       Budgets.Release (From.Inner);
       Handles.Move (From.File, Into.File);
       Into.Valid := From.Valid;
@@ -79,22 +80,47 @@ package body Books.Containers is
       when Ada.Directories.Use_Error | Ada.Directories.Name_Error => return Read_Error;
    end Digest;
 
-   function Check (Book : in out Source; Stop : Jobs.Cancellation) return Code is
-      ID : Types.Publication_ID;
-      Current : Handles.Handle;
-      Status : constant Code := (if Stop.Requested then Stopped
-                                 elsif Handles.Acquire (Current, To_String (Book.Path))
-                                 then Digest (Current, Stop, ID)
-                                 else Read_Error);
+   --  The path's size and modification time now; unknown where it is gone.
+   function Stamp_Of (Path : String) return Stamp is
    begin
-      if Status = Stopped then
+      return (Hostkit.Fs.Size_Of (Path), Hostkit.Fs.Modification_Time_Of (Path), True);
+   exception
+      when others => return (others => <>);
+   end Stamp_Of;
+
+   --  Whether the path still holds the book's bytes: where its size and
+   --  modification time are those they had when its hash last matched, yes
+   --  without hashing again (each entry's CRC-32 still checks what is read
+   --  of it); otherwise only when a regular file there has the book's hash.
+   function Check (Book : in out Source; Stop : Jobs.Cancellation) return Code is
+      use type Ada.Calendar.Time;
+      use type Ada.Directories.File_Size;
+      Path : constant String := To_String (Book.Path);
+      Now : constant Stamp := Stamp_Of (Path);
+   begin
+      if Stop.Requested then
          return Stopped;
-      elsif Status /= OK or else Book.ID /= ID then
-         Book.Valid := False;
-         Handles.Close (Book.File);
-         return Source_Changed;
+      elsif Now.Known and then Book.Seen.Known and then Now.Size = Book.Seen.Size and then Now.Time = Book.Seen.Time
+      then
+         return OK;
       end if;
-      return OK;
+      declare
+         ID : Types.Publication_ID;
+         Current : Handles.Handle;
+         Status : constant Code := (if Handles.Acquire (Current, Path) then Digest (Current, Stop, ID)
+                                    else Read_Error);
+      begin
+         if Status = Stopped then
+            return Stopped;
+         elsif Status /= OK or else Book.ID /= ID then
+            Book.Valid := False;
+            Book.Seen := (others => <>);
+            Handles.Close (Book.File);
+            return Source_Changed;
+         end if;
+         Book.Seen := Now;
+         return OK;
+      end;
    end Check;
 
    function Read
@@ -303,7 +329,12 @@ package body Books.Containers is
       elsif not Handles.Acquire (Book.File, Path) then
          Status := Read_Error;
       else
+         Book.Seen := Stamp_Of (Path);
          Status := Digest (Book.File, Stop, Book.ID);
+         --  Changed while it was hashed: hashed again at the first read.
+         if Stamp_Of (Path) /= Book.Seen then
+            Book.Seen := (others => <>);
+         end if;
       end if;
       if Status = OK then
          Book.Path := To_Unbounded_String (Ada.Directories.Full_Name (Path));

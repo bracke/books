@@ -1,3 +1,5 @@
+private with Ada.Calendar;
+private with Ada.Directories;
 private with Books.Budgets;
 private with Books.Handles;
 with Ada.Containers.Indefinite_Ordered_Maps;
@@ -37,8 +39,16 @@ private
    package Entries renames Archive.Archives.Entries;
    package Maps is new Ada.Containers.Indefinite_Ordered_Maps
      (String, Entries.Archive_Entry, "=" => Entries."=");
+   --  The size and modification time the path had when its bytes were last
+   --  found to be the book's: while they hold, a read needs no new hash.
+   type Stamp is record
+      Size : Ada.Directories.File_Size := 0;
+      Time : Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
+      Known : Boolean := False;
+   end record;
    type Source is limited record
       File : Handles.Handle;
+      Seen : Stamp;
       Path : Ada.Strings.Unbounded.Unbounded_String;
       ID : Types.Publication_ID := [others => 0];
       Index : Maps.Map;
