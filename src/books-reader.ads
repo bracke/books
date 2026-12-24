@@ -203,6 +203,12 @@ package Books.Reader is
    --  linear chapter, which the history does not record. Defer as for Follow.
    procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False);
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural := 0);
+   --  The link (an element's, or one a drawing draws) at X, Y on the page
+   --  (the current one for 0), as Activate would follow it.
+   function Link_At (S : Session; X, Y : Float; Page : Natural := 0) return Boolean;
+   --  A drawing's link at X, Y over glyph G (a picture): its index in the
+   --  picture's links, the last drawn there, 0 for none.
+   function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural;
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
                        Web_Address : out Ada.Strings.Unbounded.Unbounded_String; Defer : Boolean := False);
    procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;

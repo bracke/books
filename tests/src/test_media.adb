@@ -785,13 +785,29 @@ begin
          end loop;
          Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
            "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before</p><svg xmlns='http://www.w3.org/2000/svg' "
-           & "width='40' height='20'><a href='#far'><rect width='10' height='20'/></a>"
+           & "width='40' height='20'><a href='#far' aria-label='Far away'><rect width='10' height='20'/></a>"
            & "<a href='https://example.org/drawn'><rect x='20' width='20' height='20'/></a>"
            & "<a href='#nowhere'><rect x='30' width='10' height='10'/></a></svg>" & To_String (Far)
            & "<p id='far'>far away</p></body></html>", Picture => PNG));
          Books.Reader.Open (S, File, Font, 300, 400);
          Row := S.Flow.Rows (2);
          Assert (S.Doc.Pictures.Length = 1 and then S.Doc.Pictures.First_Element.Links.Length = 3, "three links");
+         --  The pointer's hand: over a link, not between them or off it.
+         Assert (Books.Reader.Link_At (S, Row.X + 25.0, Row.Y + 15.0)
+                 and then Books.Reader.Link_At (S, Row.X + 5.0, Row.Y + 10.0)
+                 and then not Books.Reader.Link_At (S, Row.X + 15.0, Row.Y + 10.0)
+                 and then not Books.Reader.Link_At (S, S.Flow.Rows (1).X + 2.0, S.Flow.Rows (1).Y + 2.0),
+                 "a link under the pointer");
+         --  Each a button for a screen reader: its name, else its href.
+         Draw (S'Access, V, Font, Frame);
+         declare
+            use type Guikit.Draw.Accessibility_Role;
+         begin
+         Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button and then N.Name = "Far away")
+                 and then (for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button
+                           and then N.Name = "https://example.org/drawn"),
+                 "a drawing's links for a screen reader");
+         end;
          Books.Reader.Activate (S, Font, Row.X + 15.0, Row.Y + 10.0, 0, Web);
          Assert (S.Page = 1 and then Length (Web) = 0 and then S.Notice = OK, "between them, nothing");
          Books.Reader.Activate (S, Font, Row.X + 25.0, Row.Y + 15.0, 0, Web);

@@ -684,6 +684,23 @@ package body Books.Rendering is
                         if Doc.Pictures.Contains (G.Node) then
                            Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                     Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
+                           --  A drawing's links, each a button for a screen
+                           --  reader: its name, else its href, where it is.
+                           declare
+                              P : Media.Picture renames Doc.Pictures.Constant_Reference (G.Node);
+                              SX : constant Float := Row.Width / Float (Integer'Max (1, P.Width));
+                              SY : constant Float := Row.Height / Float (Integer'Max (1, P.Height));
+                           begin
+                              for Area of P.Links loop
+                                 Describe (Role_Button,
+                                           (if Length (Area.Name) > 0 then To_String (Area.Name)
+                                            else To_String (Area.Href)),
+                                           Integer'Max (L, Integer (X + Area.X0 * SX)),
+                                           Integer'Max (Top (V), Base + Integer (Row.Y + Area.Y0 * SY)),
+                                           Integer'Max (1, Integer ((Area.X1 - Area.X0) * SX)),
+                                           Integer'Max (1, Integer ((Area.Y1 - Area.Y0) * SY)));
+                              end loop;
+                           end;
                         elsif X + G.Advance >= Float (L) and then X < Float (L + Slot) then
                            if Link > 0 and then (I = Row.Start_Glyph or else
                              Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)

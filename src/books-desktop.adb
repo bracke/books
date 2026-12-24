@@ -29,6 +29,7 @@ with Glfw.Open_Requests;
 with Glfw.Windows.Drop.Paths;
 with Glfw.Windows.Full_Screen;
 with Glfw.Windows.Content_Scale;
+with Glfw.Windows.Cursor_Shape;
 with Guikit.Display_Scale;
 with Guikit.Draw;
 with Guikit.Utf8;
@@ -1357,6 +1358,40 @@ package body Books.Desktop is
          end if;
       end Edge_Scroll;
 
+      --  The hand over a link, an element's or one a drawing draws, the
+      --  arrow elsewhere: set only when it changes.
+      Pointer_Over_Link : Boolean := False;
+      procedure Update_Pointer is
+         X, Y : Glfw.Size;
+         Over : Boolean := False;
+      begin
+         if Headless or else Win = null then
+            return;
+         end if;
+         Win.Get_Size (X, Y);
+         if X > 0 and then Y > 0 and then Active /= null and then not Active.Loading and then Active.Status = OK
+           and then V.Input = Reading and then not Win.Pressed
+         then
+            declare
+               BX : Float := Win.X * Float (V.Width) / Float (X);
+               BY : Float := Win.Y * Float (V.Height) / Float (Y);
+               On : Positive;
+            begin
+               if not (V.Panel and then BX < Float (Sidebar (V))) and then BY >= Float (Top (V))
+                 and then BY < Float (Top (V) + Height (V))
+               then
+                  Locate (V, Active.all, BX, BY, On);
+                  Over := Reader.Link_At (Active.all, BX, BY, On);
+               end if;
+            end;
+         end if;
+         if Over /= Pointer_Over_Link then
+            Pointer_Over_Link := Over;
+            Glfw.Windows.Cursor_Shape.Set
+              (Native, (if Over then Glfw.Windows.Cursor_Shape.Hand else Glfw.Windows.Cursor_Shape.Arrow));
+         end if;
+      end Update_Pointer;
+
       --  A move to another chapter that an event staged runs on the loader, so the window stays live.
       procedure Dispatch (E : Event) is
       begin
@@ -1890,6 +1925,7 @@ package body Books.Desktop is
          Drain_Drops;
          Pump;
          Edge_Scroll (Ada.Calendar.Clock);
+         Update_Pointer;
          if Win.Overflow then
             V.Input := Reading;
             V.Overflow := True;

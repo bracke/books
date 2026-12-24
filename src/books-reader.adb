@@ -461,6 +461,48 @@ package body Books.Reader is
       Activate (S, Font, X, Y, Page, Ignored);
    end Activate;
 
+   function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural is
+   begin
+      if not S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
+         return 0;
+      end if;
+      declare
+         P : Media.Picture renames S.Doc.Pictures.Constant_Reference (S.Flow.Items (G).Node);
+      begin
+         for Row of S.Flow.Rows loop
+            if G in Row.Start_Glyph .. Row.End_Glyph and then Row.Width > 0.0 and then Row.Height > 0.0 then
+               declare
+                  U : constant Float := (X - Row.X - S.Flow.Items (G).X) / Row.Width * Float (P.Width);
+                  V : constant Float := (Y - Row.Y) / Row.Height * Float (P.Height);
+               begin
+                  for K in reverse 1 .. P.Links.Last_Index loop
+                     if U >= P.Links (K).X0 and then U < P.Links (K).X1 and then V >= P.Links (K).Y0
+                       and then V < P.Links (K).Y1
+                     then
+                        return K;
+                     end if;
+                  end loop;
+               end;
+               return 0;
+            end if;
+         end loop;
+      end;
+      return 0;
+   end Drawn_Link;
+
+   function Link_At (S : Session; X, Y : Float; Page : Natural := 0) return Boolean is
+      G : constant Natural :=
+        (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
+   begin
+      if G = 0 then
+         return False;
+      elsif S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
+         return Drawn_Link (S, G, X, Y) /= 0;
+      else
+         return S.Doc.Info (S.Flow.Items (G).Node).Link_Node /= 0;
+      end if;
+   end Link_At;
+
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
                        Web_Address : out Unbounded_String; Defer : Boolean := False) is
       G : constant Natural := Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y);
@@ -476,34 +518,20 @@ package body Books.Reader is
       if S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
          declare
             P : Media.Picture renames S.Doc.Pictures (S.Flow.Items (G).Node);
+            K : constant Natural := Drawn_Link (S, G, X, Y);
          begin
-            for Row of S.Flow.Rows loop
-               if G in Row.Start_Glyph .. Row.End_Glyph and then Row.Width > 0.0 and then Row.Height > 0.0 then
-                  declare
-                     U : constant Float := (X - Row.X - S.Flow.Items (G).X) / Row.Width * Float (P.Width);
-                     V : constant Float := (Y - Row.Y) / Row.Height * Float (P.Height);
-                  begin
-                     for K in reverse 1 .. P.Links.Last_Index loop
-                        if U >= P.Links (K).X0 and then U < P.Links (K).X1 and then V >= P.Links (K).Y0
-                          and then V < P.Links (K).Y1
-                        then
-                           declare
-                              Href : constant String := To_String (P.Links (K).Href);
-                           begin
-                              if URIs.Web_Link (Href) then
-                                 Web_Address := P.Links (K).Href;
-                                 return;
-                              end if;
-                              Link.Reference := URIs.Resolve (To_String (S.Doc.Path), Href);
-                              N := Natural'Last;
-                           end;
-                           exit;
-                        end if;
-                     end loop;
-                  end;
-                  exit;
-               end if;
-            end loop;
+            if K /= 0 then
+               declare
+                  Href : constant String := To_String (P.Links (K).Href);
+               begin
+                  if URIs.Web_Link (Href) then
+                     Web_Address := P.Links (K).Href;
+                     return;
+                  end if;
+                  Link.Reference := URIs.Resolve (To_String (S.Doc.Path), Href);
+                  N := Natural'Last;
+               end;
+            end if;
          end;
       end if;
       if N = 0 then
