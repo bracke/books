@@ -264,6 +264,7 @@ package body Books.Styles is
       Result.Height := 0.0;
       Result.Min_Width := 0.0;
       Result.Max_Width := 0.0;
+      Result.Max_Height := 0.0;
       Result.Width_Share := 0.0;
       Result.Min_Share := 0.0;
       Result.Max_Share := 0.0;

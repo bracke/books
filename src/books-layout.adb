@@ -244,10 +244,14 @@ package body Books.Layout is
    --  CSS Regions: the content box of a region a named flow goes on in,
    --  where the first pass found it: its page, place and width, its height
    --  (0 for auto) and the row that marked it.
+   --  Last_Page and Last_Top: where its height ends, on a later page for one
+   --  taller than the room left on its own.
    type Frame is record
       Page : Positive := 1;
       X, Y, Width, Height : Float := 0.0;
       Anchor : Natural := 0;
+      Last_Page : Positive := 1;
+      Last_Top : Float := 0.0;
    end record;
    package Frame_Maps is new Ada.Containers.Ordered_Maps (Positive, Frame);
 
@@ -408,12 +412,18 @@ package body Books.Layout is
       --  out (0 when none), the flow, how far along the flow's regions it has
       --  got and that region's element, the top of its content box and its
       --  bottom (0 where it grows: the last, or one of auto height); the
-      --  holding region's own page, top and height, whether it is as tall
-      --  as its height, and what it is in, back once it is left.
+      --  holding region's height, whether it is as tall as its height, and
+      --  what it is in, back once it is left.
       Region_Root, Region_Flow, Region_At, Region_Node_At : Natural := 0;
-      Region_Top, Region_Bottom, Region_Home_Top, Region_Height : Float := 0.0;
-      Region_Home_Page : Positive := 1;
+      Region_Top, Region_Bottom, Region_Height : Float := 0.0;
       Region_Bounded, Home_Bounded, New_Region : Boolean := False;
+      --  Where the region the flow is in ends, and where the holding one
+      --  does (a later page for one taller than its page's room); whether
+      --  the holding region has only a max-height, and whether the flow went
+      --  on past it.
+      Region_End_Page, Home_End_Page : Positive := 1;
+      Region_End_Top, Home_End_Top : Float := 0.0;
+      Region_Fit, Home_Left : Boolean := False;
       Region_Saved_W, Region_Saved_X : Float := 0.0;
       Region_Saved_Stop, Region_Abs_Level : Natural := 0;
       --  Once the flow goes on in another region: the holding region's last
@@ -429,9 +439,11 @@ package body Books.Layout is
       function Jumped (Spans : Index_Spans.Vector; I : Positive) return Boolean is
         (for some S of Spans => I in S.First .. S.Last);
       --  Where the flow ends in each region after the first it went on in.
+      --  Past: the flow went on past it, to the next region.
       type Region_End is record
          Page : Positive := 1;
          Top : Float := 0.0;
+         Past : Boolean := False;
       end record;
       package Region_Ends is new Ada.Containers.Ordered_Maps (Positive, Region_End);
       Ends : Region_Ends.Map;
@@ -472,6 +484,39 @@ package body Books.Layout is
         (Float'Min ((if Region_Bottom > 0.0 then Float'Min (Region_Bottom, H - Clone_Edge (Open_Count, True))
                      else H - Clone_Edge (Open_Count, True)),
                     (if Column_Cap > 0.0 and then Multi_Root /= 0 then Column_Cap else Float'Last)));
+
+      --  A region's height: its height, no more than its max-height, or its
+      --  max-height alone (0 for neither).
+      function Region_Want (S : Computed) return Float is
+        (if S.Height > 0.0 then (if S.Max_Height > 0.0 then Float'Min (S.Height, S.Max_Height) else S.Height)
+         else Float'Max (0.0, S.Max_Height));
+
+      --  Where Height from From on this page ends: here, or on a later page
+      --  for more than the room left, each page giving its room from its top.
+      --  An absolutely positioned box or a fixed page ends on this one.
+      procedure Span (From, Height : Float; Page : out Positive; Ends_At : out Float) is
+         Left : Float := Height;
+         At_Top : Float := From;
+         Max_Pages : constant := 512;
+      begin
+         Page := Result.Pages;
+         for Turn in 1 .. Max_Pages loop
+            declare
+               Room : constant Float := Float'Max (0.0, H - Clone_Edge (Open_Count, True) - At_Top);
+            begin
+               if Left <= Room or else Abs_Root /= 0 or else Doc.Fixed or else Turn = Max_Pages
+                 or else H - Clone_Edge (Open_Count, True) - Restart < 1.0
+               then
+                  Ends_At := At_Top + (if Left <= Room or else Turn = 1 then Left else Room);
+                  return;
+               end if;
+               Left := Left - Room;
+               Page := Page + 1;
+               At_Top := Restart;
+            end;
+         end loop;
+         Ends_At := At_Top;
+      end Span;
 
       --  The height balancing found for the columns, on the page where they
       --  end and where they start as they did.
@@ -962,7 +1007,13 @@ package body Books.Layout is
          Old_Base : constant Float := (if Multi_Root /= 0 then Column_Base else 0.0);
       begin
          if Region_Root /= 0 and then Abs_Level = Region_Abs_Level then
-            if Region_Bounded and then Measuring then
+            if Region_Bounded and then Result.Pages < Region_End_Page then
+               --  On in the same region, taller than its page: on the next.
+               Result.Pages := Result.Pages + 1;
+               Top := Restart;
+               Region_Top := Top;
+               Region_Bottom := (if Result.Pages = Region_End_Page then Region_End_Top else H);
+            elsif Region_Bounded and then Measuring then
                --  The first pass: what the holding region has no room for
                --  goes on beyond it, and is not kept.
                Result.Pages := Result.Pages + 1;
@@ -970,14 +1021,16 @@ package body Books.Layout is
                Region_Top := Top;
                Region_Bounded := False;
                Region_Bottom := 0.0;
+               Home_Left := True;
             elsif Region_Bounded then
                --  On in the flow's next region, where it is.
                if Region_At = 1 then
                   Region_Home_Row := Result.Rows.Last_Index;
                   Region_Jump_Row := Result.Rows.Last_Index + 1;
                   Region_Jump_Box := Result.Decorations.Last_Index + 1;
+                  Home_Left := True;
                else
-                  Ends.Include (Region_Node_At, (Result.Pages, Top));
+                  Ends.Include (Region_Node_At, (Result.Pages, Top, Past => True));
                end if;
                Region_At := Region_At + 1;
                Region_Node_At := Region_Node (Region_Flow, Region_At);
@@ -992,7 +1045,9 @@ package body Books.Layout is
                   W := F.Width;
                   Current_Fragment := New_Fragment (F.X, F.Width, Region_Outer_Fragment, Jumped => True);
                   Region_Bounded := F.Height > 0.0 and then Next /= 0 and then Places.Contains (Next);
-                  Region_Bottom := (if Region_Bounded then F.Y + F.Height else 0.0);
+                  Region_End_Page := F.Last_Page;
+                  Region_End_Top := F.Last_Top;
+                  Region_Bottom := (if not Region_Bounded then 0.0 elsif F.Last_Page = F.Page then F.Last_Top else H);
                end;
             elsif Abs_Root = 0 and then not Doc.Fixed then
                --  The last region grows onto the next page, where it is.
@@ -1165,9 +1220,12 @@ package body Books.Layout is
          Second : constant Natural := Region_Node (Doc.Info (A).Region, 2);
       begin
          Flush;
-         Region_Height := Float'Max (0.0, Float'Min (S.Height, Page_End - Restart));
+         Region_Height := Float'Max (0.0, Region_Want (S));
+         if Abs_Root /= 0 or else Doc.Fixed then
+            Region_Height := Float'Min (Region_Height, Page_End - Restart);
+         end if;
          if Region_Height > 0.0 and then Abs_Root = 0 and then not Doc.Fixed and then Top > Restart
-           and then Top + Region_Height > Page_End
+           and then Region_Height <= Page_End - Restart and then Top + Region_Height > Page_End
          then
             Result.Pages := Result.Pages + 1;
             Top := Restart;
@@ -1187,12 +1245,15 @@ package body Books.Layout is
          Region_Outer_Fragment := Current_Fragment;
          Current_Fragment := New_Fragment (Column_X, W, Region_Outer_Fragment);
          Region_Top := Top;
-         Region_Home_Top := Top;
-         Region_Home_Page := Result.Pages;
          Region_Bounded := Region_Height > 0.0 and then Doc.Info (A).Region_Count > 1
            and then (Measuring or else (Second /= 0 and then Places.Contains (Second)));
          Home_Bounded := Region_Bounded;
-         Region_Bottom := (if Region_Bounded then Top + Region_Height else 0.0);
+         Span (Top, Region_Height, Home_End_Page, Home_End_Top);
+         Region_End_Page := Home_End_Page;
+         Region_End_Top := Home_End_Top;
+         Region_Fit := S.Height <= 0.0 and then S.Max_Height > 0.0;
+         Home_Left := False;
+         Region_Bottom := (if not Region_Bounded then 0.0 elsif Home_End_Page = Result.Pages then Home_End_Top else H);
          Region_Home_Row := 0;
          Previous_First := 0;
       end Start_Region;
@@ -1202,17 +1263,22 @@ package body Books.Layout is
       procedure End_Region is
       begin
          if Region_At > 1 then
-            Ends.Include (Region_Node_At, (Result.Pages, Top));
+            Ends.Include (Region_Node_At, (Result.Pages, Top, Past => False));
             Jumped_Rows.Append (Index_Span'(Region_Jump_Row, Result.Rows.Last_Index));
             Jumped_Boxes.Append (Index_Span'(Region_Jump_Box, Result.Decorations.Last_Index));
             Region_Box_Last := Region_Home_Row;
          end if;
-         if Home_Bounded then
-            Result.Pages := Region_Home_Page;
-            Top := Region_Home_Top + Region_Height;
+         if Home_Bounded and then not (Region_Fit and then not Home_Left) then
+            --  As tall as its height (or max-height, the flow going on past it).
+            Result.Pages := Home_End_Page;
+            Top := Home_End_Top;
             Run := 0.0;
-         elsif Region_Height > 0.0 and then Result.Pages = Region_Home_Page then
-            Top := Float'Max (Top, Region_Home_Top + Region_Height);
+         elsif Region_Height > 0.0 and then not Region_Fit
+           and then (Result.Pages < Home_End_Page or else (Result.Pages = Home_End_Page and then Top < Home_End_Top))
+         then
+            --  At least as tall as its height, onto the page where that ends.
+            Result.Pages := Home_End_Page;
+            Top := Home_End_Top;
          end if;
          W := Region_Saved_W;
          Column_X := Region_Saved_X;
@@ -1613,37 +1679,55 @@ package body Books.Layout is
          Flush;
          Left := Inset (R, True) + S.Border.Left + S.Padding.Left;
          Width_Of := Float'Max (1.0, W - Left - Inset (R, False) - S.Border.Right - S.Padding.Right);
-         Height_Of := Float'Max (0.0, Float'Min (S.Height, Page_End - Restart));
-         if Top > Fresh and then (New_Page or else Top + Height_Of > Page_End) then
+         Height_Of := Float'Max (0.0, Region_Want (S));
+         if Abs_Root /= 0 or else Doc.Fixed then
+            Height_Of := Float'Min (Height_Of, Page_End - Restart);
+         end if;
+         if Top > Fresh
+           and then (New_Page or else (Height_Of <= Page_End - Restart and then Top + Height_Of > Page_End))
+         then
             Break_Page (Whole => New_Page);
          end if;
          New_Page := False;
          New_Column := False;
          New_Region := False;
-         if Measuring then
-            Places.Include (R, (Result.Pages, Column_X + Left, Top, Width_Of, Height_Of, Result.Rows.Last_Index + 1));
-         end if;
-         if Ends.Contains (R) and then Ends (R).Page > Result.Pages then
-            --  The flow ends on a later page: the region reaches each page's end
-            --  until there.
-            declare
-               Last_Page : constant Positive := Ends (R).Page;
-            begin
+         declare
+            Fit : constant Boolean := S.Height <= 0.0 and then S.Max_Height > 0.0;
+            Own : Region_End;
+            Last : Region_End;
+         begin
+            Span (Top, Height_Of, Own.Page, Own.Top);
+            if Measuring then
+               Places.Include (R, (Result.Pages, Column_X + Left, Top, Width_Of, Height_Of, Result.Rows.Last_Index + 1,
+                                   Own.Page, Own.Top));
+            end if;
+            --  It ends where its height does or the flow does there, whichever
+            --  is later; with only a max-height, where the flow ends in it (and
+            --  at no height when the flow does not reach it), unless the flow
+            --  went on past it.
+            if not Ends.Contains (R) then
+               Last := (if Fit and then not Measuring then (Result.Pages, Top, False) else Own);
+            elsif Fit and then not Ends (R).Past then
+               Last := Ends (R);
+            elsif Ends (R).Page > Own.Page or else (Ends (R).Page = Own.Page and then Ends (R).Top > Own.Top) then
+               Last := Ends (R);
+            else
+               Last := Own;
+            end if;
+            if Last.Page > Result.Pages then
+               --  A later page: the region reaches each page's end until there.
                Space (Page_End - Top);
-               for P in Result.Pages + 1 .. Last_Page loop
+               for P in Result.Pages + 1 .. Last.Page loop
                   Result.Pages := P;
                   Top := Restart;
-                  Space (if P = Last_Page then Ends (R).Top - Top else Page_End - Top);
+                  Space (if P = Last.Page then Last.Top - Top else Page_End - Top);
                end loop;
-               Top := Float'Max (Top, Ends (R).Top);
-            end;
-         else
-            if Ends.Contains (R) then
-               Height_Of := Float'Max (Height_Of, Ends (R).Top - Top);
+               Top := Float'Max (Top, Last.Top);
+            else
+               Space (Last.Top - Top);
+               Top := Float'Max (Top, Last.Top);
             end if;
-            Space (Height_Of);
-            Top := Top + Height_Of;
-         end if;
+         end;
          while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
             Leave;
          end loop;

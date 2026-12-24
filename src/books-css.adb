@@ -54,7 +54,8 @@ package body Books.CSS is
    --  @font-face rules a chapter may declare; only faces its text selects load.
    Max_Faces : constant := 32;
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
-                     Display, Indent, Flow, Width, Min_W, Max_W, Sizing, Height, Margin_T, Margin_R, Margin_B, Margin_L,
+                     Display, Indent, Flow, Width, Min_W, Max_W, Sizing, Height, Max_H, Margin_T, Margin_R, Margin_B,
+                     Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
                      Float_P, Clear_P, Position_P, Z_P, Inset_T, Inset_R, Inset_B, Inset_L,
                      Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
@@ -407,6 +408,8 @@ package body Books.CSS is
          return Sizing;
       elsif Name = "height" then
          return Height;
+      elsif Name = "max-height" then
+         return Max_H;
       elsif Name = "margin-top" then
          return Margin_T;
       elsif Name = "margin-right" then
@@ -606,6 +609,7 @@ package body Books.CSS is
                   C.Max_Share := Source.Max_Share;
                when Sizing => C.Border_Box := Source.Border_Box;
                when Height => C.Height := Source.Height;
+               when Max_H => C.Max_Height := Source.Max_Height;
                when Page_Before =>
                   C.Break_Before := Source.Break_Before;
                   C.Avoid_Before := Source.Avoid_Before;
@@ -770,6 +774,7 @@ package body Books.CSS is
             end if;
             C.Border_Box := S = "border-box";
          when Height => C.Height := Length_Value;
+         when Max_H => C.Max_Height := (if S = "none" then 0.0 else Length_Value);
          when Margin_T => C.Margin.Top := (if S = "auto" then 0.0 else Length_Value);
          when Margin_R =>
             C.Auto_Right := S = "auto";

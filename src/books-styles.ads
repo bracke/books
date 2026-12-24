@@ -97,6 +97,8 @@ package Books.Styles is
       --  percentage (Width and those then of the page), margin-left and
       --  margin-right auto, and box-sizing: border-box.
       Min_Width, Max_Width : Pixels := 0.0;
+      --  max-height (zero for none): used by a CSS region, which holds no more.
+      Max_Height : Pixels := 0.0;
       Width_Share, Min_Share, Max_Share : Float := 0.0;
       Auto_Left, Auto_Right, Border_Box : Boolean := False;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;

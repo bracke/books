@@ -1228,6 +1228,143 @@ begin
          Assert (Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "own") = 0,
                  "a region's own content is not shown");
       end;
+      --  max-height: a region holds no more; as tall as it where the flow
+      --  goes on past it, as its content where the flow ends in it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+        ("max-height:" & Integer'Image (Integer (2.5 * L)) & "px", "<p style='margin:0'>between</p>", "", "")));
+      Open (S, File, Font, 300, 600);
+      declare
+         Top_2 : constant Float := 1.0 * L + Float (Integer (2.5 * L)) + L;
+      begin
+         Assert (S.Status = OK and then S.Flow.Rows.Last_Index = 8 and then Near (Row (3).Y, 2.0 * L)
+                 and then Near (Row (4).X, 10.0) and then Near (Row (4).Y, Top_2) and then Near (Row (6).Y, Top_2 - L),
+                 "max-height, the flow going on past it" & Row (4).Y'Image & Row (6).Y'Image);
+      end;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+        ("max-height:" & Integer'Image (Integer (10.0 * L)) & "px", "<p style='margin:0'>between</p>", "", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then Near (Row (5).Y, 4.0 * L) and then Near (Row (6).Y, 5.0 * L)
+              and then Near (Row (8).Y, 6.0 * L),
+              "max-height, the flow ending in it" & Row (5).Y'Image & Row (6).Y'Image & Row (8).Y'Image);
+      --  With a height too, no taller than its max-height.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
+        ("height:" & Integer'Image (Integer (10.0 * L)) & "px;max-height:" & Integer'Image (Integer (2.5 * L)) & "px",
+         "<p style='margin:0'>between</p>", "", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Status = OK and then Near (Row (6).Y, L + Float (Integer (2.5 * L))),
+              "height and max-height, the smaller" & Row (6).Y'Image);
+      --  One the flow does not reach, with only a max-height: no height.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>before</p>"
+        & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (10.0 * L)) & "px'></div>"
+        & "<div style='margin:0;flow-from:a;max-height:" & Integer'Image (Integer (5.0 * L)) & "px'></div>"
+        & "<p style='margin:0'>after</p><div style='flow-into:a'><p style='margin:0'>one</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      declare
+         After : constant Natural := Index (S.Doc.Visible, "after") - 1;
+         Y : Float := -1.0;
+      begin
+         for R of S.Flow.Rows loop
+            if After in R.First .. R.Limit - 1 then
+               Y := R.Y;
+            end if;
+         end loop;
+         Assert (S.Status = OK and then Near (Y, L + Float (Integer (10.0 * L))),
+                 "a region the flow does not reach, with a max-height, has no height" & Y'Image);
+      end;
+      --  A later region with only a max-height: as tall as the flow in it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>before</p>"
+        & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (1.5 * L)) & "px'></div>"
+        & "<div style='margin:0;flow-from:a;max-height:" & Integer'Image (Integer (10.0 * L)) & "px'></div>"
+        & "<p style='margin:0'>after</p><div style='flow-into:a'><p style='margin:0'>one</p>"
+        & "<p style='margin:0'>two</p><p style='margin:0'>three</p></div></body></html>"));
+      Open (S, File, Font, 300, 600);
+      declare
+         After : constant Natural := Index (S.Doc.Visible, "after") - 1;
+         Y : Float := -1.0;
+      begin
+         for R of S.Flow.Rows loop
+            if After in R.First .. R.Limit - 1 then
+               Y := R.Y;
+            end if;
+         end loop;
+         Assert (S.Status = OK and then Near (Y, L + Float (Integer (1.5 * L)) + 2.0 * L),
+                 "a later region with a max-height, as tall as its flow" & Y'Image);
+      end;
+      --  A region taller than a page runs on over the pages its height
+      --  takes, the flow in it on each, and goes on in the next after it.
+      declare
+         Lines_Text : Unbounded_String;
+         Tall : constant Positive := 900;
+         function Row_Of (Text : String) return Books.Layout.Line is
+            At_Byte : constant Natural := Index (S.Doc.Visible, Text) - 1;
+         begin
+            for R of S.Flow.Rows loop
+               if At_Byte in R.First .. R.Limit - 1 then
+                  return R;
+               end if;
+            end loop;
+            return S.Flow.Rows (1);
+         end Row_Of;
+         First_On_2 : Natural := 0;
+         Home_Bottom_2 : Float := 0.0;
+      begin
+         for K in 1 .. 120 loop
+            Append (Lines_Text, "<p style='margin:0'>line" & K'Image & "</p>");
+         end loop;
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>before</p>"
+           & "<div style='margin:0;flow-from:a;height:" & Tall'Image & "px'></div><p style='margin:0'>between</p>"
+           & "<div style='margin:0;flow-from:a;padding-left:10px'></div>"
+           & "<div style='flow-into:a'>" & To_String (Lines_Text) & "</div></body></html>"));
+         Open (S, File, Font, 300, 600);
+         Assert (S.Status = OK, "a tall region");
+         for R of S.Flow.Rows loop
+            if R.Page = 2 and then R.X = 0.0 and then R.Height > 0.0 and then R.First < Index (S.Doc.Visible, "between") - 1
+            then
+               First_On_2 := (if First_On_2 = 0 then 1 else First_On_2);
+               Home_Bottom_2 := Float'Max (Home_Bottom_2, R.Y + R.Height);
+            end if;
+         end loop;
+         Assert (Row_Of ("line 1").Page = 1 and then First_On_2 /= 0
+                 and then Home_Bottom_2 <= L + Float (Tall) - 600.0 + 0.05,
+                 "its flow on its first two pages" & Home_Bottom_2'Image);
+         Assert (Row_Of ("between").Page = 2 and then Near (Row_Of ("between").Y, L + Float (Tall) - 600.0),
+                 "the box after it below where its height ends" & Row_Of ("between").Y'Image);
+         Assert (Row_Of ("line 120").X = 10.0
+                 and then (Row_Of ("line 120").Page > 2 or else Row_Of ("line 120").Y > Row_Of ("between").Y),
+                 "the rest in the next region");
+         --  A later region as tall: the flow runs on in it over its pages,
+         --  then in the region after it.
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>before</p>"
+           & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (2.0 * L)) & "px'></div>"
+           & "<div style='margin:0;flow-from:a;padding-left:10px;height:" & Tall'Image & "px'></div>"
+           & "<p style='margin:0'>between</p><div style='margin:0;flow-from:a;padding-left:20px'></div>"
+           & "<div style='flow-into:a'>" & To_String (Lines_Text) & "</div></body></html>"));
+         Open (S, File, Font, 300, 600);
+         declare
+            Second_On : array (1 .. 3) of Boolean := [others => False];
+            Second_Bottom : Float := 0.0;
+         begin
+            for R of S.Flow.Rows loop
+               if R.X = 10.0 and then R.Height > 0.0 and then R.Height < 2.0 * L and then R.Page <= 3 then
+                  Second_On (R.Page) := True;
+                  if R.Page = 2 then
+                     Second_Bottom := Float'Max (Second_Bottom, R.Y + R.Height);
+                  end if;
+               end if;
+            end loop;
+            Assert (S.Status = OK and then Second_On (1) and then Second_On (2) and then not Second_On (3)
+                    and then Second_Bottom <= L + Float (Integer (2.0 * L)) + Float (Tall) - 600.0 + 0.05
+                    and then Second_Bottom > Float (Integer (2.0 * L)) + Float (Tall) - 600.0,
+                    "a later tall region, over two pages" & Second_Bottom'Image);
+            Assert (Row_Of ("line 120").X = 20.0 and then Row_Of ("between").Page = 2
+                    and then Near (Row_Of ("between").Y, L + Float (Integer (2.0 * L)) + Float (Tall) - 600.0),
+                    "then the one after it" & Row_Of ("between").Y'Image);
+         end;
+      end;
       --  A box in the flow is drawn in each region it goes on in; a
       --  holding region's own box not over the regions after it.
       declare
