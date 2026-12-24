@@ -54,7 +54,7 @@ package body Books.CSS is
    --  @font-face rules a chapter may declare; only faces its text selects load.
    Max_Faces : constant := 32;
    type Property is (Font_Size, Font_Family, Weight, Slant, Leading, Align, Spaces, Decoration, Ink, Paper,
-                     Display, Indent, Flow, Width, Height, Margin_T, Margin_R, Margin_B, Margin_L,
+                     Display, Indent, Flow, Width, Min_W, Max_W, Sizing, Height, Margin_T, Margin_R, Margin_B, Margin_L,
                      Padding_T, Padding_R, Padding_B, Padding_L, Page_Before, Page_After, Inside, Fragments,
                      Float_P, Clear_P, Position_P, Z_P, Inset_T, Inset_R, Inset_B, Inset_L,
                      Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
@@ -399,6 +399,12 @@ package body Books.CSS is
          return Flow;
       elsif Name = "width" then
          return Width;
+      elsif Name = "min-width" then
+         return Min_W;
+      elsif Name = "max-width" then
+         return Max_W;
+      elsif Name in "box-sizing" | "-webkit-box-sizing" | "-moz-box-sizing" then
+         return Sizing;
       elsif Name = "height" then
          return Height;
       elsif Name = "margin-top" then
@@ -563,6 +569,9 @@ package body Books.CSS is
       function Length (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False) return Float is
         (CSS.Dimension (Raw, Em, Base, Percent, Unitless, Options.Scale));
       function Length_Value return Float is (Length (S, C.Size, Base, Float (Options.Width)));
+      --  A percentage's share of its containing block: zero for any other value.
+      function Share return Float is
+        (if S'Length > 1 and then S (S'Last) = '%' then Length (S, C.Size, Base, 1.0) else 0.0);
    begin
       if S in "initial" | "inherit" | "unset" then
          declare
@@ -586,7 +595,16 @@ package body Books.CSS is
                when Display => C.Display := Source.Display;
                when Indent => C.Indent := Source.Indent;
                when Flow => C.Flow := Source.Flow;
-               when Width => C.Width := Source.Width;
+               when Width =>
+                  C.Width := Source.Width;
+                  C.Width_Share := Source.Width_Share;
+               when Min_W =>
+                  C.Min_Width := Source.Min_Width;
+                  C.Min_Share := Source.Min_Share;
+               when Max_W =>
+                  C.Max_Width := Source.Max_Width;
+                  C.Max_Share := Source.Max_Share;
+               when Sizing => C.Border_Box := Source.Border_Box;
                when Height => C.Height := Source.Height;
                when Page_Before =>
                   C.Break_Before := Source.Break_Before;
@@ -657,9 +675,13 @@ package body Books.CSS is
                --  Baseline carries the parent's shift: initial is the parent's baseline.
                when Vertical => C.Baseline := Parent.Baseline;
                when Margin_T => C.Margin.Top := Source.Margin.Top;
-               when Margin_R => C.Margin.Right := Source.Margin.Right;
+               when Margin_R =>
+                  C.Margin.Right := Source.Margin.Right;
+                  C.Auto_Right := Source.Auto_Right;
                when Margin_B => C.Margin.Bottom := Source.Margin.Bottom;
-               when Margin_L => C.Margin.Left := Source.Margin.Left;
+               when Margin_L =>
+                  C.Margin.Left := Source.Margin.Left;
+                  C.Auto_Left := Source.Auto_Left;
                when Padding_T => C.Padding.Top := Source.Padding.Top;
                when Padding_R => C.Padding.Right := Source.Padding.Right;
                when Padding_B => C.Padding.Bottom := Source.Padding.Bottom;
@@ -721,12 +743,41 @@ package body Books.CSS is
                raise Invalid;
             end if;
          when Indent => C.Indent := Length_Value;
-         when Width => C.Width := Length_Value;
+         when Width =>
+            if S = "auto" then
+               C.Width := 0.0;
+            else
+               C.Width := Length_Value;
+            end if;
+            C.Width_Share := Share;
+         when Min_W =>
+            if S = "auto" then
+               C.Min_Width := 0.0;
+            else
+               C.Min_Width := Length_Value;
+            end if;
+            C.Min_Share := Share;
+         when Max_W =>
+            if S = "none" then
+               C.Max_Width := 0.0;
+            else
+               C.Max_Width := Length_Value;
+            end if;
+            C.Max_Share := Share;
+         when Sizing =>
+            if S not in "border-box" | "content-box" then
+               raise Invalid;
+            end if;
+            C.Border_Box := S = "border-box";
          when Height => C.Height := Length_Value;
-         when Margin_T => C.Margin.Top := Length_Value;
-         when Margin_R => C.Margin.Right := Length_Value;
-         when Margin_B => C.Margin.Bottom := Length_Value;
-         when Margin_L => C.Margin.Left := Length_Value;
+         when Margin_T => C.Margin.Top := (if S = "auto" then 0.0 else Length_Value);
+         when Margin_R =>
+            C.Auto_Right := S = "auto";
+            C.Margin.Right := (if S = "auto" then 0.0 else Length_Value);
+         when Margin_B => C.Margin.Bottom := (if S = "auto" then 0.0 else Length_Value);
+         when Margin_L =>
+            C.Auto_Left := S = "auto";
+            C.Margin.Left := (if S = "auto" then 0.0 else Length_Value);
          when Padding_T => C.Padding.Top := Length_Value;
          when Padding_R => C.Padding.Right := Length_Value;
          when Padding_B => C.Padding.Bottom := Length_Value;

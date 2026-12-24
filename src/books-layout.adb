@@ -644,8 +644,84 @@ package body Books.Layout is
 
       --  How far a block box's border edge is from one side of the page: the
       --  margins, padding and borders of the boxes around it, and its margin.
+      --  The room an in-flow block's width, min-width and max-width leave
+      --  beside it, on the side of its auto margins (half on each for two,
+      --  the right for none), added to its margin there. A percentage is
+      --  of the containing block: the content box of the block around it,
+      --  or the column. Kept per block for the column width it was for.
+      type Spare is record
+         Width : Float := -1.0;
+         Stop : Natural := 0;
+         Left, Right : Float := 0.0;
+      end record;
+      package Spare_Maps is new Ada.Containers.Ordered_Maps (Positive, Spare);
+      Spares : Spare_Maps.Map;
+      function Extra (A : Positive; Left : Boolean) return Float;
+      --  The edges and room of the blocks around A, up to the column.
+      function Outer (A : Positive; Left : Boolean) return Float is
+         Total : Float := 0.0;
+         P : Natural := Doc.Tree (A).Parent;
+      begin
+         while P /= 0 and then P /= Column_Stop loop
+            declare
+               S : Computed renames Doc.Info (P).Style;
+            begin
+               Total := Total + (if Left then S.Border.Left + S.Margin.Left + S.Padding.Left
+                                 else S.Border.Right + S.Margin.Right + S.Padding.Right) + Extra (P, Left);
+            end;
+            P := Doc.Tree (P).Parent;
+         end loop;
+         return Total;
+      end Outer;
+      function Extra (A : Positive; Left : Boolean) return Float is
+         S : Computed renames Doc.Info (A).Style;
+      begin
+         if (S.Width <= 0.0 and then S.Max_Width <= 0.0) or else S.Display /= Block_Box
+           or else S.Floating /= No_Float or else S.Position = Absolute_Position
+           or else Doc.Info (A).Kind in Documents.Table | Documents.Row | Documents.Cell | Documents.Image
+         then
+            return 0.0;
+         end if;
+         if Spares.Contains (A) and then Spares (A).Width = W and then Spares (A).Stop = Column_Stop then
+            return (if Left then Spares (A).Left else Spares (A).Right);
+         end if;
+         declare
+            Within : constant Float := Float'Max (0.0, W - Outer (A, True) - Outer (A, False));
+            Edges_Of : constant Float := S.Padding.Left + S.Padding.Right + S.Border.Left + S.Border.Right;
+            Room : constant Float := Within - S.Margin.Left - S.Margin.Right - Edges_Of;
+            function Resolved (Value, Share : Float) return Float is
+              ((if Share > 0.0 then Share * Within else Value) - (if S.Border_Box then Edges_Of else 0.0));
+            Content : Float := Room;
+            Left_Room, Right_Room, Rest : Float := 0.0;
+         begin
+            if S.Width > 0.0 then
+               Content := Resolved (S.Width, S.Width_Share);
+            end if;
+            if S.Max_Width > 0.0 then
+               Content := Float'Min (Content, Resolved (S.Max_Width, S.Max_Share));
+            end if;
+            if S.Min_Width > 0.0 then
+               Content := Float'Max (Content, Resolved (S.Min_Width, S.Min_Share));
+            end if;
+            Rest := Room - Float'Max (0.0, Content);
+            if Rest > 0.0 then
+               if S.Auto_Left and then S.Auto_Right then
+                  Left_Room := Rest / 2.0;
+                  Right_Room := Rest / 2.0;
+               elsif S.Auto_Left then
+                  Left_Room := Rest;
+               else
+                  Right_Room := Rest;
+               end if;
+            end if;
+            Spares.Include (A, (W, Column_Stop, Left_Room, Right_Room));
+            return (if Left then Left_Room else Right_Room);
+         end;
+      end Extra;
+
       function Inset (A : Positive; Left : Boolean) return Float is
          Total : Float := (if Left then Doc.Info (A).Style.Margin.Left else Doc.Info (A).Style.Margin.Right);
+         Room : Float := Extra (A, Left);
          P : Natural := Doc.Tree (A).Parent;
       begin
          while P /= 0 and then P /= Column_Stop loop
@@ -654,10 +730,11 @@ package body Books.Layout is
             begin
                Total := Total + (if Left then S.Border.Left + S.Margin.Left + S.Padding.Left
                                  else S.Border.Right + S.Margin.Right + S.Padding.Right);
+               Room := Room + Extra (P, Left);
             end;
             P := Doc.Tree (P).Parent;
          end loop;
-         return Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Total));
+         return Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Total)) + Room;
       end Inset;
 
       --  Where a column's or a page's content starts: content there breaks
@@ -2679,6 +2756,8 @@ package body Books.Layout is
             Own : constant Boolean := Block /= Multi_Root;
             Left : Float := (if Own then Item.Margin.Left + Item.Padding.Left + Item.Border.Left else 0.0);
             Right : Float := (if Own then Item.Margin.Right + Item.Padding.Right + Item.Border.Right else 0.0);
+            Left_Room : Float := (if Own then Extra (Block, True) else 0.0);
+            Right_Room : Float := (if Own then Extra (Block, False) else 0.0);
          begin
             while Parent /= 0 and then Parent /= Column_Stop loop
                declare
@@ -2686,6 +2765,8 @@ package body Books.Layout is
                begin
                   Left := Left + P.Margin.Left + P.Padding.Left + P.Border.Left;
                   Right := Right + P.Margin.Right + P.Padding.Right + P.Border.Right;
+                  Left_Room := Left_Room + Extra (Parent, True);
+                  Right_Room := Right_Room + Extra (Parent, False);
                   if Doc.Info (Parent).Kind = Documents.List
                     and then (Item.Marker /= None or else (Item.Marker_Set and then Length (Item.Marker_Content) > 0))
                   then
@@ -2694,11 +2775,14 @@ package body Books.Layout is
                end;
                Parent := Doc.Tree (Parent).Parent;
             end loop;
-            Item.Margin.Left := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Left));
-            Item.Margin.Right := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Right));
+            Item.Margin.Left := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Left)) + Left_Room;
+            Item.Margin.Right := Float'Max (0.0, Float'Min (Float'Min (4096.0, W * 0.4), Right)) + Right_Room;
             Item.Padding.Left := 0.0;
             Item.Padding.Right := 0.0;
-            if Item.Width > 0.0 and then W <= 4096.0 and then Own then
+            --  A table cell's width, where Extra leaves it to the table.
+            if Item.Width > 0.0 and then W <= 4096.0 and then Own
+              and then Doc.Info (Block).Kind in Documents.Table | Documents.Row | Documents.Cell | Documents.Image
+            then
                Item.Margin.Right := Float'Max (Item.Margin.Right, W - Item.Margin.Left - Item.Width);
             end if;
             Item.Indent := Float'Max (-Item.Margin.Left, Float'Min (Item.Indent, W * 0.2));

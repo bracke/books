@@ -262,6 +262,14 @@ package body Books.Styles is
       Result.Background := Null_Unbounded_String;
       Result.Width := 0.0;
       Result.Height := 0.0;
+      Result.Min_Width := 0.0;
+      Result.Max_Width := 0.0;
+      Result.Width_Share := 0.0;
+      Result.Min_Share := 0.0;
+      Result.Max_Share := 0.0;
+      Result.Auto_Left := False;
+      Result.Auto_Right := False;
+      Result.Border_Box := False;
       Result.Border := (others => 0.0);
       Result.Line_Width := (others => 3.0);
       Result.Lines := [others => False];

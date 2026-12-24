@@ -1333,6 +1333,56 @@ begin
       Open (S, File, Font, 300, 600);
       Assert (S.Flow.Rows.Last_Index = 2 and then Near (Row (2).Y, L), "a flow without a region stays");
    end;
+   --  An in-flow block's width, min-width and max-width, in lengths or
+   --  percentages of its containing block, box-sizing, and the room left
+   --  beside it on the side of its auto margins.
+   declare
+      function Row (R : Positive) return Books.Layout.Line is (S.Flow.Rows (R));
+      function Near (A, B : Float) return Boolean is (abs (A - B) < 0.05);
+      procedure Lay (Inside : String; Width : Positive := 300) is
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>" & Inside & "</body></html>"));
+         Open (S, File, Font, Width, 600);
+      end Lay;
+      function Box (Style : String; Inside : String := "<p style='margin:0'>a</p>") return String is
+        ("<div style='margin:0;" & Style & "'>" & Inside & "</div>");
+      function Box_X (D : Positive := 1) return Float is (S.Flow.Decorations (D).X);
+      function Box_Width (D : Positive := 1) return Float is (S.Flow.Decorations (D).Width);
+   begin
+      Lay (Box ("width:100px;margin:0 auto;background:lime"));
+      Assert (S.Status = OK and then Near (Row (1).X, 100.0) and then Near (Box_X, 100.0)
+              and then Near (Box_Width, 100.0), "a width centered by auto margins" & Row (1).X'Image & Box_X'Image);
+      Lay ("<p style='margin:0 auto;width:100px'>a</p>");
+      Assert (Near (Row (1).X, 100.0), "a paragraph's own width" & Row (1).X'Image);
+      Lay (Box ("width:50%;margin-left:auto;background:lime"));
+      Assert (Near (Row (1).X, 150.0) and then Near (Box_Width, 150.0), "a percentage, at the right" & Row (1).X'Image);
+      Lay (Box ("max-width:120px;background:lime", "<p style='margin:0'>" & [1 .. 40 => 'w'] & " w w w w</p>"));
+      Assert (Row (1).X = 0.0 and then Near (Box_Width, 120.0) and then Row (1).Width <= 120.01,
+              "max-width" & Box_Width'Image & Row (1).Width'Image);
+      Lay (Box ("width:50px;min-width:80px;background:lime"));
+      Assert (Near (Box_Width, 80.0), "min-width over width" & Box_Width'Image);
+      Lay (Box ("width:100px;max-width:200px;background:lime"));
+      Assert (Near (Box_Width, 100.0), "max-width above width" & Box_Width'Image);
+      Lay (Box ("width:100px;padding:0 10px;box-sizing:border-box;background:lime"));
+      Assert (Near (Box_Width, 100.0) and then Near (Row (1).X, 10.0), "box-sizing: border-box" & Box_Width'Image);
+      Lay (Box ("width:100px;padding:0 10px;background:lime"));
+      Assert (Near (Box_Width, 120.0) and then Near (Row (1).X, 10.0), "content-box" & Box_Width'Image);
+      Lay (Box ("width:200px;margin:0 auto;background:lime", Box ("width:50%;margin-left:auto;background:lime")));
+      Assert (Near (Box_X (1), 50.0) and then Near (Box_X (2), 150.0) and then Near (Box_Width (2), 100.0)
+              and then Near (Row (1).X, 150.0), "a percentage of the block around it" & Box_X (2)'Image);
+      Lay ("<div style='margin:0;columns:2;column-gap:20px'>"
+           & Box ("width:50%;background:lime", "<p style='margin:0'>a</p><p style='margin:0'>b</p>") & "</div>");
+      Assert (Near (Box_Width (1), 70.0), "a percentage of the column" & Box_Width (1)'Image);
+      Lay ("<div style='margin:0;width:100px;width:auto;background:lime'><p style='margin:0'>a</p></div>");
+      Assert (Near (Box_Width, 300.0), "width: auto" & Box_Width'Image);
+      Lay (Box ("width:100px;margin:0 auto;margin-left:20px;background:lime"));
+      Assert (Near (Box_X, 20.0), "a length after auto" & Box_X'Image);
+      Lay (Box ("width:500px;margin:0 auto;background:lime"));
+      Assert (Box_X = 0.0 and then Near (Box_Width, 300.0), "wider than its block: no room beside" & Box_X'Image);
+      Lay (Box ("width:100px;margin:0 auto;float:left;background:lime"));
+      Assert (Box_X = 0.0, "a float placed as a float" & Box_X'Image);
+   end;
    --  Multi-column layout: a box's content in columns of its content box,
    --  balanced on its last page, a full column going on in the next and
    --  the last on the next page; column-span: all, column-fill: auto,

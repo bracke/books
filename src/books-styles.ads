@@ -92,6 +92,13 @@ package Books.Styles is
       Region_Before, Region_After : Boolean := False;
       Margin, Padding : Edges;
       Indent, Width, Height, Baseline : Pixels := 0.0;
+      --  An in-flow block's min-width and max-width (zero for none), each of
+      --  the three widths' share of the containing block where given as a
+      --  percentage (Width and those then of the page), margin-left and
+      --  margin-right auto, and box-sizing: border-box.
+      Min_Width, Max_Width : Pixels := 0.0;
+      Width_Share, Min_Share, Max_Share : Float := 0.0;
+      Auto_Left, Auto_Right, Border_Box : Boolean := False;
       Family, Foreground, Background : Ada.Strings.Unbounded.Unbounded_String;
       --  content and quotes as written, empty for normal and auto, and
       --  counter-reset, counter-increment and counter-set as written, for
