@@ -24,8 +24,21 @@ package Books.Layout is
       Start_Glyph, End_Glyph : Natural;
       Page : Positive;
       X, Y, Baseline, Height, Width : Float;
+      --  The column or region it is laid out in (Flow.Fragments), 0 for the page.
+      Fragment : Natural := 0;
    end record;
    package Lines is new Ada.Containers.Vectors (Positive, Line);
+   --  A column of a multi-column box, or a region a named flow is laid out
+   --  in: its left edge and width, the fragment the box or region is in,
+   --  and whether it is a region the flow went on in from another. A box
+   --  inside one that goes on in a sibling is drawn in each; one around
+   --  them, across them, but not over the regions a flow went on in.
+   type Area is record
+      X, Width : Float := 0.0;
+      Parent : Natural := 0;
+      Jumped : Boolean := False;
+   end record;
+   package Areas is new Ada.Containers.Vectors (Positive, Area);
    --  A block box with a background or border: the rows inside it, where it
    --  stands across the page, and how far its edges reach above its first
    --  row and below its last (padding, border and the spacing of boxes inside
@@ -37,6 +50,7 @@ package Books.Layout is
       First_Row, Last_Row : Natural := 0;
       X, Width, Above, Below : Float := 0.0;
       Edge_Top, Edge_Bottom : Float := 0.0;
+      Fragment : Natural := 0;  --  The fragment it was opened in.
    end record;
    package Boxes is new Ada.Containers.Vectors (Positive, Box);
    --  A column rule: the line between two columns of a multi-column box
@@ -53,6 +67,7 @@ package Books.Layout is
       Rows : Lines.Vector;
       Decorations : Boxes.Vector;
       Rules : Rule_Vectors.Vector;
+      Fragments : Areas.Vector;
       Line_Nodes : Documents.Nodes.Vector;
       Pages : Positive := 1;
    end record;

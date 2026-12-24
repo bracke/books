@@ -26,6 +26,39 @@ procedure Test_Reader is
    S : aliased Session;
    V : View;
    Batch : Guikit.Vulkan.Submission_Batch;
+   --  The extents of the rectangles drawn in the color a CSS lime paper is,
+   --  in pixels, in drawing order; six vertices each.
+   type Extent is record
+      Left, Right, Top, Bottom : Float := 0.0;
+   end record;
+   type Extents is array (Positive range <>) of Extent;
+   function Greens return Extents is
+      use type Guikit.Draw.Render_Color;
+      Green : constant Guikit.Draw.Render_Color :=
+        Books.Colors.Resolve (To_Unbounded_String ("lime"), V.Theme, Guikit.Draw.Main_Color, True);
+      Count : Natural := 0;
+   begin
+      for I in 1 .. Batch.Vertices.Last_Index loop
+         if Batch.Vertices (I).Color = Green then
+            Count := Count + 1;
+         end if;
+      end loop;
+      return Result : Extents (1 .. Count / 6) := [others => (Float'Last, Float'First, Float'Last, Float'First)] do
+         Count := 0;
+         for I in 1 .. Batch.Vertices.Last_Index loop
+            if Batch.Vertices (I).Color = Green and then Count / 6 < Result'Length then
+               declare
+                  E : Extent renames Result (Count / 6 + 1);
+                  X : constant Float := (Batch.Vertices (I).X + 1.0) / 2.0 * Float (Batch.Width);
+                  Y : constant Float := (Batch.Vertices (I).Y + 1.0) / 2.0 * Float (Batch.Height);
+               begin
+                  E := (Float'Min (E.Left, X), Float'Max (E.Right, X), Float'Min (E.Top, Y), Float'Max (E.Bottom, Y));
+               end;
+               Count := Count + 1;
+            end if;
+         end loop;
+      end return;
+   end Greens;
    File : constant String := "obj/layout.epub";
    Sample : constant String :=
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p><a href='#end'>go</a> here</p>"
@@ -1161,6 +1194,77 @@ begin
          Assert (Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "own") = 0,
                  "a region's own content is not shown");
       end;
+      --  A box in the flow is drawn in each region it goes on in; a
+      --  holding region's own box not over the regions after it.
+      declare
+         function Rectangles (Region_Style, Inner_Style, Second : String) return Natural is
+         begin
+            Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+              "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+              & "<div style='margin:0;flow-from:a;" & Region_Style & "'></div><p style='margin:0'>between</p>"
+              & Second & "<div style='flow-into:a'><div style='margin:0" & Inner_Style & "'>"
+              & "<p style='margin:0'>one</p><p style='margin:0'>two</p><p style='margin:0'>three</p>"
+              & "<p style='margin:0'>four</p></div></div></body></html>"));
+            Open (S, File, Font, 300, 600);
+            Draw (S'Access, V, Font, Batch);
+            return Batch.Rectangle_Vertex_Count;
+         end Rectangles;
+         Bounded : constant String := "height:" & Integer'Image (Integer (2.5 * L)) & "px";
+         Other : constant String := "<div style='margin:0;flow-from:a'></div>";
+         One : constant Integer := Rectangles ("", ";background:#0f0", "") - Rectangles ("", "", "");
+         Two : constant Integer := Rectangles (Bounded, ";background:#0f0", Other) - Rectangles (Bounded, "", Other);
+         Holder : constant Integer :=
+           Rectangles (Bounded & ";background:#0f0", "", Other) - Rectangles (Bounded, "", Other);
+      begin
+         Assert (One > 0 and then Two = 2 * One and then Holder = One,
+                 "a box in a flow in each region" & One'Image & Two'Image & Holder'Image);
+         --  In a narrower region further right: the slice there is as wide and
+         --  as far in as that region.
+         declare
+            Dummy : constant Natural := Rectangles
+              (Bounded, ";background:lime", "<div style='margin:0 100px 0 50px;flow-from:a'></div>");
+            G : constant Extents := Greens;
+         begin
+            Assert (G'Length = 2 and then abs (G (2).Left - G (1).Left - 50.0) < 0.5
+                    and then abs (G (2).Right - G (2).Left - 150.0) < 0.5
+                    and then abs (G (1).Right - G (1).Left - 300.0) < 0.5,
+                    "its slice in a narrower region" & G'Length'Image & Dummy'Image & G (1).Left'Image
+                    & G (1).Right'Image & G (2).Left'Image & G (2).Right'Image & Batch.Width'Image);
+         end;
+         --  A box around the holding region alone: not over the next region.
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><div style='margin:0;background:lime'>"
+           & "<div style='margin:0;flow-from:a;" & Bounded & "'></div></div><p style='margin:0'>between</p>"
+           & Other & "<div style='flow-into:a'><p style='margin:0'>one</p><p style='margin:0'>two</p>"
+           & "<p style='margin:0'>three</p></div></body></html>"));
+         Open (S, File, Font, 300, 600);
+         Draw (S'Access, V, Font, Batch);
+         Assert (Greens'Length = 1 and then Greens (1).Bottom - Greens (1).Top < 2.5 * L + 1.0,
+                 "a box around the holding region" & Greens'Length'Image);
+      end;
+      --  A flow going on in a region on the next page: the page's text after
+      --  the holding region, after those rows in the flow, is still drawn.
+      declare
+         function Glyphs (Between : String) return Natural is
+         begin
+            Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+              "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>"
+              & "<div style='margin:0;flow-from:a;height:" & Integer'Image (Integer (1.5 * L)) & "px'></div>"
+              & "<p style='margin:0'>" & Between & "</p><p style='margin:0'>x</p><p style='margin:0'>x</p>"
+              & "<p style='margin:0'>x</p><div style='margin:0;flow-from:a'></div>"
+              & "<div style='flow-into:a'><p style='margin:0'>one</p><p style='margin:0'>two</p>"
+              & "<p style='margin:0'>three</p></div></body></html>"));
+            Open (S, File, Font, 300, Positive (Float'Floor (4.5 * L)));
+            S.Page := 1;
+            Draw (S'Access, V, Font, Batch);
+            return Batch.Glyph_Vertex_Count;
+         end Glyphs;
+         Short : constant Natural := Glyphs ("b");
+      begin
+         Assert (Row (1).Page = 1 and then Row (2).Page = 2 and then Row (4).Page = 1,
+                 "a flow on the next page" & Row (2).Page'Image & Row (4).Page'Image);
+         Assert (Glyphs ("bbbb") > Short, "the page's text after it drawn" & Short'Image);
+      end;
       for Break_Style of Region_Breaks loop
          Fixtures.Write (File, Fixtures.Build (Chapter_XML => Page_Of
            ("height:" & Integer'Image (Integer (10.0 * L)) & "px", "", To_String (Break_Style), "")));
@@ -1271,6 +1375,52 @@ begin
                                                                      Paragraphs (4))));
       Open (S, File, Font, 300, 600);
       Assert ((for all R in 1 .. 4 => Row (R).X = 0.0), "column-fill: auto fills the first column");
+      --  A box with a background going on in the next column is drawn in
+      --  each, as two slices; the columns' own box once, across them.
+      declare
+         function Rectangles (Box_Style, Inner_Style : String; Count : Positive) return Natural is
+         begin
+            Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+              ("column-count:" & Ada.Strings.Fixed.Trim (Count'Image, Ada.Strings.Both) & ";column-gap:20px"
+               & Box_Style, "<div style='margin:0" & Inner_Style & "'>" & Paragraphs (6) & "</div>")));
+            Open (S, File, Font, 300, 600);
+            Draw (S'Access, V, Font, Batch);
+            return Batch.Rectangle_Vertex_Count;
+         end Rectangles;
+         One : constant Integer := Rectangles ("", ";background:#0f0", 1) - Rectangles ("", "", 1);
+         Two : constant Integer := Rectangles ("", ";background:#0f0", 2) - Rectangles ("", "", 2);
+         Around : constant Integer := Rectangles (";background:#0f0", "", 2) - Rectangles ("", "", 2);
+         Bordered : constant Integer :=
+           Rectangles ("", ";border:2px solid", 2) - Rectangles ("", "", 2);
+         Bordered_One : constant Integer :=
+           Rectangles ("", ";border:2px solid", 1) - Rectangles ("", "", 1);
+      begin
+         Assert (One > 0 and then Two = 2 * One and then Around = One,
+                 "a box's background in each column" & One'Image & Two'Image & Around'Image);
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+           ("column-count:2;column-gap:20px", "<div style='margin:0;background:lime'>" & Paragraphs (6) & "</div>")));
+         Open (S, File, Font, 300, 600);
+         Draw (S'Access, V, Font, Batch);
+         declare
+            G : constant Extents := Greens;
+         begin
+            Assert (G'Length = 2 and then abs (G (2).Left - G (1).Left - 160.0) < 0.5
+                    and then abs ((G (2).Right - G (2).Left) - (G (1).Right - G (1).Left)) < 0.5
+                    and then abs (G (2).Top - G (1).Top) < 0.5,
+                    "its slices side by side" & G'Length'Image);
+         end;
+         --  Filled, not balanced, over two pages: two slices on the first.
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns
+           ("column-count:2;column-gap:20px;column-fill:auto",
+            "<div style='margin:0;background:lime'>" & Paragraphs (10) & "</div>")));
+         Open (S, File, Font, 300, Positive (3.5 * Row (1).Height));
+         S.Page := 1;
+         Draw (S'Access, V, Font, Batch);
+         Assert (Greens'Length = 2, "in each filled column" & Greens'Length'Image);
+         --  Its top in the first, its bottom in the last, its sides in both.
+         Assert (Bordered_One > 0 and then Bordered = Bordered_One * 6 / 4,
+                 "its borders over two columns" & Bordered_One'Image & Bordered'Image);
+      end;
       --  Floats in columns: placed in their column, beside its text only;
       --  cleared there; the box's content ends below them.
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;padding-left:10px",

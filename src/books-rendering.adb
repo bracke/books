@@ -479,98 +479,142 @@ package body Books.Rendering is
             end if;
          end Decorate;
 
-         --  The first row on page Number, or past the last row.
+         --  The first row on page Number, or past the last row. Rows are in
+         --  the text's order, not always the pages': a named flow goes on in
+         --  regions on later pages.
          function First_On_Page return Positive is
-            Low : Positive := 1;
-            High : Natural := Flow.Rows.Last_Index;
          begin
-            while Low <= High loop
-               declare
-                  Middle : constant Positive := (Low + High) / 2;
-               begin
-                  if Flow.Rows (Middle).Page < Number then
-                     Low := Middle + 1;
-                  else
-                     High := Middle - 1;
-                  end if;
-               end;
+            for I in 1 .. Flow.Rows.Last_Index loop
+               if Flow.Rows (I).Page = Number then
+                  return I;
+               end if;
             end loop;
-            return Low;
+            return Flow.Rows.Last_Index + 1;
          end First_On_Page;
 
          --  Each block box with a background or border, outermost first, as
-         --  the slice of it on this page, clipped to the page.
+         --  the slices of it on this page, clipped to the page: one in each
+         --  column or region its rows are in, where it was opened in one and
+         --  goes on in another; one around columns or a holding region spans
+         --  them, without the regions its flow went on in.
          procedure Boxes (Layer : Integer) is
             Start : constant Positive := First_On_Page;
+            function Fragment_Of (F : Natural) return Layout.Area is
+              (if F in 1 .. Flow.Fragments.Last_Index then Flow.Fragments (F) else (others => <>));
          begin
-            if Start > Flow.Rows.Last_Index or else Flow.Rows (Start).Page /= Number then
+            if Start > Flow.Rows.Last_Index then
                return;
             end if;
             for D of Flow.Decorations loop
-               if Stack (D.Node) = Layer and then D.Last_Row >= D.First_Row and then D.Last_Row >= Start
-                 and then Flow.Rows (D.First_Row).Page <= Number
-               then
+               if Stack (D.Node) = Layer and then D.Last_Row >= D.First_Row and then D.Last_Row >= Start then
                   declare
                      Style : Styles.Computed renames Doc.Info (D.Node).Style;
-                     Lo : constant Positive := Positive'Max (D.First_Row, Start);
-                     Hi : Positive := D.Last_Row;
                      Edge_Top : constant Natural := Natural (Style.Border.Top);
                      Edge_Right : constant Natural := Natural (Style.Border.Right);
                      Edge_Bottom : constant Natural := Natural (Style.Border.Bottom);
                      Edge_Left : constant Natural := Natural (Style.Border.Left);
-                  begin
-                     while Hi > Lo and then Flow.Rows (Hi).Page > Number loop
-                        Hi := Hi - 1;
-                     end loop;
-                     if Flow.Rows (Lo).Page = Number and then Flow.Rows (Hi).Page = Number then
-                        declare
-                           --  A part continued from the page before starts at
-                           --  the page's top, and one continued on the next
-                           --  ends at the page's bottom, less what cloned boxes
-                           --  around it repeat there.
-                           Starts : constant Boolean := Lo = D.First_Row;
-                           Ends : constant Boolean := Hi = D.Last_Row;
-                           Page_Height : constant Float := Float (Height (V));
-                           Y0 : constant Integer := Base + Integer
-                             (if Starts then Float'Max (0.0, Flow.Rows (Lo).Y - D.Above)
-                              else Float'Min (D.Edge_Top, Flow.Rows (Lo).Y));
-                           Y1 : constant Integer := Base + Integer
-                             (if Ends then Float'Min (Page_Height, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + D.Below)
-                              else Float'Max (Page_Height - D.Edge_Bottom, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height));
-                           A : constant Integer := Integer'Max (Y0, Top (V));
-                           B : constant Integer := Integer'Min (Y1, Top (V) + Height (V));
-                           X : constant Integer := L + Integer (D.X);
-                           W : constant Integer := Integer'Min (L + Slot - X, Integer (D.Width));
-                        begin
-                           if B > A and then W > 0 then
-                              if Length (Style.Background) > 0 then
-                                 declare
-                                    Paper : constant Render_Color :=
-                                      Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
-                                 begin
-                                    if Paper /= Main_Color then
-                                       Fill (X, A, W, B - A, Paper);
-                                    end if;
-                                 end;
+                     Own : constant Layout.Area := Fragment_Of (D.Fragment);
+                     Page_Height : constant Float := Float (Height (V));
+                     --  The fragment a row of the box is drawn in: the box's own,
+                     --  or a sibling it went on in; -1 for a region a flow
+                     --  went on in from inside the box.
+                     function Drawn_In (F : Natural) return Integer is
+                       (if F = D.Fragment then D.Fragment
+                        elsif F /= 0 and then Fragment_Of (F).Parent = D.Fragment then
+                          (if Fragment_Of (F).Jumped then -1 else D.Fragment)
+                        elsif D.Fragment /= 0 and then F /= 0 and then Fragment_Of (F).Parent = Own.Parent then F
+                        else D.Fragment);
+                     function In_Box (I : Positive) return Boolean is (Drawn_In (Flow.Rows (I).Fragment) >= 0);
+                     First_In, Last_In : Natural := 0;
+                     Slices : Natural := 0;
+
+                     procedure Slice (Lo, Hi : Positive; In_Fragment : Natural; More_Here : Boolean) is
+                        Area_Of : constant Layout.Area := Fragment_Of (In_Fragment);
+                        Starts : constant Boolean := Lo = First_In;
+                        Ends : constant Boolean := Hi = Last_In;
+                        --  A part continued from the page before starts at the
+                        --  page's top, and one continued on the next ends at its
+                        --  bottom, less what cloned boxes around it repeat there;
+                        --  one in another column or region, at its rows.
+                        From_Page : constant Boolean := not Starts and then Slices = 1;
+                        To_Page : constant Boolean := not Ends and then not More_Here;
+                        Y0 : constant Integer := Base + Integer
+                          (if Starts then Float'Max (0.0, Flow.Rows (Lo).Y - D.Above)
+                           elsif From_Page then Float'Min (D.Edge_Top, Flow.Rows (Lo).Y)
+                           else Flow.Rows (Lo).Y);
+                        Y1 : constant Integer := Base + Integer
+                          (if Ends then Float'Min (Page_Height, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height + D.Below)
+                           elsif To_Page then
+                             Float'Max (Page_Height - D.Edge_Bottom, Flow.Rows (Hi).Y + Flow.Rows (Hi).Height)
+                           else Flow.Rows (Hi).Y + Flow.Rows (Hi).Height);
+                        A : constant Integer := Integer'Max (Y0, Top (V));
+                        B : constant Integer := Integer'Min (Y1, Top (V) + Height (V));
+                        X : constant Integer := L + Integer
+                          (if In_Fragment = D.Fragment then D.X else Area_Of.X + (D.X - Own.X));
+                        W : constant Integer := Integer'Min
+                          (L + Slot - X, Integer (if In_Fragment = D.Fragment then D.Width
+                                                  else Float'Max (0.0, D.Width - (Own.Width - Area_Of.Width))));
+                     begin
+                        if B > A and then W > 0 then
+                           if Length (Style.Background) > 0 then
+                              declare
+                                 Paper : constant Render_Color :=
+                                   Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
+                              begin
+                                 if Paper /= Main_Color then
+                                    Fill (X, A, W, B - A, Paper);
+                                 end if;
+                              end;
+                           end if;
+                           if W > Edge_Left + Edge_Right then
+                              if Edge_Left > 0 then
+                                 Stroke (X, A, Edge_Left, B - A, Style, Styles.Left);
                               end if;
-                              if W > Edge_Left + Edge_Right then
-                                 if Edge_Left > 0 then
-                                    Stroke (X, A, Edge_Left, B - A, Style, Styles.Left);
-                                 end if;
-                                 if Edge_Right > 0 then
-                                    Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style, Styles.Right);
-                                 end if;
-                                 --  The top on the box's first page, the bottom on its
-                                 --  last; both on every page when it is cloned.
-                                 if Edge_Top > 0 and then (Starts or else Style.Clone) and then A = Y0 then
-                                    Stroke (X, A, W, Edge_Top, Style, Styles.Top);
-                                 end if;
-                                 if Edge_Bottom > 0 and then (Ends or else Style.Clone) and then B = Y1 then
-                                    Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style, Styles.Bottom);
-                                 end if;
+                              if Edge_Right > 0 then
+                                 Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Style, Styles.Right);
+                              end if;
+                              --  The top where the box starts, the bottom where it
+                              --  ends; both on every slice when it is cloned.
+                              if Edge_Top > 0 and then (Starts or else Style.Clone) and then A = Y0 then
+                                 Stroke (X, A, W, Edge_Top, Style, Styles.Top);
+                              end if;
+                              if Edge_Bottom > 0 and then (Ends or else Style.Clone) and then B = Y1 then
+                                 Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Style, Styles.Bottom);
                               end if;
                            end if;
-                        end;
+                        end if;
+                     end Slice;
+
+                     Lo, Hi : Natural := 0;
+                     Current : Integer := -1;
+                  begin
+                     for I in D.First_Row .. D.Last_Row loop
+                        if In_Box (I) then
+                           if First_In = 0 then
+                              First_In := I;
+                           end if;
+                           Last_In := I;
+                        end if;
+                     end loop;
+                     if First_In /= 0 then
+                        for I in Positive'Max (First_In, Start) .. Last_In loop
+                           if Flow.Rows (I).Page = Number and then In_Box (I) then
+                              if Lo /= 0 and then Drawn_In (Flow.Rows (I).Fragment) /= Current then
+                                 Slices := Slices + 1;
+                                 Slice (Lo, Hi, Natural (Current), More_Here => True);
+                                 Lo := 0;
+                              end if;
+                              if Lo = 0 then
+                                 Lo := I;
+                                 Current := Drawn_In (Flow.Rows (I).Fragment);
+                              end if;
+                              Hi := I;
+                           end if;
+                        end loop;
+                        if Lo /= 0 then
+                           Slices := Slices + 1;
+                           Slice (Lo, Hi, Natural (Current), More_Here => False);
+                        end if;
                      end if;
                   end;
                end if;
@@ -592,7 +636,6 @@ package body Books.Rendering is
                end if;
             end loop;
             for Row of Flow.Rows loop
-               exit when Row.Page > Number;
                if Row.Page = Number and then Row_Stack (Row) = Layer
               and then Base + Integer (Row.Y + Row.Height) > Top (V)
                  and then Base + Integer (Row.Y) < Top (V) + Height (V)
@@ -712,7 +755,6 @@ package body Books.Rendering is
             end if;
          end loop;
          for Row of Flow.Rows loop
-            exit when Row.Page > Number;
             if Row.Page = Number then
                Add (Row_Stack (Row));
             end if;

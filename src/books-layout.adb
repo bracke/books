@@ -367,6 +367,15 @@ package body Books.Layout is
       function In_Column return Boolean is (Multi_Root /= 0 and then Abs_Level = Multi_Abs_Level);
       function Column_Base return Float is (Multi_X + Float (Multi_Col - 1) * Multi_Step);
       New_Column : Boolean := False;
+      --  The fragment (Flow.Fragments) rows and boxes are laid out in: a
+      --  column, a region or the page (0); the one the columns, and the
+      --  holding region, are in.
+      Current_Fragment, Multi_Outer_Fragment, Region_Outer_Fragment : Natural := 0;
+      function New_Fragment (X, Width : Float; Parent : Natural; Jumped : Boolean := False) return Natural is
+      begin
+         Result.Fragments.Append (Area'(X, Width, Parent, Jumped));
+         return Result.Fragments.Last_Index;
+      end New_Fragment;
       package Float_Vectors is new Ada.Containers.Vectors (Positive, Float);
       package Row_Vectors is new Ada.Containers.Vectors (Positive, Positive);
       --  Rows a column break (break-before or -after: column) starts a column
@@ -711,6 +720,7 @@ package body Books.Layout is
          Bottom : Float := Multi_Top;
          Low, High, Used, Y : Float := 0.0;
          Column : Positive := 1;
+         Column_Fragments : array (1 .. 64) of Natural := [others => 0];
          function Forced (K : Positive) return Boolean is (Forced_Rows.Contains (Index_Of (K)));
          function Columns_For (Limit : Float) return Positive is
             Count : Positive := 1;
@@ -771,6 +781,7 @@ package body Books.Layout is
          end loop;
          Column := 1;
          Bottom := Multi_Top;
+         Column_Fragments := [others => 0];
          for K in 1 .. Heights.Last_Index loop
             declare
                Row : Line renames Result.Rows (Index_Of (K));
@@ -788,6 +799,11 @@ package body Books.Layout is
                Row.X := Row.X + Move;
                Row.Baseline := Y + (Row.Baseline - Row.Y);
                Row.Y := Y;
+               if Column_Fragments (Column) = 0 then
+                  Column_Fragments (Column) := New_Fragment
+                    (Multi_X + Float (Column - 1) * Multi_Step, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
+               end if;
+               Row.Fragment := Column_Fragments (Column);
                Bottom := Float'Max (Bottom, Y + Heights (K));
             end;
          end loop;
@@ -799,6 +815,9 @@ package body Books.Layout is
                exit when D.First_Row < First;
                if D.First_Row - First + 1 <= Row_Moves.Last_Index then
                   D.X := D.X + Row_Moves (D.First_Row - First + 1);
+                  if D.Fragment /= 0 and then D.Fragment /= Multi_Outer_Fragment then
+                     D.Fragment := Result.Rows (D.First_Row).Fragment;
+                  end if;
                end if;
             end;
          end loop;
@@ -842,6 +861,7 @@ package body Books.Layout is
                   Region_Top := F.Y;
                   Column_X := F.X;
                   W := F.Width;
+                  Current_Fragment := New_Fragment (F.X, F.Width, Region_Outer_Fragment, Jumped => True);
                   Region_Bounded := F.Height > 0.0 and then Next /= 0 and then Places.Contains (Next);
                   Region_Bottom := (if Region_Bounded then F.Y + F.Height else 0.0);
                end;
@@ -857,6 +877,7 @@ package body Books.Layout is
             return;
          elsif Multi_Root /= 0 and then not Whole and then Multi_Col < Multi_Count then
             Multi_Col := Multi_Col + 1;
+            Current_Fragment := New_Fragment (Column_Base, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
             Column_X := Column_Base + Shift;
             if Float_Root /= 0 then
                Float_X := Float_X + Column_Base - Old_Base;
@@ -870,6 +891,7 @@ package body Books.Layout is
             Top := Restart;
             if Multi_Root /= 0 then
                Multi_Col := 1;
+               Current_Fragment := New_Fragment (Multi_X, Multi_Step - Multi_Gap, Multi_Outer_Fragment);
                Column_X := Multi_X + Shift;
                if Float_Root /= 0 then
                   Float_X := Float_X + Multi_X - Old_Base;
@@ -925,6 +947,8 @@ package body Books.Layout is
          Column_X := Multi_X;
          Column_Stop := A;
          Previous_First := 0;
+         Multi_Outer_Fragment := Current_Fragment;
+         Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
       end Start_Multi;
 
       --  The columns end: balanced on their last page, the box's content
@@ -952,6 +976,7 @@ package body Books.Layout is
          Column_X := Saved_X;
          Column_Stop := 0;
          Multi_Root := 0;
+         Current_Fragment := Multi_Outer_Fragment;
          Top := Bottom;
          Previous_First := 0;
       end End_Multi;
@@ -968,6 +993,7 @@ package body Books.Layout is
          Paused_Root := Multi_Root;
          Span_Node := A;
          Multi_Root := 0;
+         Current_Fragment := Multi_Outer_Fragment;
          W := Float (Multi_Count) * Multi_Step - Multi_Gap;
          Column_X := Multi_X;
          Previous_First := 0;
@@ -988,6 +1014,7 @@ package body Books.Layout is
          W := Multi_Step - Multi_Gap;
          Column_X := Multi_X;
          Previous_First := 0;
+         Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
       end Resume_Columns;
 
       --  A region holding its flow's content lays it out in its content box,
@@ -1021,6 +1048,8 @@ package body Books.Layout is
          Column_X := Column_X + Left;
          W := Float'Max (1.0, W - Left - Right);
          Column_Stop := A;
+         Region_Outer_Fragment := Current_Fragment;
+         Current_Fragment := New_Fragment (Column_X, W, Region_Outer_Fragment);
          Region_Top := Top;
          Region_Home_Top := Top;
          Region_Home_Page := Result.Pages;
@@ -1052,6 +1081,7 @@ package body Books.Layout is
          W := Region_Saved_W;
          Column_X := Region_Saved_X;
          Column_Stop := Region_Saved_Stop;
+         Current_Fragment := Region_Outer_Fragment;
          Region_Root := 0;
          Region_At := 0;
          Region_Bottom := 0.0;
@@ -1408,7 +1438,7 @@ package body Books.Layout is
                      Result.Decorations.Append
                        (Box'(A, Result.Rows.Last_Index + 1, 0, Column_X + Inset (A, True),
                              Float'Max (0.0, W - Inset (A, True) - Inset (A, False)), 0.0, 0.0,
-                             Clone_Edge (Open_Count - 1, False), Clone_Edge (Open_Count - 1, True)));
+                             Clone_Edge (Open_Count - 1, False), Clone_Edge (Open_Count - 1, True), Current_Fragment));
                      Open (Open_Count).Index := Result.Decorations.Last_Index;
                   end if;
                   if S.Padding.Top + S.Border.Top > 0.0 then
@@ -1439,7 +1469,7 @@ package body Books.Layout is
          procedure Space (Height_Here : Float) is
          begin
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), 1, 0, Result.Pages, Column_X + Left,
-                                      Top, Top, Float'Max (0.0, Height_Here), Width_Of));
+                                      Top, Top, Float'Max (0.0, Height_Here), Width_Of, Current_Fragment));
          end Space;
       begin
          Previous_First := 0;
@@ -2373,7 +2403,7 @@ package body Books.Layout is
             Ascent, Descent, Leading : Float := 0.0;
             Row : Line := (First => Offset, Limit => Limit + Boolean'Pos (Final and then LF),
                            Start_Glyph => Result.Items.Last_Index + 1, End_Glyph => 0,
-                           Page => Result.Pages, others => 0.0);
+                           Page => Result.Pages, Fragment => 0, others => 0.0);
             X : constant Float :=
               Item.Margin.Left + Item.Padding.Left + Line_Left + (if A = 1 then Item.Indent else 0.0);
             Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right - Line_Right;
@@ -2597,6 +2627,7 @@ package body Books.Layout is
             Row.Page := Result.Pages;
             Row.Y := Top;
             Row.Baseline := Top + Ascent + (Row.Height - Ascent - Descent) / 2.0;
+            Row.Fragment := Current_Fragment;
             Top := Top + Row.Height;
             Result.Rows.Append (Row);
          end Write_Line;
@@ -2811,7 +2842,7 @@ package body Books.Layout is
               (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
             Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages, X, Top, Top, DY,
-                                      DX));
+                                      DX, Current_Fragment));
             Top := Top + DY;
          end;
          while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
@@ -2860,7 +2891,8 @@ package body Books.Layout is
                if Top > Fresh and then Top + 20.0 > Page_End then
                   Break_Page;
                end if;
-               Result.Rows.Append (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0));
+               Result.Rows.Append
+                 (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0, Current_Fragment));
                Top := Top + 20.0;
             end if;
             Start := I + 1;
@@ -2884,7 +2916,8 @@ package body Books.Layout is
          Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
          Limits.Size (Result.Rows.Capacity) * (Line'Size / 8) +
          Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8) +
-         Limits.Size (Result.Rules.Capacity) * (Rule'Size / 8))
+         Limits.Size (Result.Rules.Capacity) * (Rule'Size / 8) +
+         Limits.Size (Result.Fragments.Capacity) * (Area'Size / 8))
       then
          raise Overflow;
       end if;
@@ -2966,6 +2999,9 @@ package body Books.Layout is
             R.X := R.X + DX;
             R.Y := R.Y + DY;
             R.Baseline := R.Baseline + DY;
+         end loop;
+         for F of Result.Fragments loop
+            F.X := F.X + DX;
          end loop;
          Result.Pages := 1;
       end;
