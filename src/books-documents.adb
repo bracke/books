@@ -675,7 +675,8 @@ package body Books.Documents is
             end if;
             if N.Table_Node /= 0 then
                N.Style.Floating := Styles.No_Float;
-               if not ((N.Kind in Table | Row and then N.Style.Position = Styles.Relative_Position)
+               if not ((N.Style.Position = Styles.Relative_Position
+                        and then (N.Kind in Table | Row | Cell or else N.Style.Display = Inline_Box))
                        or else (N.Kind = Table and then N.Style.Position = Styles.Absolute_Position))
                then
                   N.Style.Position := Styles.Static_Position;

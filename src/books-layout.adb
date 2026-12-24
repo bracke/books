@@ -427,6 +427,10 @@ package body Books.Layout is
       end record;
       Multi_Outer : array (1 .. 4) of Multi_State;
       Multi_Depth : Natural := 0;
+      --  A column-span: all box in columns inside columns: the inner columns
+      --  it pauses, kept while it is laid out in the outer ones.
+      Paused_Inner : Multi_State;
+      Paused_Nested : Boolean := False;
       Outer_Cap : Float := 0.0;
 
       --  CSS Regions (Start_Region). The region laying its flow's content
@@ -1413,17 +1417,34 @@ package body Books.Layout is
          Top := Bottom;
          Paused_Root := Multi_Root;
          Span_Node := A;
-         Multi_Root := 0;
          Current_Fragment := Multi_Outer_Fragment;
          W := Float (Multi_Count) * Multi_Step - Multi_Gap;
          Column_X := Multi_X;
          Previous_First := 0;
+         Paused_Nested := Multi_Depth > 0;
+         if Paused_Nested then
+            --  In the outer columns, across the inner ones' box: it breaks
+            --  as they do, and the inner ones start again below it there.
+            Paused_Inner := Current_Multi;
+            Pop_Multi;
+         else
+            Multi_Root := 0;
+         end if;
       end Pause_Columns;
 
       --  The columns start again below the spanning box.
       procedure Resume_Columns is
       begin
          Flush;
+         if Paused_Nested then
+            --  Where the spanning box left the text in the outer columns.
+            Push_Multi;
+            Set_Multi (Paused_Inner);
+            Multi_X := Column_X;
+            Saved_X := Column_X - Multi_Left_Edge;
+            Multi_Outer_Fragment := Current_Fragment;
+            Paused_Nested := False;
+         end if;
          Multi_Root := Paused_Root;
          Paused_Root := 0;
          Span_Node := 0;
@@ -1859,7 +1880,9 @@ package body Books.Layout is
                S : Computed renames Doc.Info (A).Style;
             begin
                if not Is_Open (A) and then Doc.Info (A).First + 2 >= Start and then Open_Count < Max_Depth then
-                  if S.Span_All and then Multi_Root /= 0 and then Multi_Depth = 0 then
+                  if S.Span_All and then Multi_Root /= 0 and then Paused_Root = 0 and then In_Column
+                    and then Float_Root = Multi_Float
+                  then
                      Pause_Columns (A);
                   end if;
                   if S.Clearing /= No_Clear and then Float_Root = 0 then
@@ -2880,6 +2903,48 @@ package body Books.Layout is
             end if;
          end Balance;
 
+         --  Inline boxes, and the cells of a table's row, with position:
+         --  relative: their glyphs drawn moved by its offsets (those of the
+         --  boxes around them too, up to the block), the line laid out as if
+         --  they were not. Block boxes are moved by Shift_Relative.
+         procedure Shift_Inline (First, Last : Positive) is
+            Last_Node : Natural := 0;
+            DX, DY : Float := 0.0;
+         begin
+            for G in First .. Last loop
+               declare
+                  Item_G : Glyph renames Result.Items.Reference (G);
+               begin
+                  if Item_G.Node /= Last_Node then
+                     Last_Node := Item_G.Node;
+                     DX := 0.0;
+                     DY := 0.0;
+                     declare
+                        P : Natural := Item_G.Node;
+                        Depth : Natural := 0;
+                     begin
+                        while P /= 0 and then P /= Block and then Depth < 64 loop
+                           declare
+                              S : Computed renames Doc.Info (P).Style;
+                           begin
+                              if S.Position = Relative_Position then
+                                 DX := DX + (if S.Placed (Left) then S.Offset.Left
+                                             elsif S.Placed (Right) then -S.Offset.Right else 0.0);
+                                 DY := DY + (if S.Placed (Styles.Top) then S.Offset.Top
+                                             elsif S.Placed (Bottom) then -S.Offset.Bottom else 0.0);
+                              end if;
+                           end;
+                           P := Doc.Tree (P).Parent;
+                           Depth := Depth + 1;
+                        end loop;
+                     end;
+                  end if;
+                  Item_G.X := Item_G.X + DX;
+                  Item_G.Rise := Item_G.Rise - DY;
+               end;
+            end loop;
+         end Shift_Inline;
+
          procedure Write_Line (A, B : Positive; Final : Boolean) is
             Offset : constant Natural := Points (A).First;
             Limit : constant Natural := Points (B).Limit;
@@ -3087,6 +3152,7 @@ package body Books.Layout is
                end loop;
             end if;
             Row.End_Glyph := Result.Items.Last_Index;
+            Shift_Inline (Row.Start_Glyph, Row.End_Glyph);
             Row.Height := Float'Max (1.0, Float'Max (Leading, Ascent + Descent));
             Row.Width := Cursor;
             Row.X := X;

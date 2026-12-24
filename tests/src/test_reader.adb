@@ -1886,6 +1886,56 @@ begin
               and then Near (Row (6).X, 160.0) and then Near (Row (6).Y, Row (2).Y)
               and then (for all R of S.Flow.Rows => R.Page = 1),
               "inner columns on in the outer next column" & Dump_Rows);
+      --  column-span: all in inner columns spans them, in its outer column,
+      --  and they start again below it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;column-fill:auto",
+        "<div style='margin:0;column-count:2;column-gap:20px'>" & Paragraphs (2)
+        & "<h2 style='margin:0;column-span:all'>head</h2>" & Paragraphs (2) & "</div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Row (1).X = 0.0 and then Near (Row (2).X, 80.0)
+              and then Near (Row (2).Y, Row (1).Y) and then Row (3).X = 0.0
+              and then Row (3).Y >= Row (1).Y + Row (1).Height - 0.01
+              and then Row (4).X = 0.0 and then Row (4).Y >= Row (3).Y + Row (3).Height - 0.01
+              and then Near (Row (5).X, 80.0) and then Near (Row (5).Y, Row (4).Y),
+              "column-span: all in inner columns" & Dump_Rows);
+      --  It breaks as the outer columns do, the inner ones again after it
+      --  in the outer next column.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px;column-fill:auto",
+        "<div style='margin:0;column-count:2;column-gap:20px'>" & Paragraphs (2)
+        & "<div style='margin:0;column-span:all'>" & Paragraphs (3) & "</div>" & Paragraphs (2) & "</div>"
+        & Paragraphs (1))));
+      Open (S, File, Font, 300, Positive (3.5 * Row (1).Height));
+      Assert (S.Flow.Rows.Last_Index = 8 and then Row (1).X = 0.0 and then Near (Row (2).X, 80.0)
+              and then Row (3).X = 0.0 and then Near (Row (3).Y, Row (1).Y + Row (1).Height)
+              and then Row (4).X = 0.0 and then Near (Row (5).X, 160.0) and then Near (Row (5).Y, Row (1).Y)
+              and then Near (Row (6).X, 160.0) and then Near (Row (7).X, 240.0) and then Near (Row (7).Y, Row (6).Y)
+              and then Row (6).Y >= Row (5).Y + Row (5).Height - 0.01
+              and then Near (Row (8).X, 160.0) and then Row (8).Y >= Row (6).Y + Row (6).Height - 0.01
+              and then S.Flow.Fragments (Row (6).Fragment).Parent = Row (5).Fragment
+              and then S.Flow.Fragments (Row (7).Fragment).Parent = Row (5).Fragment
+              and then (for all R of S.Flow.Rows => R.Page = 1),
+              "column-span: all in inner columns, over an outer column break" & Dump_Rows);
+      --  The outer columns are balanced by height around it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        "<div style='margin:0;column-count:2;column-gap:20px'>" & Paragraphs (2)
+        & "<h2 style='margin:0;column-span:all'>head</h2>" & Paragraphs (2) & "</div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Near (Row (3).X, 160.0) and then Near (Row (3).Y, Row (1).Y)
+              and then Near (Row (4).X, 160.0) and then Near (Row (5).X, 240.0),
+              "column-span: all in inner columns, the outer ones balanced" & Dump_Rows);
+      --  Not in a float, nor an absolutely positioned box, in the columns.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        Paragraphs (2) & "<div style='margin:0;float:left;width:50px'><p style='margin:0;column-span:all'>s</p>"
+        & "</div>" & Paragraphs (2))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then (for all R of S.Flow.Rows => R.Fragment /= 0),
+              "column-span: all in a float in columns" & Dump_Rows);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
+        Paragraphs (2) & "<div style='margin:0;position:absolute;top:0;left:0'><p style='margin:0;column-span:all'>"
+        & "s</p></div>" & Paragraphs (2))));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows.Last_Index = 5 and then Row (2).X = 0.0 and then Near (Row (4).X, 160.0),
+              "column-span: all in an absolutely positioned box in columns" & Dump_Rows);
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Columns ("column-count:2;column-gap:20px",
         Paragraphs (1) & Paragraphs (1, ";break-before:column") & Paragraphs (1))));
       Open (S, File, Font, 300, 600);
@@ -2042,6 +2092,60 @@ begin
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Table ("position:relative;left:30px", "", "")));
       Open (S, File, Font, 300, 600);
       Assert (Near (Row (2).X, Plain_X + 30.0) and then Row (4).X = 0.0, "a table moved relatively" & Dump_Rows);
+      --  A cell, and inline content, moved relatively: their glyphs drawn
+      --  moved, the row laid out as before.
+      declare
+         function Glyph_Of (Code : Character) return Books.Layout.Glyph is
+         begin
+            for G of S.Flow.Items loop
+               if G.Codepoint = Character'Pos (Code) then
+                  return G;
+               end if;
+            end loop;
+            return (Codepoint => 0, Node => 0, First => 0, Limit => 0, X => -1.0E6, Advance => 0.0,
+                    Glyph_Index => 0, others => <>);
+         end Glyph_Of;
+         function Cells (Cell_Style, Inside : String) return String is
+           ("<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><table style='margin:0'><tr><td>a</td>"
+            & "<td style='" & Cell_Style & "'>b" & Inside & "</td><td>c</td></tr></table></body></html>");
+         Plain_B, Plain_C, Plain_K : Books.Layout.Glyph;
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Cells ("", "<span>k</span>")));
+         Open (S, File, Font, 300, 600);
+         Plain_B := Glyph_Of ('b');
+         Plain_C := Glyph_Of ('c');
+         Plain_K := Glyph_Of ('k');
+         Assert (S.Flow.Rows.Last_Index = 1 and then Plain_B.Node /= 0, "a row of three cells" & Dump_Rows);
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Cells ("position:relative;left:6px;top:4px",
+                                                                      "<span>k</span>")));
+         Open (S, File, Font, 300, 600);
+         Assert (S.Flow.Rows.Last_Index = 1 and then Near (Glyph_Of ('b').X, Plain_B.X + 6.0)
+                 and then Near (Glyph_Of ('b').Rise, Plain_B.Rise - 4.0)
+                 and then Near (Glyph_Of ('k').X, Plain_K.X + 6.0) and then Near (Glyph_Of ('c').X, Plain_C.X)
+                 and then Near (Glyph_Of ('c').Rise, Plain_C.Rise) and then Near (Glyph_Of ('a').Rise, 0.0),
+                 "a cell moved relatively" & Glyph_Of ('b').X'Image & Plain_B.X'Image);
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML => Cells
+           ("position:relative;right:3px;bottom:2px", "<span style='position:relative;left:5px'>k</span>")));
+         Open (S, File, Font, 300, 600);
+         Assert (Near (Glyph_Of ('b').X, Plain_B.X - 3.0) and then Near (Glyph_Of ('b').Rise, Plain_B.Rise + 2.0)
+                 and then Near (Glyph_Of ('k').X, Plain_K.X + 2.0)
+                 and then Near (Glyph_Of ('k').Rise, Plain_K.Rise + 2.0),
+                 "right and bottom, and a span in the cell" & Glyph_Of ('k').X'Image & Plain_K.X'Image);
+         --  Outside tables too, and a block box is moved as a box.
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0'>a<span>b</span>c"
+           & "</p></body></html>"));
+         Open (S, File, Font, 300, 600);
+         Plain_B := Glyph_Of ('b');
+         Plain_C := Glyph_Of ('c');
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'><p style='margin:0;position:relative;"
+           & "left:9px'>a<span style='position:relative;left:5px;top:1px'>b</span>c</p></body></html>"));
+         Open (S, File, Font, 300, 600);
+         Assert (Near (Glyph_Of ('b').X, Plain_B.X + 5.0) and then Near (Glyph_Of ('b').Rise, Plain_B.Rise - 1.0)
+                 and then Near (Glyph_Of ('c').X, Plain_C.X) and then Near (Row (1).X, 9.0),
+                 "an inline box moved relatively" & Glyph_Of ('b').X'Image & Plain_B.X'Image);
+      end;
    end;
    --  A heading avoids a page break after it: at a page height where it
    --  would end a page with break-after:auto, it moves to the next page
