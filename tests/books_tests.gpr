@@ -8,6 +8,8 @@ project Books_Tests is
    for Exec_Dir use "bin";
    package Linker renames Books.Linker;
    package Compiler is
-      for Default_Switches ("Ada") use Books_Tests_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnata", "-gnatyM120");
+      --  -gnatX as Books and Guikit: an optimized build inlines their bodies here.
+      for Default_Switches ("Ada") use
+        Books_Tests_Config.Ada_Compiler_Switches & ("-gnat2022", "-gnata", "-gnatX", "-gnatyM120");
    end Compiler;
 end Books_Tests;

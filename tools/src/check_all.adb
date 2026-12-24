@@ -6,6 +6,13 @@ begin
    Run ("build Books", ".", Locate_Command ("alr"), Arguments ([Argument ("-n"), Argument ("build")]));
    Run ("build tests", "tests", Locate_Command ("alr"), Arguments ([Argument ("-n"), Argument ("build")]));
    Run ("AUnit", "tests", "./bin/books_tests", No_Arguments);
+   --  The tests again with every crate optimized, as a release is built,
+   --  then back to the development build.
+   Run ("build tests (release)", "tests", Locate_Command ("alr"),
+        Arguments ([Argument ("-n"), Argument ("build"), Argument ("--profiles=*=release")]));
+   Run ("AUnit (release)", "tests", "./bin/books_tests", No_Arguments);
+   Run ("build tests again", "tests", Locate_Command ("alr"),
+        Arguments ([Argument ("-n"), Argument ("build"), Argument ("--profiles=*=development")]));
    Run ("headless", ".", "./bin/books", Arguments ([Argument ("--headless-smoke")]));
    Run ("version", ".", "./bin/books", Arguments ([Argument ("--version")]));
    Run ("empty", ".", "./bin/books", Arguments ([Argument ("--headless-gui")]));

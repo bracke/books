@@ -5,8 +5,10 @@ GNAT Native 15.2.1 and AUnit 26. See the README for build commands.
 
 - `alr -n test` delegates to the child crate and runs books_tests. Inspect the Alire test
   log for AUnit totals. The explicit equivalent is `(cd tests && alr -n run books_tests)`.
-- `tools/bin/check_all` builds root and tests, runs AUnit, checks the diagnostic catalogue,
-  compares fixture bytes and exercises the package, frame and command paths.
+- `tools/bin/check_all` builds root and tests, runs AUnit, runs it again with every crate in
+  the release profile (as a release is built, so a fault only the optimizer shows is caught),
+  checks the diagnostic catalogue, compares fixture bytes and exercises the package, frame and
+  command paths.
 - `tools/bin/check_coverage` instruments all Books production units with gcov at -O0,
   resets prior Books counters, runs AUnit and CLI cases and enforces 9,000 basis points.
   It requires a gcno for each src body or standalone spec. It sums file records under src/
