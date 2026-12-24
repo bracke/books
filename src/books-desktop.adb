@@ -1,4 +1,5 @@
 with A11y.Hosts;
+with GNAT.Source_Info;
 with Glfw.Windows.Native;
 with Guikit.Accessibility.Session;
 with Ada.Command_Line;
@@ -18,6 +19,7 @@ with Books.Chooser;
 with Ada.Calendar;
 with Ada.Strings.Fixed;
 with Ada.Directories;
+with Ada.Text_IO;
 with I18N.Segmentation;
 with Books.Types;
 with Books.Layout;
@@ -518,8 +520,17 @@ package body Books.Desktop is
       --  A book's path, or its path and an EPUB CFI to open it at
       --  ("book.epub#epubcfi(/6/4!/4/2/1:3)"), unless a file has that name.
       procedure Add (Given : String; Allow_Duplicate : Boolean := False) is
+         --  A name the host cannot have (one with a colon, on Windows) names
+         --  no file.
+         function Is_File (Name : String) return Boolean is
+         begin
+            return Ada.Directories.Exists (Name);
+         exception
+            when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+               return False;
+         end Is_File;
          Mark : constant Natural := Ada.Strings.Fixed.Index (Given, "#epubcfi(", Ada.Strings.Backward);
-         Split : constant Boolean := Mark > Given'First and then not Ada.Directories.Exists (Given);
+         Split : constant Boolean := Mark > Given'First and then not Is_File (Given);
          Path : constant String := (if Split then Given (Given'First .. Mark - 1) else Given);
          At_CFI : constant String := (if Split then Given (Mark + 1 .. Given'Last) else "");
       begin
@@ -1434,6 +1445,13 @@ package body Books.Desktop is
             Enqueue (Win, (Click => True, X => X, Start_X => (if Start < 0.0 then X else Start),
                            Y => Y, Start_Y => Y, Framebuffer => True, others => <>));
          end Click;
+         --  A step that went wrong, named by its line for the log.
+         function Failed (Line : Positive) return Boolean is
+         begin
+            Ada.Text_IO.Put_Line (Ada.Text_IO.Standard_Error, "smoke step failed at books-desktop.adb:"
+                                  & Ada.Strings.Fixed.Trim (Line'Image, Ada.Strings.Left));
+            return False;
+         end Failed;
          procedure Drain is
          begin
             for I in 1 .. Win.Count loop
@@ -1451,10 +1469,13 @@ package body Books.Desktop is
          end Drain;
       begin
          Win := new Window;
-         Scratch := To_Unbounded_String (Hostkit.Fs.Create_Temporary_Directory ("books-check"));
+         --  As the chooser names folders (macOS's temporary folder ends with
+         --  a separator).
+         Scratch := To_Unbounded_String
+           (Ada.Directories.Full_Name (Hostkit.Fs.Create_Temporary_Directory ("books-check")));
          Persistent := Files.Acquire (Store, To_String (Scratch));
          if not Persistent then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Settings.Remember (V.Preferences, To_String (Original.Path));
          V.Input := Confirm_Web;
@@ -1466,25 +1487,25 @@ package body Books.Desktop is
          Character_Entered (Win, 'x');
          Drain;
          if V.Input /= Confirm_Web or else V.Buffer /= "https://example.org" then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
          Drain;
          if V.Input /= Reading then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          if Original.Pub.Spine.Last_Index = 1 then
             Press (K.G, True);
             Drain;
             if V.Input /= Page_Number then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Character_Entered (Win, 'x');
             Character_Entered (Win, '0');
             Press (K.Enter);
             Drain;
             if not V.Miss then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Press (K.Backspace);
             Character_Entered (Win, '1');
@@ -1502,7 +1523,7 @@ package body Books.Desktop is
          Press (K.Key_3, Alt => True);
          Drain;
          if V.Input /= Recents then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
          Press (K.F1);
@@ -1516,7 +1537,7 @@ package body Books.Desktop is
          Press (K.L, True);
          Drain;
          if V.Preferences.Locale /= German then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.L, True);
          Press (K.F1);
@@ -1527,32 +1548,32 @@ package body Books.Desktop is
          Press (K.F9);
          Drain;
          if not V.Info or else Sidebar (V) /= 300 then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Click (280.0, 130.0, 300.0);
          Press (K.Escape);
          Click (10.0, 10.0);
          Drain;
          if V.Input /= Opening or else V.Panel_Width /= 280 then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Ada.Directories.Create_Directory (To_String (Scratch) & "/sample");
          Chooser.Browse (V.Picker, To_String (Scratch) & "/sample");
          Press (K.Down);
          Drain;
          if V.Picker.Selected /= 1 or else V.Picker.Names (1) /= "../" then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Up);
          Click (40.0, 116.0);
          Drain;
          if V.Picker.Folder /= Scratch or else V.Picker.Names.Find_Index ("sample/") = 0 then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Character_Entered (Win, 's');
          Drain;
          if V.Buffer /= "s" or else V.Picker.Selected /= 0 then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
          Press (K.R, True);
@@ -1580,7 +1601,7 @@ package body Books.Desktop is
          if not V.Panel or else Active.Options.Base_Size /= Initial_Size + 2
            or else Active.Marks.Last_Index /= 1 or else Batch.Glyph_Vertex_Count = 0
          then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Tab);
          Press (K.Escape);
@@ -1645,7 +1666,7 @@ package body Books.Desktop is
                end loop;
             end loop Find;
             if GY < 0.0 then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Mouse_Position_Changed (Win, Glfw.Input.Mouse.Coordinate (GX), Glfw.Input.Mouse.Coordinate (GY));
             Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Pressed, (others => False));
@@ -1654,11 +1675,11 @@ package body Books.Desktop is
                                     Glfw.Input.Mouse.Coordinate (Top (V) + Height (V) + 4));
             Edge_Scroll (Now);
             if Win.Count /= 0 then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Edge_Scroll (Now + 0.31);
             if Win.Count /= 1 then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Drain;
             --  On a chapter with no text the selection is the part carried
@@ -1666,13 +1687,13 @@ package body Books.Desktop is
             if (Active.Selection_End <= Active.Selection_Start and then Active.Completed.Is_Empty)
               or else (More and then Active.Doc.Occurrence = Spine and then Active.Page = Page)
             then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             Mouse_Button_Changed (Win, Glfw.Input.Mouse.Left_Button, Glfw.Input.Released, (others => False));
             Drain;
             Edge_Scroll (Now + 10.0);
             if Win.Count /= 0 then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             <<Dragged>>
          end;
@@ -1681,7 +1702,7 @@ package body Books.Desktop is
          Press (K.F5);
          Drain;
          if not Active.Search_Settings.Match_Case or else Active.Search_Settings.Match_Accents then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.F4);
          Press (K.F5);
@@ -1690,7 +1711,7 @@ package body Books.Desktop is
          Press (K.Right, Shift => True);
          Drain;
          if V.Origin /= 0 or else V.Caret /= 4 then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Backspace);
          Character_Entered (Win, 'x');
@@ -1716,7 +1737,7 @@ package body Books.Desktop is
          Refresh (Win);
          Drain;
          if V.Panel or else V.Input /= Reading or else Active.Query /= "e" or else Active.Options.Publisher then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.M);
          Press (K.F2);
@@ -1724,7 +1745,7 @@ package body Books.Desktop is
          Press (K.Enter);
          Drain;
          if Active.Marks.First_Element.Note /= "x" then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Enter);
          Press (K.Escape);
@@ -1750,7 +1771,7 @@ package body Books.Desktop is
          Press (K.Enter);
          Drain;
          if Hostkit.Fs.Entry_Is_Absent (To_String (V.Buffer)) then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.O, True);
          Press (K.Escape);
@@ -1763,7 +1784,7 @@ package body Books.Desktop is
             Drain_Drops;
          end;
          if Active /= Original then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          declare
             Before    : constant Natural := V.Count;
@@ -1773,14 +1794,14 @@ package body Books.Desktop is
             Glfw.Open_Requests.Add (Requested);
             Drain_Drops;
             if V.Count /= Before + 1 or else To_String (Active.Path) /= Requested then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             while Active.Loading loop
                Pump (Wait => True);
             end loop;
             Close;
             if V.Count /= Before then
-               return False;
+               return Failed (GNAT.Source_Info.Line);
             end if;
             V.Current := Was;
          end;
@@ -1793,13 +1814,13 @@ package body Books.Desktop is
          end loop;
          if Active = Original or else Active.Status /= OK or else Active.Marks.Last_Index /= Original.Marks.Last_Index
          then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Render;
          Click (Float ((V.Count - 2) * Tab_Width (V) + 2), 70.0);
          Drain;
          if Active /= Original then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Click (Float ((V.Count - 1) * Tab_Width (V) + 2), 70.0);
          Drain;
@@ -1807,25 +1828,25 @@ package body Books.Desktop is
          Press (K.Enter);
          Drain;
          if not Original.Marks.Is_Empty or else V.Save_Failed then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Tab, True, True);
          Drain;
          if Active /= Original then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Active.Writable := False;
          Changed;
          Press (K.W, True);
          Drain;
          if V.Input /= Unsaved_Close or else not V.Save_Failed then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
          Press (K.Q, True);
          Drain;
          if V.Input /= Unsaved_Quit or else Quit then
-            return False;
+            return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
          Drain;
