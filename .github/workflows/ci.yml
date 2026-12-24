@@ -63,6 +63,11 @@ jobs:
       - name: Development checks (builds, AUnit, headless smokes, fixture)
         working-directory: books
         run: ./tools/bin/check_all
+      # Saving state on a really full filesystem: a small tmpfs, which only
+      # root may mount.
+      - name: Disk-full probe
+        working-directory: books
+        run: sudo ./tools/bin/check_disk_full
       - name: Line coverage (at least 90%)
         working-directory: books
         run: ./tools/bin/check_coverage

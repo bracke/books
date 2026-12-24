@@ -1,3 +1,5 @@
+with Ada.Text_IO;
+with Ada.Streams.Stream_IO;
 with Test_Media;
 with Test_Storage;
 with Test_Search;
@@ -213,6 +215,79 @@ begin
          Ada.Directories.Delete_File (Path);
          --  A leaked temporary file must fail this non-recursive removal.
          Ada.Directories.Delete_Directory (Dir);
+      end;
+   elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-disk-full" then
+      --  In a directory of a small filesystem of its own (tools/bin/check_disk_full
+      --  mounts one): saved state, the filesystem then filled, a replacement and a
+      --  new file refused with the old bytes kept and nothing left behind, and a
+      --  replacement saved again once there is room.
+      declare
+         package IO renames Ada.Streams.Stream_IO;
+         Dir : constant String := Ada.Command_Line.Argument (2);
+         Path : constant String := Dir & "/state";
+         Filler : constant String := Dir & "/filler";
+         File : IO.File_Type;
+         Full : Boolean := False;
+         procedure Fail (Why : String) is
+         begin
+            Ada.Text_IO.Put_Line ("FAIL disk-full: " & Why);
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end Fail;
+         function Entries return Natural is
+            Search : Ada.Directories.Search_Type;
+            Item : Ada.Directories.Directory_Entry_Type;
+            Count : Natural := 0;
+         begin
+            Ada.Directories.Start_Search (Search, Dir, "", [Ada.Directories.Ordinary_File => True, others => False]);
+            while Ada.Directories.More_Entries (Search) loop
+               Ada.Directories.Get_Next_Entry (Search, Item);
+               Count := Count + 1;
+            end loop;
+            Ada.Directories.End_Search (Search);
+            return Count;
+         end Entries;
+      begin
+         if not Books.Files.Write (Path, "old") then
+            Fail ("no first save");
+            return;
+         end if;
+         IO.Create (File, IO.Out_File, Filler);
+         for Chunk in reverse 0 .. 12 loop
+            loop
+               begin
+                  IO.Write (File, Ada.Streams.Stream_Element_Array'
+                    (1 .. Ada.Streams.Stream_Element_Offset (2 ** Chunk) => 0));
+                  IO.Flush (File);
+               exception
+                  when IO.Device_Error | IO.Use_Error =>
+                     Full := True;
+                     exit;
+               end;
+            end loop;
+         end loop;
+         begin
+            IO.Close (File);
+         exception
+            when IO.Device_Error | IO.Use_Error => null;
+         end;
+         if not Full then
+            Fail ("the filesystem never filled");
+         elsif Books.Files.Write (Path, String'(1 .. 100_000 => 'x'), Replace => True) then
+            Fail ("a replacement saved on a full filesystem");
+         elsif Books.Files.Read (Path) /= "old" then
+            Fail ("the old state lost");
+         elsif Books.Files.Write (Dir & "/new", String'(1 .. 100_000 => 'x')) then
+            Fail ("a new file saved on a full filesystem");
+         elsif Entries /= 2 then
+            Fail ("files left behind:" & Entries'Image);
+         else
+            Ada.Directories.Delete_File (Filler);
+            if not Books.Files.Write (Path, "new", Replace => True) or else Books.Files.Read (Path) /= "new" then
+               Fail ("no save once there was room");
+            else
+               Ada.Text_IO.Put_Line ("PASS disk-full");
+            end if;
+         end if;
       end;
    elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-writer" then
       declare

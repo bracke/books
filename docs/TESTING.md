@@ -177,6 +177,13 @@ files fail the probe. It returned 0 under the limit and 1 without the limit. The
 unlimited run is the negative control. This tests short writes, not a physical
 disk-full condition or power loss.
 
+A really full filesystem is tested by `tools/bin/check_disk_full`, which needs root to
+mount a 256 KiB tmpfs on a fresh directory (CI runs it with sudo; elsewhere it prints
+SKIP and exits 77). There `tests/bin/books_tests --probe-disk-full <dir>` saves state,
+fills the filesystem until writes fail, and requires a replacement and a new file to be
+refused with the old bytes kept and no temporary file left behind, then a replacement
+to save once the filler is removed. Power loss is not tested.
+
 The limit suite reserves the full capacity of each pool, copies the lease, checks
 that a one-byte additional request fails, releases the last owner and checks the
 total. The container suite replaces a publication with a named pipe and requires
