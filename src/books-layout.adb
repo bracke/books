@@ -250,13 +250,25 @@ package body Books.Layout is
    end record;
    package Frame_Maps is new Ada.Containers.Ordered_Maps (Positive, Frame);
 
+   --  Columns with floats on their last page are balanced by laying the
+   --  chapter out again with a height for them there, found by bisection:
+   --  for each run of columns (by its place among them), the page and top
+   --  of its last page, the heights known to be too low and high enough,
+   --  the one tried, whether it was tried in this pass and too low.
+   type Column_Limit is record
+      Page : Positive := 1;
+      Top, Low, High, Limit : Float := 0.0;
+      Tried, Over : Boolean := False;
+   end record;
+   package Limit_Maps is new Ada.Containers.Ordered_Maps (Positive, Column_Limit);
+
    --  Lay Doc out in pages of Width by Height. Measuring, the first pass for
    --  regions, records in Places where each region the flows go on in is;
    --  otherwise Places tells.
    procedure Reflow_Page
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code; Places : in out Frame_Maps.Map;
-      Measuring : Boolean)
+      Measuring : Boolean; Column_Limits : in out Limit_Maps.Map)
    is
       Text : constant String := To_String (Doc.Visible);
       Node : Positive := 1;
@@ -355,6 +367,10 @@ package body Books.Layout is
       Multi_Root, Paused_Root, Span_Node : Natural := 0;
       Multi_Count, Multi_Col : Positive := 1;
       Multi_X, Multi_Step, Multi_Gap, Multi_Top, Saved_W, Saved_X : Float := 0.0;
+      --  The run of columns being laid out (by its place among them), and the
+      --  bottom its height on this page gives them, zero for none.
+      Column_Run : Natural := 0;
+      Column_Cap : Float := 0.0;
       Multi_Page_First : Positive := 1;
       Multi_Balance : Boolean := True;
       --  The floats placed before the columns, and how many absolutely
@@ -452,8 +468,43 @@ package body Books.Layout is
       function Restart return Float is (Clone_Edge (Open_Count, False));
       --  In a region, its bottom.
       function Page_End return Float is
-        (if Region_Bottom > 0.0 then Float'Min (Region_Bottom, H - Clone_Edge (Open_Count, True))
-         else H - Clone_Edge (Open_Count, True));
+        (Float'Min ((if Region_Bottom > 0.0 then Float'Min (Region_Bottom, H - Clone_Edge (Open_Count, True))
+                     else H - Clone_Edge (Open_Count, True)),
+                    (if Column_Cap > 0.0 and then Multi_Root /= 0 then Column_Cap else Float'Last)));
+
+      --  The height balancing found for the columns, on the page where they
+      --  end and where they start as they did.
+      procedure Cap_Columns is
+      begin
+         Column_Cap := 0.0;
+         if Column_Limits.Contains (Column_Run) then
+            declare
+               L : Column_Limit renames Column_Limits.Reference (Column_Run);
+            begin
+               if L.Limit > 0.0 and then L.Page = Result.Pages and then abs (L.Top - Multi_Top) < 0.01 then
+                  Column_Cap := Multi_Top + L.Limit;
+                  L.Tried := True;
+               end if;
+            end;
+         end if;
+      end Cap_Columns;
+
+      --  Columns ending with floats on their last page: where, and whether the
+      --  height tried was too low; the first time, as high as they are.
+      procedure Measure_Columns (Bottom : Float) is
+      begin
+         if Column_Limits.Contains (Column_Run) and then Column_Limits (Column_Run).Tried then
+            --  Too low where they went on to another page.
+            Column_Limits.Reference (Column_Run).Over := Column_Limits (Column_Run).Page /= Result.Pages;
+         elsif Multi_Balance and then Column_Floated and then not Measuring and then Abs_Root = 0
+           and then (not Column_Limits.Contains (Column_Run) or else Column_Limits (Column_Run).Page /= Result.Pages
+                     or else abs (Column_Limits (Column_Run).Top - Multi_Top) >= 0.01)
+         then
+            Column_Limits.Include
+              (Column_Run, (Result.Pages, Multi_Top, 0.0, Bottom - Multi_Top, 0.0, False, False));
+         end if;
+         Column_Cap := 0.0;
+      end Measure_Columns;
 
       procedure Collapse (Margin : Float) is
       begin
@@ -976,6 +1027,7 @@ package body Books.Layout is
                Multi_Top := Top;
                Multi_Page_First := Result.Rows.Last_Index + 1;
                Column_Floated := Float_Root /= 0;
+               Cap_Columns;
             end if;
          end if;
       end Break_Page;
@@ -1026,6 +1078,8 @@ package body Books.Layout is
          Previous_First := 0;
          Multi_Outer_Fragment := Current_Fragment;
          Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
+         Column_Run := Column_Run + 1;
+         Cap_Columns;
       end Start_Multi;
 
       --  The columns end: balanced on their last page, the box's content
@@ -1048,6 +1102,7 @@ package body Books.Layout is
       begin
          Run := 0.0;
          Bottom := Below_Column_Floats (Balance_Columns);
+         Measure_Columns (Bottom);
          Add_Rules (Bottom);
          W := Saved_W;
          Column_X := Saved_X;
@@ -1065,6 +1120,7 @@ package body Books.Layout is
       begin
          Run := 0.0;
          Bottom := Below_Column_Floats (Balance_Columns);
+         Measure_Columns (Bottom);
          Add_Rules (Bottom);
          Top := Bottom;
          Paused_Root := Multi_Root;
@@ -1092,6 +1148,8 @@ package body Books.Layout is
          Column_X := Multi_X;
          Previous_First := 0;
          Current_Fragment := New_Fragment (Multi_X, W, Multi_Outer_Fragment);
+         Column_Run := Column_Run + 1;
+         Cap_Columns;
       end Resume_Columns;
 
       --  A region holding its flow's content lays it out in its content box,
@@ -3023,14 +3081,46 @@ package body Books.Layout is
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code)
    is
       Places : Frame_Maps.Map;
+      Limits : Limit_Maps.Map;
    begin
       if (for some N of Doc.Info => N.Region_Count > 1) then
-         Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => True);
+         Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => True,
+                      Column_Limits => Limits);
          if Status /= OK then
             return;
          end if;
       end if;
-      Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => False);
+      Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => False,
+                   Column_Limits => Limits);
+      --  Columns with floats on their last page: bisected over passes, the
+      --  last with the lowest height found high enough.
+      for Pass in 1 .. 8 loop
+         exit when Status /= OK or else Limits.Is_Empty;
+         declare
+            Searching : Boolean := False;
+         begin
+            for L of Limits loop
+               if L.Tried then
+                  if L.Over then
+                     L.Low := L.Limit;
+                  else
+                     L.High := L.Limit;
+                  end if;
+               end if;
+               L.Tried := False;
+               L.Over := False;
+               if L.High - L.Low > 1.0 and then Pass < 8 then
+                  L.Limit := (L.Low + L.High) / 2.0;
+                  Searching := True;
+               else
+                  L.Limit := L.High;
+               end if;
+            end loop;
+            Reflow_Page (Doc, Font, Width, Height, Stop, Result, Status, Places, Measuring => False,
+                         Column_Limits => Limits);
+            exit when not Searching;
+         end;
+      end loop;
    end Reflow_Regions;
 
    procedure Reflow
