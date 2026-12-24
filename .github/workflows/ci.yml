@@ -166,6 +166,9 @@ jobs:
           ./bin/books --version
           ./bin/books --headless-smoke
           ./bin/books --check tests/fixtures/basic.epub
+          ./bin/books --headless-gui tests/fixtures/basic.epub
+          ./bin/books --headless-smoke tests/fixtures/basic.epub
+          ./bin/books --headless-gui 'tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)'
 
       # The .dmg: Books.app with the libraries it loads, made from the release
       # build by tools/bin/package_installers. Only on main, v* tags and
@@ -278,6 +281,9 @@ jobs:
           ./bin/books.exe --version
           ./bin/books.exe --headless-smoke
           ./bin/books.exe --check tests/fixtures/basic.epub
+          ./bin/books.exe --headless-gui tests/fixtures/basic.epub
+          ./bin/books.exe --headless-smoke tests/fixtures/basic.epub
+          ./bin/books.exe --headless-gui 'tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)'
 
       # The installer: Inno Setup, from packaging/windows/books.iss, which
       # offers Books for .epub files. Only on main, v* tags and manual runs.
