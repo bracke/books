@@ -1,4 +1,5 @@
 with Books.Desktop;
+with Books.Memory;
 with Books_Config;
 with Hostkit.Host;
 with Ada.Command_Line; use Ada.Command_Line;
@@ -26,6 +27,7 @@ procedure Books_Main is
          Set_Exit_Status (Failure);
       end if;
    end Inspect;
+   Capped : constant Boolean := Books.Memory.Cap with Unreferenced;
 begin
    if Argument_Count = 1 and then Argument (1) = "--version" then
       Ada.Text_IO.Put_Line (Text ("title") & " " & Books_Config.Crate_Version);

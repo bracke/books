@@ -19,6 +19,9 @@ with Ada.Directories;
 with Hostkit.Fs;
 with Books.Files;
 with Books.Budgets;
+with Books.Memory;
+with GNAT.OS_Lib;
+with Hostkit.Host;
 with AUnit.Assertions; use AUnit.Assertions;
 with AUnit.Reporter.Text;
 with AUnit.Run;
@@ -54,6 +57,25 @@ procedure Books_Tests is
          end;
          Assert (Books.Budgets.Used (Kind) = 0, "last owner releases allocation");
       end loop;
+      --  The process-wide limit, in a child: a 7 GiB allocation refused once
+      --  it is set, and not without it (the negative control), where the host
+      --  enforces a data-size limit.
+      if Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.Linux) then
+         declare
+            Self : constant String := Ada.Command_Line.Command_Name;
+            Capped : GNAT.OS_Lib.Argument_List := [new String'("--probe-memory"), new String'("capped")];
+            Free : GNAT.OS_Lib.Argument_List := [new String'("--probe-memory"), new String'("free")];
+         begin
+            Assert (GNAT.OS_Lib.Spawn (Self, Capped) = 0, "an allocation past the process limit refused");
+            Assert (GNAT.OS_Lib.Spawn (Self, Free) = 0, "and made without it");
+            for A of Capped loop
+               GNAT.OS_Lib.Free (A);
+            end loop;
+            for A of Free loop
+               GNAT.OS_Lib.Free (A);
+            end loop;
+         end;
+      end if;
       Assert (Product_Fits (0, Size'Last, 0) and then Product_Fits (2, 4, 8), "product");
       Assert (not Product_Fits (2, Size'Last, Size'Last), "product overflow");
       Assert (Key (Too_Large) = "error.limit" and then Kind (Too_Large) = Limit, "diagnostic");
@@ -215,6 +237,32 @@ begin
          Ada.Directories.Delete_File (Path);
          --  A leaked temporary file must fail this non-recursive removal.
          Ada.Directories.Delete_Directory (Dir);
+      end;
+   elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-memory" then
+      --  Status 0 where a 7 GiB allocation is refused with the limit set
+      --  (capped) and made without it (free).
+      declare
+         type Block is array (Long_Long_Integer range <>) of Character;
+         type Block_Access is access Block;
+         Capped : constant Boolean := Ada.Command_Line.Argument (2) = "capped";
+         Made : Boolean;
+      begin
+         if Capped and then not Books.Memory.Cap then
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+            return;
+         end if;
+         begin
+            declare
+               Big : constant Block_Access := new Block (1 .. 7 * 1_024 * 1_024 * 1_024);
+            begin
+               Made := Big'Length > 0;
+            end;
+         exception
+            when Storage_Error => Made := False;
+         end;
+         if Made = Capped then
+            Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
+         end if;
       end;
    elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-disk-full" then
       --  In a directory of a small filesystem of its own (tools/bin/check_disk_full

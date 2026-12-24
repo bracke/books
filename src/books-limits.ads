@@ -38,6 +38,12 @@ package Books.Limits with Pure, SPARK_Mode is
    Index_Cache : constant Size := 64 * MiB;
    Document_Cache : constant Size := 512 * MiB;
    Inner_Cache : constant Size := 256 * MiB;
+   --  The whole process's data (the host's data-size limit: its heap, task
+   --  stacks and private mappings), past which an allocation fails as
+   --  Storage_Error and the work needing it is refused, rather than the host
+   --  running out of memory. It also bounds what no pool above charges:
+   --  decoder scratch, reflow in progress, search results, UI buffers.
+   Max_Process : constant Size := 6 * 1_024 * MiB;
    Max_Workers : constant := 4;
    Max_Queued : constant := 64;
 

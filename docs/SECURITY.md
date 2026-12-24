@@ -45,7 +45,13 @@ changes before each read. These pools hold across all
 tabs, so a book or chapter past what other tabs leave is refused as too large. Shared
 leases return capacity when the last owner releases a resource. These limits exclude
 decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,
-metadata and other heap overhead. They do not establish an overall process memory limit.
+metadata and other heap overhead. Those are bounded by the process-wide limit instead:
+at start Books lowers the host's data-size limit (RLIMIT_DATA: heap, task stacks and
+private mappings) to 6 GiB (Limits.Max_Process), keeping a lower one a user set, so an
+allocation past it fails as Storage_Error and the work needing it is refused rather
+than the host running out of memory. Linux enforces this limit; macOS accepts it but
+does not enforce it, and Windows has none, so there the pools are the only bound. GPU
+memory the driver maps from the device is not counted.
 
 A chapter has a 256 KiB stylesheet budget, 32 imports, import depth eight, a four
 million unit CSS work budget and a 32 KiB paragraph limit for segmentation scratch
