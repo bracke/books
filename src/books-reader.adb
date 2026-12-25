@@ -682,12 +682,14 @@ package body Books.Reader is
       return S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
    end Link_Node_At;
 
-   procedure Prepare_Note (S : in out Session; X, Y : Float; Page : Natural := 0) is
+   --  The file of the reading order or manifest the link at X, Y leads into
+   --  for a note, where it is not this chapter's or the notes loaded last;
+   --  "" otherwise.
+   function Note_Source (S : Session; X, Y : Float; Page : Natural) return Unbounded_String is
       N : constant Natural := Link_Node_At (S, X, Y, Page);
-      Status : Errors.Code;
    begin
-      if N = 0 or else S.Loading then
-         return;
+      if N = 0 then
+         return Null_Unbounded_String;
       end if;
       declare
          Reference : constant URIs.Target := S.Doc.Info (N).Reference;
@@ -695,23 +697,80 @@ package body Books.Reader is
          if not Reference.Valid or else Length (Reference.Fragment) = 0 or else Reference.Path = S.Doc.Path
            or else Reference.Path = S.Notes_Path
          then
-            return;
+            return Null_Unbounded_String;
          end if;
          for C of S.Pub.Spine loop
             if S.Pub.Manifest (C.Reference).Path = Reference.Path then
-               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Notes, Status, S.Options,
-                               Locked_Text => To_String (S.Locked_Text));
-               if Status = OK then
-                  S.Notes_Path := Reference.Path;
-               else
-                  S.Notes := (others => <>);
-                  S.Notes_Path := Null_Unbounded_String;
-               end if;
-               return;
+               return Reference.Path;
             end if;
          end loop;
+         for Item of S.Pub.Manifest loop
+            if Item.Path = Reference.Path and then Item.Media_Type = "application/xhtml+xml" then
+               return Reference.Path;
+            end if;
+         end loop;
+         return Null_Unbounded_String;
       end;
+   end Note_Source;
+
+   --  Build the notes from Path, a file Note_Source gave.
+   procedure Load_Notes (S : in out Session; Path : Unbounded_String) is
+      Status : Errors.Code := Read_Error;
+      procedure Keep is
+      begin
+         if Status = OK then
+            S.Notes_Path := Path;
+         else
+            S.Notes := (others => <>);
+            S.Notes_Path := Null_Unbounded_String;
+         end if;
+      end Keep;
+   begin
+      for C of S.Pub.Spine loop
+         if S.Pub.Manifest (C.Reference).Path = Path then
+            Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Notes, Status, S.Options,
+                            Locked_Text => To_String (S.Locked_Text));
+            Keep;
+            return;
+         end if;
+      end loop;
+      --  A notes file the manifest lists outside the reading order: built
+      --  as if it ended the spine, in a copy of the publication.
+      for C in S.Pub.Manifest.Iterate loop
+         if Publications.Manifest_Maps.Element (C).Path = Path then
+            declare
+               Extended : Publications.Publication := S.Pub;
+            begin
+               Extended.Spine.Append
+                 (Publications.Chapter'(ID => Types.Occurrence_ID (Extended.Spine.Last_Index + 1),
+                   Reference => Publications.Manifest_Maps.Key (C), Linear => False, others => <>));
+               Documents.Load (S.Book, Extended, Extended.Spine.Last_Element.ID, S.Stop, S.Notes, Status,
+                               S.Options, Locked_Text => To_String (S.Locked_Text));
+            end;
+            exit;
+         end if;
+      end loop;
+      Keep;
+   end Load_Notes;
+
+   procedure Prepare_Note (S : in out Session; X, Y : Float; Page : Natural := 0) is
+      Path : constant Unbounded_String := Note_Source (S, X, Y, Page);
+   begin
+      if Length (Path) > 0 and then not S.Loading then
+         Load_Notes (S, Path);
+      end if;
    end Prepare_Note;
+
+   function Ask_Note (S : in out Session; X, Y : Float; Page : Natural := 0) return Boolean is
+      Path : constant Unbounded_String := Note_Source (S, X, Y, Page);
+   begin
+      if Length (Path) = 0 or else S.Loading or else S.Pending /= Idle then
+         return False;
+      end if;
+      S.Notes_Wanted := Path;
+      S.Pending := Look_Note;
+      return True;
+   end Ask_Note;
 
    --  The note at Target, trimmed, cut to Max_Note at a character.
    function Note_Text (Doc : Documents.Chapter; Target : Positive) return String is
@@ -1486,6 +1545,7 @@ package body Books.Reader is
       Candidate.Backwards := S.Backwards;
       Candidate.Match := S.Match;
       Candidate.Match_End := S.Match_End;
+      Candidate.Notes_Wanted := S.Notes_Wanted;
       Containers.Move (S.Book, Candidate.Book);
    end Start_Work;
 
@@ -1506,6 +1566,7 @@ package body Books.Reader is
             Candidate.Height := Candidate.Target_Height;
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Count_Pages => Measure_Book (Candidate, Font);
+         when Look_Note => Load_Notes (Candidate, Candidate.Notes_Wanted);
          when List_Matches => Gather (Candidate);
          when Look_Up =>
             Found := Find (Candidate, Font, To_String (Candidate.Query), Candidate.Backwards);
@@ -1529,7 +1590,12 @@ package body Books.Reader is
          return;
       end if;
       S.Pending := Idle;
-      if Candidate.Pending = Look_Around then
+      if Candidate.Pending = Look_Note then
+         --  Notes that cannot be built are not shown; the link is followed.
+         S.Notes := Candidate.Notes;
+         S.Notes_Path := Candidate.Notes_Path;
+         return;
+      elsif Candidate.Pending = Look_Around then
          --  A neighbour that cannot be read is simply not shown ahead; moving
          --  to it reports why.
          if Candidate.Options = S.Options and then Candidate.Height = S.Height then

@@ -2702,11 +2702,16 @@ begin
         & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml'/>"
         & "<item id='o' href='other.xhtml' media-type='application/xhtml+xml'/>"
         & "<item id='x' href='outside.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='y' href='pic.xhtml' media-type='image/svg+xml'/>"
         & "</manifest><spine><itemref idref='c'/><itemref idref='o' linear='no'/></spine></package>";
       Other : constant String :=
         "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'><body>"
         & "<aside id='n1' e:type='footnote'><p>Far away.</p></aside>"
         & "<aside id='n2' e:type='endnote'>Far endnote</aside><p id='p3'>Far text</p></body></html>";
+      --  The same, but for its endnote, "Out endnote".
+      Outside : constant String :=
+        Ada.Strings.Fixed.Replace_Slice (Other, Ada.Strings.Fixed.Index (Other, "Far endnote"),
+                                         Ada.Strings.Fixed.Index (Other, "Far endnote") + 2, "Out");
       --  Where the glyph at Text's first byte is, on its page.
       procedure Point_On (Text : String; X, Y : out Float; Page : out Natural) is
          Offset : constant Natural := Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), Text) - 1;
@@ -2749,13 +2754,15 @@ begin
         & "<p>Text<a href='#n1' e:type='noteref'>A</a> plain<a href='#n2'>B</a> other<a href='#p3'>C</a>"
         & " far<a href='other.xhtml#n1' e:type='noteref'>D</a> long<a href='#n5' e:type='noteref'>E</a>"
         & " self<a id='n6' href='#n6' e:type='noteref'>F</a> end<a href='other.xhtml#n2'>G</a>"
-        & " text<a href='other.xhtml#p3'>H</a> out<a href='outside.xhtml#n1' e:type='noteref'>I</a></p>"
+        & " text<a href='other.xhtml#p3'>H</a> out<a href='outside.xhtml#n2'>I</a>"
+        & " gone<a href='missing.xhtml#n1' e:type='noteref'>J</a> pic<a href='pic.xhtml#n1' e:type='noteref'>K</a></p>"
         & "<aside id='n1' e:type='footnote'><p>  The first note. </p></aside>"
         & "<aside id='n2' e:type='endnote'>Second note</aside><p id='p3'>Not a note</p>"
         & "<aside id='n5' e:type='footnote'>x" & To_String (Accented) & Long & "</aside></body></html>",
         Package_XML => Notes_OPF,
         Extra => Fixtures.File ("other.xhtml", Other)
-                 & Fixtures.File ("outside.xhtml", Other)));
+                 & Fixtures.File ("outside.xhtml", Outside)
+                 & Fixtures.File ("pic.xhtml", Other)));
       Open (S, File, Font, 600, 2_000);
       Assert (S.Status = OK, "the notes book opens");
       Assert (Note_On ("A plain") = "The first note.", "a note reference shows its note, trimmed");
@@ -2772,11 +2779,15 @@ begin
       Assert (Note_On ("D long") = "Far away.", "a note in another chapter shows once that is loaded");
       Assert (Note_On ("G text") = "Far endnote", "and a link to an endnote there");
       Assert (Note_On ("H out") = "", "but not a link to its text");
+      Prepare_On ("J");
+      Prepare_On ("K");
+      Assert (Note_On ("J") = "" and then Note_On ("K") = "" and then Note_On ("D long") = "Far away.",
+              "a file the manifest does not list, or not as XHTML, is not loaded, and the loaded chapter stays");
       Prepare_On ("I");
-      Assert (Note_On ("I") = "" and then Note_On ("D long") = "Far away.",
-              "a file outside the reading order is not loaded, and the loaded chapter stays");
+      Assert (Note_On ("I") = "Out endnote" and then Note_On ("D long") = "",
+              "a file outside the reading order is loaded for its note, in place of the last");
       Prepare_On ("C far");
-      Assert (Note_On ("D long") = "Far away.", "a link inside this chapter keeps it too");
+      Assert (Note_On ("I") = "Out endnote", "a link inside this chapter keeps it too");
       Assert (Note_On ("F") = "", "nor a link to itself");
       declare
          Shown : constant String := Note_On ("E");
@@ -2790,6 +2801,49 @@ begin
       Open (S, File, Font, 600, 2_000);
       Assert (Length (S.Notes_Path) = 0 and then Note_On ("D long") = "",
               "opening a book forgets the other chapter's notes");
+      --  In the background: Look_Note loads the notes, which Collect keeps.
+      declare
+         Worker : Session;
+         function Ask (Text : String) return Boolean is
+            X, Y : Float;
+            Page : Natural;
+         begin
+            Point_On (Text, X, Y, Page);
+            return Ask_Note (S, X, Y, Page);
+         end Ask;
+      begin
+         Assert (not Ask ("A plain") and then not Ask ("J") and then S.Pending = Idle,
+                 "no background load for a note here, or in no chapter");
+         S.Pending := Count_Pages;
+         Assert (not Ask ("D long") and then S.Pending = Count_Pages, "nor while another operation is pending");
+         S.Pending := Idle;
+         S.Loading := True;
+         Assert (not Ask ("D long") and then S.Pending = Idle, "nor while a chapter loads");
+         S.Loading := False;
+         Assert (Ask ("D long") and then S.Pending = Look_Note, "a note in another chapter: Look_Note");
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (S.Pending = Idle and then Note_On ("D long") = "Far away." and then not Ask ("G text"),
+                 "collected, its notes show, and are not asked for again");
+         Assert (Ask ("I"), "a notes file outside the reading order");
+         declare
+            Late : Session;
+         begin
+            Start_Work (S, Late);
+            Process (Late, Font);
+            S.Pending := Leap;
+            Collect (S, Late);
+            Assert (S.Pending = Leap and then Note_On ("I") = "" and then Note_On ("D long") = "Far away.",
+                    "notes another operation replaced are not kept");
+            S.Pending := Idle;
+         end;
+         Assert (Ask ("I"), "asked again");
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (Note_On ("I") = "Out endnote", "and kept in place of the last");
+      end;
       Ada.Directories.Delete_File (File);
    end;
    --  The appearance: sepia draws the light theme in its own colors until

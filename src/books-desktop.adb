@@ -184,6 +184,8 @@ package body Books.Desktop is
       Result : GPU.Vulkan_Status := GPU.Vulkan_Not_Initialized;
       Started, Quit, Success : Boolean := False;
       Win : Handle;
+      --  Whether the window had focus at the last frame.
+      Was_Focused : Boolean := True;
       Drag_Start : Reader.Drag_Origin;
       Drag_Tab : Natural := 0;
       --  A drag held past the top or bottom of the text turns a page when Edge_Due comes.
@@ -393,7 +395,26 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if I = V.Current and then Finished.Pending /= Reader.Look_Around then
+                        if I = V.Current and then Finished.Pending = Reader.Look_Note then
+                           --  The note asked for, or else its link followed;
+                           --  nothing where another operation replaced it.
+                           if Finished.Stop.Requested or else Tabs (I).Pending /= Reader.Idle then
+                              null;
+                           elsif Reader.Note_At (Tabs (I).all, V.Note_X, V.Note_Y, V.Note_Page) /= "" then
+                              V.Note := To_Unbounded_String
+                                (Reader.Note_At (Tabs (I).all, V.Note_X, V.Note_Y, V.Note_Page));
+                           else
+                              declare
+                                 Address : Unbounded_String;
+                              begin
+                                 Reader.Activate (Tabs (I).all, Font, V.Note_X, V.Note_Y, V.Note_Page, Address,
+                                                  Defer => True);
+                              end;
+                           end if;
+                           if Win /= null then
+                              Win.Dirty := True;
+                           end if;
+                        elsif I = V.Current and then Finished.Pending /= Reader.Look_Around then
                            V.Scroll := 0;
                            if Tabs (I).Notice = OK and then Finished.Pending in Reader.Look_Up | Reader.Turn
                              | Reader.Restyle | Reader.Leap and then not Finished.Stop.Requested
@@ -1328,14 +1349,19 @@ package body Books.Desktop is
                      Face (V, S.all, AX);
                      Locate (V, S.all, AX, AY, A);
                      Locate (V, S.all, BX, BY, B);
-                     --  A note in another chapter: that chapter is loaded
-                     --  for it, once.
-                     if Length (V.Note) = 0 and then abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
-                        Reader.Prepare_Note (S.all, BX, BY, B);
-                     end if;
                      if Length (V.Note) > 0 then
                         --  A click closes the note shown.
                         V.Note := Null_Unbounded_String;
+                     elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
+                       and then Reader.Note_At (S.all, BX, BY, B) = "" and then Reader.Ask_Note (S.all, BX, BY, B)
+                     then
+                        --  A note in another chapter: that chapter is loaded
+                        --  in the background, and the note shown once it is.
+                        Reader.Clear_Selection (S.all);
+                        V.Note_X := BX;
+                        V.Note_Y := BY;
+                        V.Note_Page := B;
+                        Queue_Operation (Reader.Look_Note);
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
                        and then Reader.Note_At (S.all, BX, BY, B) /= ""
                      then
@@ -2194,6 +2220,18 @@ package body Books.Desktop is
          Service_Saves;
          Drain_Drops;
          Pump;
+         --  Following the system's appearance: look again each time the
+         --  window gains focus, as on coming back from the system settings.
+         declare
+            Now_Focused : constant Boolean := not Headless and then Win.Focused;
+         begin
+            if Now_Focused and then not Was_Focused
+              and then Settings."=" (V.Preferences.Look, Settings.System_Look)
+            then
+               V.Theme := Looks.Apply (V.Preferences.Look);
+            end if;
+            Was_Focused := Now_Focused;
+         end;
          Edge_Scroll (Ada.Calendar.Clock);
          Update_Pointer;
          if Win.Overflow then

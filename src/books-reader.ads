@@ -44,7 +44,7 @@ package Books.Reader is
    end record;
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
    --  Look_Around lays out the chapter at Destination as a neighbouring Part.
-   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around);
+   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -125,6 +125,8 @@ package Books.Reader is
       --  none), kept so that its notes show without loading it again.
       Notes : Documents.Chapter;
       Notes_Path : Ada.Strings.Unbounded.Unbounded_String;
+      --  The file Look_Note loads notes from.
+      Notes_Wanted : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    type Command is (Next, Previous, Next_Chapter, Previous_Chapter, First, Last, Back, Forward,
                     Larger, Smaller, Reset, Toggle_Styles, Bookmark, Next_Mark);
@@ -253,6 +255,12 @@ package Books.Reader is
    --  can show a note there. Nothing while a chapter loads in the
    --  background, or when that chapter cannot be loaded.
    procedure Prepare_Note (S : in out Session; X, Y : Float; Page : Natural := 0);
+   --  As Prepare_Note, but in the background: where that would load a
+   --  chapter, set Look_Note pending for it and return True; the caller runs
+   --  it as any operation, and Note_At shows the note once it is collected.
+   --  False, and nothing pending, while another operation is pending or a
+   --  chapter loads, or where Prepare_Note would load none.
+   function Ask_Note (S : in out Session; X, Y : Float; Page : Natural := 0) return Boolean;
    --  A drawing's link at X, Y over glyph G (a picture): its index in the
    --  picture's links, the last drawn there, 0 for none.
    function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural;
