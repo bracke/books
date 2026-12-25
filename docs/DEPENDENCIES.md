@@ -65,6 +65,13 @@ The segmentation, normalization and Unicode property files in share/i18n were co
 checkout. That directory also contains its MIT license and the Unicode license from
 the local CLDR distribution. Verify upstream versions before packaging.
 
+The hyphenation patterns in share/hyphenation are the hyph-utf8 collection's plain-text files from
+TeX Live 2024, unmodified: 28 pattern sets for 25 languages whose files carry the MIT licence, a
+BSD-style licence or a notice permitting free copying, or offer one of those beside LPPL. Each file's
+copyright and licence notice is in share/hyphenation/LICENSES. Languages whose patterns are only
+under LPPL, GPL, LGPL or MPL, or carry no licence (Dutch, Swedish, Russian, Ukrainian, Czech,
+Slovak, Hungarian, Turkish, Greek, Catalan, Croatian and Romanian among them), are not shipped.
+
 ## Additional dependency checks
 
 The release tree used the Textrender revision in the table. The development tree

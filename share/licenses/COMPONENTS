@@ -9,6 +9,9 @@ A11y (a11ykit)
 Bent Bracke
 MIT
 
+Hyphenation patterns (hyph-utf8), in share/hyphenation
+Each file's copyright and licence notice is in share/hyphenation/LICENSES.
+
 OpenGLAda and OpenGLAda GLFW
 Copyright (c) 2012, 2017, 2018, 2021 Felix Krause
 MIT

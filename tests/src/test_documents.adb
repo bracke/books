@@ -441,5 +441,27 @@ begin
    Assert (Status = OK, "wrapped package's OPF");
    Load (Book, P, 1, Stop, Doc, Status);
    Assert (Status = OK and then Index (Doc.Visible, "Hello, reader.") > 0, "wrapped package's chapter");
+   --  CSS hyphens, inherited, prefixed, and the reader's choice over it:
+   --  on hyphenates what the book leaves manual, never what it forbids;
+   --  off keeps only soft hyphens.
+   Read (Prefix & "<body><p id='h1' style='hyphens:auto'>x<span id='h2'>y</span></p>"
+         & "<p id='h3' style='hyphens:none'>z</p><p id='h4' style='-epub-hyphens:auto'>w</p>"
+         & "<p id='h5' style='hyphens:auto;hyphens:sometimes'>v</p><p id='h6'>u</p>"
+         & "<div style='hyphens:auto'><p id='h7' style='hyphens:none;hyphens:inherit'>t</p>"
+         & "<p id='h8' style='hyphens:initial'>s</p><p id='h9' style='hyphens:none;hyphens:unset'>r</p></div>"
+         & "</body></html>");
+   Assert (Item ("h1").Style.Hyphens = Auto_Hyphens and then Item ("h2").Style.Hyphens = Auto_Hyphens
+           and then Item ("h3").Style.Hyphens = No_Hyphens and then Item ("h4").Style.Hyphens = Auto_Hyphens
+           and then Item ("h5").Style.Hyphens = Auto_Hyphens and then Item ("h6").Style.Hyphens = Manual_Hyphens
+           and then Item ("h7").Style.Hyphens = Auto_Hyphens and then Item ("h8").Style.Hyphens = Manual_Hyphens
+           and then Item ("h9").Style.Hyphens = Auto_Hyphens,
+           "hyphens");
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, Hyphenate => Hyphenation_On, others => <>));
+   Assert (Item ("h6").Style.Hyphens = Auto_Hyphens and then Item ("h3").Style.Hyphens = No_Hyphens
+           and then Item ("h1").Style.Hyphens = Auto_Hyphens, "hyphenation on");
+   Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, Hyphenate => Hyphenation_Off, others => <>));
+   Assert (Item ("h1").Style.Hyphens = Manual_Hyphens and then Item ("h2").Style.Hyphens = Manual_Hyphens
+           and then Item ("h3").Style.Hyphens = No_Hyphens and then Item ("h6").Style.Hyphens = Manual_Hyphens,
+           "hyphenation off");
    Ada.Directories.Delete_File (File);
 end Test_Documents;

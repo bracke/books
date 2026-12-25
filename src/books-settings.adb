@@ -81,6 +81,9 @@ package body Books.Settings is
       if D.Find ("alignment") /= No_Node then
          Value.Align := Books.Styles.Text_Alignment'Value (D.As_String (D.Find ("alignment")));
       end if;
+      if D.Find ("hyphenation") /= No_Node then
+         Value.Hyphenate := Books.Styles.Hyphenation_Choice'Value (D.As_String (D.Find ("hyphenation")));
+      end if;
       if D.Find ("mode") /= No_Node then
          Value.Mode := Natural (D.As_Integer (D.Find ("mode")));
          Value.Margin := Natural (D.As_Integer (D.Find ("margin")));
@@ -182,6 +185,7 @@ package body Books.Settings is
       D.Set (Root, "line_spacing", D.New_Integer (Long_Long_Integer (Value.Spacing)));
       D.Set (Root, "paragraph_spacing", D.New_Integer (Long_Long_Integer (Value.Paragraphs)));
       D.Set (Root, "alignment", D.New_String (Value.Align'Image));
+      D.Set (Root, "hyphenation", D.New_String (Value.Hyphenate'Image));
       D.Set (Root, "locale", D.New_String (Value.Locale'Image));
       for Item of Value.Bindings loop
          D.Append (Keys, D.New_String (Item'Image));

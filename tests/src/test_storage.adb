@@ -80,9 +80,11 @@ begin
       C.Spacing := 160;
       C.Paragraphs := 0;
       C.Align := Books.Styles.Justified;
+      C.Hyphenate := Books.Styles.Hyphenation_Off;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
       Assert (D.Look = Books.Settings.Sepia_Look and then D.Font = C.Font and then D.Spacing = 160
-              and then D.Paragraphs = 0 and then Books.Styles."=" (D.Align, Books.Styles.Justified),
+              and then D.Paragraphs = 0 and then Books.Styles."=" (D.Align, Books.Styles.Justified)
+              and then Books.Styles."=" (D.Hyphenate, Books.Styles.Hyphenation_Off),
               "the appearance and the reader's text settings");
       Assert (Index (Read (Root & "/settings.toml"), "theme = ""THEME_LIGHT""") > 0,
               "a Books before the choice of appearance reads the theme it draws as");

@@ -71,10 +71,12 @@ package Books.Rendering is
    function Menu_Start (V : View) return Positive;
    function Two (V : View) return Boolean;
    --  The rows of the text settings panel, in order.
-   type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Look_Row);
+   type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Hyphenation_Row,
+                        Look_Row);
    --  What a row of the text settings panel shows: the reading font, the
-   --  book's text size, the line and paragraph spacing, the alignment, or
-   --  the appearance, each "as the book has it" where none is chosen.
+   --  book's text size, the line and paragraph spacing, the alignment,
+   --  hyphenation, or the appearance, each "as the book has it" where none
+   --  is chosen.
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String;
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;

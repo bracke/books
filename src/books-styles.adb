@@ -242,6 +242,11 @@ package body Books.Styles is
       if Options.Align /= Book_Alignment and then C.Align in Start | Left | Justify then
          C.Align := (if Options.Align = Justified then Justify else Start);
       end if;
+      if Options.Hyphenate = Hyphenation_On and then C.Hyphens = Manual_Hyphens then
+         C.Hyphens := Auto_Hyphens;
+      elsif Options.Hyphenate = Hyphenation_Off and then C.Hyphens = Auto_Hyphens then
+         C.Hyphens := Manual_Hyphens;
+      end if;
       if Length (Options.Font.Regular) > 0
         and then Ada.Strings.Fixed.Index (Family, "monospace") = 0
       then

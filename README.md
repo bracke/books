@@ -76,9 +76,9 @@ one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
 | Export | Ctrl+E for JSON or Ctrl+Shift+E for Markdown, enter a path, confirm before replacing |
 | Reset position and marks | Ctrl+Shift+Delete, then Enter to confirm |
 | Recent paths | Ctrl+R, arrows and Enter. Delete forgets one, Shift+Delete clears the list |
-| Text and styles | Ctrl+= or Ctrl+-, P toggles publisher CSS, Ctrl+S saves these defaults, Ctrl+0 reapplies them. The text settings' font, spacing, alignment and theme are kept for every book |
+| Text and styles | Ctrl+= or Ctrl+-, P toggles publisher CSS, Ctrl+S saves these defaults, Ctrl+0 reapplies them. The text settings' font, spacing, alignment, hyphenation and theme are kept for every book |
 | Layout | F6 cycles single, spread and continuous. F7 and F8 adjust margin and column width. Hold Shift to decrease |
-| Text settings | Y opens them beside the page: font, size, line spacing, paragraph spacing, alignment and theme. Up and Down pick one, Left and Right change it, or click the left or right half of a row |
+| Text settings | Y opens them beside the page: font, size, line spacing, paragraph spacing, alignment, hyphenation and theme. Up and Down pick one, Left and Right change it, or click the left or right half of a row |
 | Footnotes | Click a note reference to read the note over the page. Enter goes to it, Escape or a click closes it |
 | Theme, focus mode and fullscreen | D cycles the system's, light, sepia, dark and high-contrast themes. F10 and F11 |
 

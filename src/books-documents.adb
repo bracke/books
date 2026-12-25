@@ -1692,7 +1692,7 @@ package body Books.Documents is
             Styled := (Options with delta Width => Result.Page_Width, Height => Result.Page_Height,
                        Scale => Fit, Base_Size => 16, Publisher => True, Font => (others => <>),
                        Spacing => Styles.Book_Line_Spacing, Paragraphs => Styles.Book_Paragraph_Spacing,
-                       Align => Styles.Book_Alignment);
+                       Align => Styles.Book_Alignment, Hyphenate => Styles.Book_Hyphenation);
          end;
       end Fit_Page;
    begin

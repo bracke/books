@@ -13,11 +13,13 @@ with Books.Colors;
 with Books.Looks;
 with Books.Localization;
 with Books.Settings;
+with Books.Styles;
 with Books.Rendering; use Books.Rendering;
 with Books.Errors; use Books.Errors;
 with Books.Navigation;
 with Books.CFI;
 with Books.Layout;
+with Books.Hyphenation;
 with Books.Last_Resort;
 with Books.Jobs;
 with Guikit.Vulkan;
@@ -2649,16 +2651,170 @@ begin
       Open (S, File, Font, 600, 400);
       Assert (Typeset_Value (Shown, S, Font_Row) = Books.Localization.Text ("typeset.book")
               and then Typeset_Value (Shown, S, Spacing_Row) = Books.Localization.Text ("typeset.book")
-              and then Typeset_Value (Shown, S, Size_Row) = "18 px", "as the book has it");
+              and then Typeset_Value (Shown, S, Size_Row) = "18 px"
+              and then Typeset_Value (Shown, S, Hyphenation_Row) = Books.Localization.Text ("typeset.book"),
+              "as the book has it");
       Shown.Preferences.Font.Name := To_Unbounded_String ("Reading Sans");
       Shown.Preferences.Font.Regular := To_Unbounded_String ("/fonts/r.ttf");
       Shown.Preferences.Spacing := 150;
       Shown.Preferences.Paragraphs := 5;
       Shown.Preferences.Look := Books.Settings.Sepia_Look;
+      Shown.Preferences.Hyphenate := Books.Styles.Hyphenation_On;
       Assert (Typeset_Value (Shown, S, Font_Row) = "Reading Sans" and then Typeset_Value (Shown, S, Spacing_Row) = "1.5"
               and then Typeset_Value (Shown, S, Paragraph_Row) = "0.5 em"
-              and then Typeset_Value (Shown, S, Look_Row) = Books.Localization.Text ("typeset.SEPIA_LOOK"),
+              and then Typeset_Value (Shown, S, Look_Row) = Books.Localization.Text ("typeset.SEPIA_LOOK")
+              and then Typeset_Value (Shown, S, Hyphenation_Row) = Books.Localization.Text ("typeset.HYPHENATION_ON"),
               "as chosen");
+      Ada.Directories.Delete_File (File);
+   end;
+   --  Hyphenation: Liang's patterns and exceptions by language, the
+   --  fewest characters each language keeps on either side.
+   declare
+      package H renames Books.Hyphenation;
+      --  Six of them: 66 characters, past the longest word hyphenated.
+      Long : constant Wide_Wide_String := "hyphenation" & "hyphenation" & "hyphenation" & "hyphenation"
+        & "hyphenation" & "hyphenation";
+      function Shown (Language : String; Word : Wide_Wide_String) return String is
+         Marks : constant H.Breaks := H.Hyphenate (Language, Word);
+         Out_Text : Unbounded_String;
+      begin
+         for K in Marks'Range loop
+            Append (Out_Text, Character'Val (Wide_Wide_Character'Pos (Word (Word'First + K - 1)) mod 256));
+            if Marks (K) then
+               Append (Out_Text, '-');
+            end if;
+         end loop;
+         return To_String (Out_Text);
+      end Shown;
+   begin
+      Assert (H.Patterns_For ("en") = "en-us" and then H.Patterns_For ("en-GB") = "en-gb"
+              and then H.Patterns_For ("en-AU") = "en-gb" and then H.Patterns_For ("de-DE") = "de-1996"
+              and then H.Patterns_For ("de-CH") = "de-ch-1901" and then H.Patterns_For ("de-1901") = "de-1901"
+              and then H.Patterns_For ("no") = "nb" and then H.Patterns_For ("nn-NO") = "nn"
+              and then H.Patterns_For ("mn") = "mn-cyrl" and then H.Patterns_For ("pt-BR") = "pt"
+              and then H.Patterns_For ("FR") = "fr" and then H.Patterns_For ("xx") = ""
+              and then H.Patterns_For ("") = "" and then H.Patterns_For ("ja") = "", "a language's patterns");
+      Assert (Shown ("en", "hyphenation") = "hy-phen-ation", Shown ("en", "hyphenation"));
+      Assert (Shown ("en-US", "Hyphenation") = "Hy-phen-ation", "capitals " & Shown ("en-US", "Hyphenation"));
+      Assert (Shown ("en", "associate") = "as-so-ciate" and then Shown ("en", "table") = "ta-ble"
+              and then Shown ("en", "project") = "project", "exceptions " & Shown ("en", "associate"));
+      Assert (Shown ("de", "Silbentrennung") = "Sil-ben-tren-nung", Shown ("de", "Silbentrennung"));
+      Assert (Shown ("en", "cat") = "cat" and then Shown ("en", "a") = "a" and then Shown ("xx", "hyphenation")
+              = "hyphenation" and then Shown ("en", Long) = Ada.Strings.Fixed."*" (6, "hyphenation"),
+              "too short, too long, or no patterns");
+      --  English keeps three characters after a hyphen, German two.
+      Assert (Shown ("en", "hyphenated") = "hy-phen-ated" and then Shown ("en", "dancer") = "dancer"
+              and then Shown ("de", "Ofen") = "Ofen"
+              and then Shown ("de", "Ameise") = "Amei-se", "the fewest at either end " & Shown ("de", "Ameise"));
+      H.Set_Directory ("obj/no-patterns");
+      Assert (Shown ("en", "hyphenation") = "hyphenation", "patterns that cannot be read");
+      --  Blank lines, CR LF line ends, trailing blanks and lines that are not
+      --  UTF-8 in a pattern file; an exception's own hyphens, in any case.
+      Ada.Directories.Create_Path ("obj/patterns");
+      Fixtures.Write ("obj/patterns/fr.pat", ASCII.LF & "a1b " & ASCII.CR & ASCII.LF
+                      & Character'Val (16#FF#) & "1c" & ASCII.LF & "c1d");
+      Fixtures.Write ("obj/patterns/fr.hyp", "ef-gh" & ASCII.CR & ASCII.LF & "-" & ASCII.LF & "IJ-kl");
+      H.Set_Directory ("obj/patterns");
+      Assert (Shown ("fr", "aabb") = "aa-bb" and then Shown ("fr", "xxccxx") = "xxccxx"
+              and then Shown ("fr", "ccdd") = "cc-dd" and then Shown ("fr", "efgh") = "ef-gh"
+              and then Shown ("fr", "ijkl") = "ij-kl",
+              "a pattern file's lines " & Shown ("fr", "aabb") & Shown ("fr", "ccdd"));
+      H.Set_Directory ("../share/hyphenation");
+      Assert (Shown ("en", "hyphenation") = "hy-phen-ation", "read again from another folder");
+   end;
+   --  Lines broken inside words: under hyphens: auto where the language's
+   --  patterns allow, with a hyphen drawn that is not the book's text; soft
+   --  hyphens taking no space, broken at with a hyphen unless hyphens: none.
+   declare
+      Words : constant String := "hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation";
+      Soft : constant String := Character'Val (16#C2#) & Character'Val (16#AD#);
+      procedure Lay (Paragraph : String; Width : Positive := 150) is
+      begin
+         Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+           "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>" & Paragraph & "</body></html>"));
+         Open (S, File, Font, Width, 600);
+         Assert (S.Status = OK, "laid out");
+      end Lay;
+      --  The rows' glyphs, with | between rows; a hyphen not the book's text is "~".
+      function Drawn return String is
+         Out_Text : Unbounded_String;
+      begin
+         for R of S.Flow.Rows loop
+            for G in R.Start_Glyph .. R.End_Glyph loop
+               declare
+                  Item : constant Books.Layout.Glyph := S.Flow.Items (G);
+               begin
+                  if Item.First = Item.Limit then
+                     Append (Out_Text, '~');
+                  elsif Item.Codepoint < 128 then
+                     Append (Out_Text, Character'Val (Item.Codepoint));
+                  else
+                     Append (Out_Text, '?');
+                  end if;
+               end;
+            end loop;
+            Append (Out_Text, '|');
+         end loop;
+         return To_String (Out_Text);
+      end Drawn;
+      function Count (Pattern : String) return Natural is (Ada.Strings.Fixed.Count (Drawn, Pattern));
+   begin
+      Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Words & "</p>");
+      Assert (Count ("~|") > 0 and then (for all R of S.Flow.Rows => R.Width <= 150.01)
+              and then Ada.Strings.Fixed.Index (Drawn, "hy~|phen") + Ada.Strings.Fixed.Index (Drawn, "hyphen~|ation")
+                       > 0,
+              "hyphens: auto " & Drawn);
+      Assert (Books.Documents.Own_Text (S.Doc, 0, Length (S.Doc.Visible)) = Words, "the hyphens are not the text");
+      Lay ("<p lang='en' style='margin:0'>" & Words & "</p>");
+      Assert (Count ("~") = 0, "hyphens: manual, the initial value " & Drawn);
+      Lay ("<div lang='en' style='-webkit-hyphens:auto'><p style='margin:0'>" & Words & "</p></div>");
+      Assert (Count ("~|") > 0, "inherited, prefixed " & Drawn);
+      Lay ("<p lang='xx' style='margin:0;hyphens:auto'>" & Words & "</p>");
+      Assert (Count ("~") = 0, "a language without patterns " & Drawn);
+      --  Its letters before or after another element's: part of one word.
+      --  The page holds one word and most of the next, which on its own
+      --  would be hyphenated.
+      Lay ("<p style='margin:0'>xhyphenation</p>", 600);
+      declare
+         Room : constant Positive := Positive (S.Flow.Rows (1).Width * 1.7);
+      begin
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "xhyphenation ")
+              & "</p>", Room);
+         Assert (Count ("~|") > 0, "hyphenated as one word " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "<b>x</b>hyphenation ")
+              & "</p>", Room);
+         Assert (Count ("~") = 0, "a word that starts in another element is not hyphenated " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "hyphenation<b>x</b> ")
+              & "</p>", Room);
+         Assert (Count ("~") = 0, "a word that ends in another element is not hyphenated " & Drawn);
+      end;
+      Lay ("<p style='margin:0'>" & "aaaa" & Soft & "bbbb aaaa" & Soft & "bbbb aaaa" & Soft & "bbbb aaaa" & Soft
+           & "bbbb</p>", 70);
+      Assert (Count ("~|") > 0 and then Count ("?") = 0, "soft hyphens " & Drawn);
+      Lay ("<p style='margin:0'>aaaabbbb</p>", 300);
+      declare
+         Plain : constant Float := S.Flow.Rows (1).Width;
+      begin
+         Lay ("<p style='margin:0'>aaaa" & Soft & "bbbb</p>", 300);
+         Assert (Drawn = "aaaa bbbb|" and then abs (S.Flow.Rows (1).Width - Plain) < 0.01,
+                 "a soft hyphen takes no space " & Drawn & S.Flow.Rows (1).Width'Image & Plain'Image);
+      end;
+      --  A break with a hyphen is taken only where the hyphen fits too.
+      Lay ("<p style='margin:0'>x aaaa</p>", 300);
+      declare
+         Room : constant Float := S.Flow.Rows (1).Width;
+      begin
+         Lay ("<p style='margin:0'>x aaaa-</p>", 300);
+         Assert (S.Flow.Rows (1).Width > Float'Ceiling (Room), "the hyphen takes room");
+         Lay ("<p style='margin:0'>x aaaa" & Soft & "bbbb</p>", Positive (Float'Ceiling (Room)));
+         Assert (Ada.Strings.Fixed.Head (Drawn, 3) = "x |"
+                 and then (for all R of S.Flow.Rows => R.Width <= Float'Ceiling (Room) + 0.01),
+                 "no room for the hyphen " & Drawn);
+      end;
+      Lay ("<p style='margin:0;hyphens:none'>" & "aaaa" & Soft & "bbbb aaaa" & Soft & "bbbb aaaa" & Soft
+           & "bbbb</p>", 70);
+      Assert (Count ("~") = 0 and then Count ("aaaa|") + Count ("aaaa |") = 0,
+              "hyphens: none breaks at no soft hyphen " & Drawn);
       Ada.Directories.Delete_File (File);
    end;
    Test_Endurance (Font);

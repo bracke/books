@@ -360,13 +360,14 @@ package body Books.Desktop is
          end loop;
       end Loader;
 
-      --  Give Options the reading font, spacing and alignment chosen.
+      --  Give Options the reading font, spacing, alignment and hyphenation chosen.
       procedure Reading_Options (Options : in out Styles.Preferences) is
       begin
          Options.Font := V.Preferences.Font;
          Options.Spacing := V.Preferences.Spacing;
          Options.Paragraphs := V.Preferences.Paragraphs;
          Options.Align := V.Preferences.Align;
+         Options.Hyphenate := V.Preferences.Hyphenate;
       end Reading_Options;
 
       procedure Pump (Wait : Boolean := False) is
@@ -836,7 +837,7 @@ package body Books.Desktop is
          procedure Adjust (Row : Typeset_Row; Forward : Boolean) is
             P : Settings.Config renames V.Preferences;
             Step : constant Integer := (if Forward then 1 else -1);
-            use type Styles.Text_Alignment;
+            use type Styles.Text_Alignment, Styles.Hyphenation_Choice;
          begin
             case Row is
                when Font_Row =>
@@ -876,6 +877,12 @@ package body Books.Desktop is
                      P.Align := Styles.Text_Alignment'Succ (P.Align);
                   elsif not Forward and then P.Align /= Styles.Text_Alignment'First then
                      P.Align := Styles.Text_Alignment'Pred (P.Align);
+                  end if;
+               when Hyphenation_Row =>
+                  if Forward and then P.Hyphenate /= Styles.Hyphenation_Choice'Last then
+                     P.Hyphenate := Styles.Hyphenation_Choice'Succ (P.Hyphenate);
+                  elsif not Forward and then P.Hyphenate /= Styles.Hyphenation_Choice'First then
+                     P.Hyphenate := Styles.Hyphenation_Choice'Pred (P.Hyphenate);
                   end if;
                when Look_Row =>
                   if Forward and then Settings."/=" (P.Look, Settings.Appearance'Last) then
@@ -1706,10 +1713,21 @@ package body Books.Desktop is
          for Row in 1 .. 3 loop
             Press (K.Down);
          end loop;
+         --  Hyphenation on, restyling the book, then as the book has it.
+         Press (K.Right);
+         Drain;
+         if Styles."/=" (V.Preferences.Hyphenate, Styles.Hyphenation_On)
+           or else Styles."/=" (Active.Options.Hyphenate, Styles.Hyphenation_On)
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Left);
+         Press (K.Down);
          Press (K.Right);
          Press (K.Right);
          Drain;
          if Settings."/=" (V.Preferences.Look, Settings.Sepia_Look)
+           or else Styles."/=" (Active.Options.Hyphenate, Styles.Book_Hyphenation)
            or else Guikit.Draw."/=" (V.Theme, Guikit.Draw.Theme_Light)
            or else Guikit.Draw."/=" (Guikit.Draw.Color_For (Guikit.Draw.Main_Color, V.Theme),
                                      Looks.Sepia (Guikit.Draw.Main_Color))

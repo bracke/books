@@ -19,6 +19,9 @@ package Books.Styles is
    type Sides is array (Side) of Boolean;
    type Case_Transform is (No_Transform, Uppercase, Lowercase, Capitalize);
    type Caps_Kind is (Normal_Caps, Small_Caps, All_Small_Caps);
+   --  CSS hyphens: only at soft hyphens, also where the language's patterns
+   --  allow, or never.
+   type Hyphen_Mode is (Manual_Hyphens, Auto_Hyphens, No_Hyphens);
    --  float, and the floats clear moves a box below.
    type Float_Kind is (No_Float, Float_Left, Float_Right);
    type Clear_Kind is (No_Clear, Clear_Left, Clear_Right, Clear_Both);
@@ -39,6 +42,7 @@ package Books.Styles is
       --  they change what is drawn, never the text.
       Transform : Case_Transform := No_Transform;
       Caps : Caps_Kind := Normal_Caps;
+      Hyphens : Hyphen_Mode := Manual_Hyphens;
       Letter_Spacing, Word_Spacing : Pixels := 0.0;
       Size : Float range 4.0 .. 256.0 := 18.0;
       Leading : Float range 0.5 .. 8.0 := 1.4;
@@ -126,6 +130,9 @@ package Books.Styles is
    --  How the reader aligns body text: as the book does, from the start, or
    --  justified. Centred and right-aligned text keeps the book's alignment.
    type Text_Alignment is (Book_Alignment, Start_Alignment, Justified);
+   --  Whether the reader hyphenates: as the book says, wherever the book
+   --  does not forbid it, or only at the book's soft hyphens.
+   type Hyphenation_Choice is (Book_Hyphenation, Hyphenation_On, Hyphenation_Off);
    --  Line spacing the reader sets, in hundredths of the font size; 0 keeps
    --  the book's.
    subtype Line_Spacing is Natural range 0 .. 300;
@@ -157,6 +164,7 @@ package Books.Styles is
       Spacing : Line_Spacing := Book_Line_Spacing;
       Paragraphs : Paragraph_Spacing := Book_Paragraph_Spacing;
       Align : Text_Alignment := Book_Alignment;
+      Hyphenate : Hyphenation_Choice := Book_Hyphenation;
       --  Device pixels per CSS pixel: absolute lengths, the base size and
       --  images' natural sizes are multiplied by it.
       Scale : Float range 0.01 .. 8.0 := 1.0;

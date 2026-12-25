@@ -42,6 +42,7 @@ package body Books.Rendering is
               (if P.Paragraphs = Styles.Book_Paragraph_Spacing then Text ("typeset.book")
                else Decimal (P.Paragraphs) & " em"),
             when Alignment_Row => Text ("typeset." & P.Align'Image),
+            when Hyphenation_Row => Text ("typeset." & P.Hyphenate'Image),
             when Look_Row => Text ("typeset." & P.Look'Image));
    end Typeset_Value;
 

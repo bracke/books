@@ -26,12 +26,13 @@ package Books.Settings is
       Width : Positive range 320 .. 16384 := 1024;
       Height : Positive range 240 .. 16384 := 768;
       Look : Appearance := System_Look;
-      --  The reading font, and line spacing, paragraph spacing and alignment
-      --  in place of the book's (Styles.Preferences).
+      --  The reading font, and line spacing, paragraph spacing, alignment
+      --  and hyphenation in place of the book's (Styles.Preferences).
       Font : Books.Styles.Reader_Font;
       Spacing : Books.Styles.Line_Spacing := Books.Styles.Book_Line_Spacing;
       Paragraphs : Books.Styles.Paragraph_Spacing := Books.Styles.Book_Paragraph_Spacing;
       Align : Books.Styles.Text_Alignment := Books.Styles.Book_Alignment;
+      Hyphenate : Books.Styles.Hyphenation_Choice := Books.Styles.Book_Hyphenation;
       Mode : Natural range 0 .. 2 := 0;
       Margin : Natural range 8 .. 140 := 36;
       Column : Positive range 320 .. 1400 := 820;

@@ -12,6 +12,8 @@ with Books.Budgets;
 with Books.Jobs;
 with Books.Limits;
 with Books.Reader;
+with Books.Documents;
+with Books.Styles;
 with Books.Media;
 with Books.Files;
 with Books.Embedded;
@@ -563,6 +565,22 @@ begin
               and then S.Flow.Rows (2).Height < 8.0, "one page, its text at the page's scale");
       Draw (S'Access, V, Font, Frame);
       Assert (Frame.Icon_Quad_Count = 1 and then Frame.Glyph_Vertex_Count > 0, "a fixed page drawn");
+      --  None of the reader's text settings reach a fixed page.
+      declare
+         use type Books.Styles.Hyphen_Mode, Books.Styles.Alignment;
+         Page : Books.Documents.Chapter;
+         Loaded : Code;
+         Halt : Books.Jobs.Cancellation;
+      begin
+         Books.Documents.Load (S.Book, S.Pub, 1, Halt, Page, Loaded,
+                               (Hyphenate => Books.Styles.Hyphenation_On, Spacing => 200,
+                                Align => Books.Styles.Justified, others => <>));
+         Assert (Loaded = OK and then Page.Fixed
+                 and then (for all N of Page.Info => N.Style.Hyphens = Books.Styles.Manual_Hyphens
+                                                     and then N.Style.Leading /= 2.0
+                                                     and then N.Style.Align /= Books.Styles.Justify),
+                 "a fixed page keeps the book's text settings");
+      end;
       Books.Reader.Resize (S, Font, 600, 200);
       Assert (S.Doc.Page_Width = 150 and then Near (S.Flow.Rows (1).X, 225.0), "fitted again when resized");
       Books.Reader.Resize (S, Font, 300, 400);
