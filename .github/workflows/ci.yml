@@ -165,6 +165,8 @@ jobs:
           ./bin/books_tests
       - name: Windowless smokes
         working-directory: books
+        # Each runs in seconds; a hang fails here, not at the job's limit.
+        timeout-minutes: 10
         env:
           I18N_DATA_DIR: ${{ github.workspace }}/i18n/share/i18n
         run: |

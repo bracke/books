@@ -113,19 +113,16 @@ package body Books.Heap is
       return Within (Bytes);
    end Fits;
 
-   --  Set while this task's own allocation is in malloc, so the allocator's
-   --  question (Admit) is not asked of it a second time.
-   In_Own : Boolean := False with Thread_Local_Storage;
-
    --  What the allocator asks before each allocation C makes, where the host
    --  lets it (Hostkit.Foreign_Allocations): within the ceiling, with no
-   --  grace, since C is told no by a null and raises nothing.
+   --  grace, since C is told no by a null and raises nothing. Not asked of
+   --  this program's own, which are checked here first and reach malloc
+   --  between Begin_Unasked and End_Unasked. It uses no thread-local storage:
+   --  on macOS a thread's first use of it allocates, and so would come back
+   --  here, as CI's windowless smokes hung there.
    function Admit (Bytes : Interfaces.C.size_t) return Boolean with Convention => C;
    function Admit (Bytes : Interfaces.C.size_t) return Boolean is
    begin
-      if In_Own then
-         return True;
-      end if;
       Sample_When_Due (Size_T (Bytes));
       return Fits (Size_T (Bytes));
    end Admit;
@@ -180,9 +177,9 @@ package body Books.Heap is
       if not Room (Wanted) then
          Refuse ("heap exhausted");
       end if;
-      In_Own := True;
+      Hostkit.Foreign_Allocations.Begin_Unasked;
       Block := C_Malloc (Wanted);
-      In_Own := False;
+      Hostkit.Foreign_Allocations.End_Unasked;
       if Block = System.Null_Address then
          Refuse ("heap exhausted");
       end if;
@@ -211,9 +208,9 @@ package body Books.Heap is
       if Wanted > Size_T (Before) and then not Room (Wanted - Size_T (Before)) then
          Refuse ("heap exhausted");
       end if;
-      In_Own := True;
+      Hostkit.Foreign_Allocations.Begin_Unasked;
       Block := C_Realloc (Ptr, Wanted);
-      In_Own := False;
+      Hostkit.Foreign_Allocations.End_Unasked;
       if Block = System.Null_Address then
          Refuse ("heap exhausted");
       end if;
