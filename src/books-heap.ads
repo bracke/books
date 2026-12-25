@@ -1,0 +1,46 @@
+with System;
+with Books.Limits;
+
+--  Every Ada allocation in the process, counted and capped.
+--
+--  This replaces GNAT's own System.Memory by exporting the three symbols the
+--  run-time and every allocator call: __gnat_malloc, __gnat_free and
+--  __gnat_realloc. So a decoder's tables, the shaper's buffers and the
+--  toolkit's widgets are counted with everything else, by whichever library
+--  allocated them, on every host -- where the host's own ceiling
+--  (Books.Memory) holds only on Linux and Windows. Past the ceiling an
+--  allocator raises Storage_Error, as it does when the memory is gone.
+--
+--  A block is counted at the size malloc really gave it
+--  (Hostkit.Allocations), so freeing it takes back what was added: no header
+--  is put in front, and a block that C code frees, or that came from C and is
+--  freed here, is only miscounted, never corrupted.
+--
+--  The count is checked before each allocation and updated after it, both
+--  atomically, so tasks allocating at the same instant can each pass the check
+--  and go past the ceiling by what they asked for together.
+--
+--  Linked into a program by withing it. It has no elaboration code: the
+--  run-time allocates before any package is elaborated.
+package Books.Heap is
+
+   type Size_T is mod System.Memory_Size;
+
+   --  The bytes the process holds through these, and the ceiling on them.
+   function Used return Limits.Size;
+   function Ceiling return Limits.Size;
+
+   --  Move the ceiling; Limits.Max_Process until moved. For tests: a lower
+   --  ceiling refuses what is past it at once, and nothing already held is
+   --  given back.
+   procedure Set_Ceiling (Bytes : Limits.Size);
+
+   --  What __gnat_malloc, __gnat_free and __gnat_realloc do, callable by
+   --  name. The exported three are declared in the body: a unit that saw them
+   --  beside System.Memory's own declarations would be refused for naming the
+   --  same symbols twice.
+   function Allocate (Size : Size_T) return System.Address;
+   procedure Deallocate (Ptr : System.Address);
+   function Reallocate (Ptr : System.Address; Size : Size_T) return System.Address;
+
+end Books.Heap;

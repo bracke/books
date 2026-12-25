@@ -64,15 +64,23 @@ the layout pool once it is built. Search results are charged with their snippets
 atlas combined with a chapter's book fonts and the rows of an image cut to fit a frame,
 are charged against 128 MiB: without room the host's fonts draw the chapter, and a cut
 image is left out with the limit shown. GPU textures and buffers are uploaded from these
-charged bytes. These limits exclude a decoder's own tables, glyph shaping, the toolkit's
-widgets, duplicate copies, metadata and other heap overhead. Those are bounded by the
-process-wide limit instead:
-at start Books lowers the host's data-size limit (RLIMIT_DATA: heap, task stacks and
-private mappings) to 6 GiB (Limits.Max_Process), keeping a lower one a user set, so an
-allocation past it fails as Storage_Error and the work needing it is refused rather
-than the host running out of memory. Linux enforces this limit; macOS accepts it but
-does not enforce it, and Windows has none, so there the pools are the only bound. GPU
-memory the driver maps from the device is not counted.
+charged bytes. Everything else Ada allocates is
+counted too, by whichever library allocated it: a decoder's own tables, glyph shaping, the
+toolkit's widgets, copies, metadata and the run-time's own blocks. Books.Heap replaces
+GNAT's three allocator entry points (__gnat_malloc, __gnat_free, __gnat_realloc), counts
+each block at the size malloc gave it and refuses an allocation past 6 GiB
+(Limits.Max_Process) with Storage_Error, so the work needing it is refused rather than the
+host running out of memory. This holds on every host. Raising that Storage_Error itself
+allocates, so a refusal lets its task take up to eight blocks of at most 4 KiB past the
+ceiling for the raise. Tasks allocating at the same instant can together pass the ceiling by
+what they asked for. Memory C libraries allocate (GLFW, the Vulkan loader and driver) is
+outside that count. For it, Books also has the host enforce the same 6 GiB
+(Hostkit.Memory_Ceiling), keeping a lower ceiling a user set. Linux enforces it as the
+data-size limit (RLIMIT_DATA: heap, task stacks and private mappings), which programs Books
+starts inherit, and Windows as a job object's process-memory limit on committed memory, which programs Books starts (a browser
+for a link) break away from. macOS has no such ceiling, since its allocator's memory is not
+counted against the data-size limit, so there C libraries are not bounded. GPU memory the
+driver keeps on the device is not counted on any host.
 
 A chapter has a 256 KiB stylesheet budget, 32 imports, import depth eight, a four
 million unit CSS work budget and a 32 KiB paragraph limit for segmentation scratch

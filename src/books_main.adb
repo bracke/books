@@ -1,4 +1,6 @@
 with Books.Desktop;
+with Books.Heap;
+pragma Unreferenced (Books.Heap);
 with Books.Memory;
 with Books_Config;
 with Hostkit.Host;

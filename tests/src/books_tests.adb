@@ -18,11 +18,14 @@ with Books.Errors; use Books.Errors;
 with Books.Types; use Books.Types;
 with Ada.Command_Line;
 with Ada.Directories;
+with Ada.Unchecked_Deallocation;
 with Books.Containers;
 with Hostkit.Fs;
 with Books.Files;
 with Books.Budgets;
 with Books.Memory;
+with Books.Heap;
+with System;
 with GNAT.OS_Lib;
 with Hostkit.Host;
 with AUnit.Assertions; use AUnit.Assertions;
@@ -65,8 +68,19 @@ procedure Books_Tests is
       end loop;
       --  The process-wide limit, in a child: a 7 GiB allocation refused once
       --  it is set, and not without it (the negative control), where the host
-      --  enforces a data-size limit.
-      if Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.Linux) then
+      --  enforces one. Windows runs only the first: committing 7 GiB without
+      --  the limit depends on the runner's page file.
+      if Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.Windows) then
+         declare
+            Capped : GNAT.OS_Lib.Argument_List := [new String'("--probe-memory"), new String'("capped")];
+         begin
+            Assert (GNAT.OS_Lib.Spawn (Ada.Command_Line.Command_Name, Capped) = 0,
+                    "an allocation past the process limit refused");
+            for A of Capped loop
+               GNAT.OS_Lib.Free (A);
+            end loop;
+         end;
+      elsif Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.Linux) then
          declare
             Self : constant String := Ada.Command_Line.Command_Name;
             Capped : GNAT.OS_Lib.Argument_List := [new String'("--probe-memory"), new String'("capped")];
@@ -106,6 +120,139 @@ procedure Books_Tests is
          end;
       end loop;
    end Boundaries;
+
+   --  Every Ada allocation is counted at what malloc gave, given back when
+   --  freed, and refused past the ceiling without losing what was held.
+   procedure Heap (T : in out Context) is
+      pragma Unreferenced (T);
+      use type System.Address;
+      use type Books.Heap.Size_T;
+      package H renames Books.Heap;
+      type Block is array (Positive range <>) of Character;
+      type Block_Access is access Block;
+      MiB_1 : constant := 1_024 * 1_024;
+      Kept : constant Size := H.Ceiling;
+      Before : Size;
+      A, B : System.Address;
+      Held : Block_Access;
+      Refused : Boolean;
+   begin
+      Assert (Kept = Max_Process, "the ceiling starts at the process limit");
+      Assert (H.Used > 0, "the run-time's own allocations are counted");
+
+      Before := H.Used;
+      A := H.Allocate (MiB_1);
+      Assert (A /= System.Null_Address and then H.Used >= Before + MiB_1, "an allocation is counted");
+      H.Deallocate (A);
+      Assert (H.Used = Before, "and given back when freed");
+      H.Deallocate (System.Null_Address);
+      Assert (H.Used = Before, "freeing nothing changes nothing");
+
+      Held := new Block (1 .. MiB_1);
+      Assert (H.Used >= Before + MiB_1, "an Ada allocator ends here");
+      Held (1) := 'x';
+      declare
+         procedure Free is new Ada.Unchecked_Deallocation (Block, Block_Access);
+      begin
+         Free (Held);
+      end;
+      Assert (H.Used = Before, "and Unchecked_Deallocation gives it back");
+
+      A := H.Allocate (0);
+      Assert (A /= System.Null_Address and then H.Used > Before, "an empty block is still a block");
+      H.Deallocate (A);
+
+      begin
+         A := H.Allocate (H.Size_T'Last);
+         Refused := False;
+      exception
+         when Storage_Error => Refused := True;
+      end;
+      Assert (Refused and then H.Used = Before, "an object too large is refused");
+
+      --  Past a lowered ceiling: refused, and nothing held is lost.
+      H.Set_Ceiling (H.Used + 4 * MiB_1);
+      begin
+         Before := H.Used;
+         begin
+            Held := new Block (1 .. 8 * MiB_1);
+            Refused := False;
+         exception
+            when Storage_Error => Refused := True;
+         end;
+         Assert (Refused and then H.Used = Before, "an allocation past the ceiling is refused");
+
+         A := H.Allocate (MiB_1);
+         Assert (H.Used >= Before + MiB_1, "one within it is made");
+         A := H.Reallocate (A, 2 * MiB_1);
+         Assert (A /= System.Null_Address and then H.Used >= Before + 2 * MiB_1, "a block grown within it");
+         begin
+            B := H.Reallocate (A, 8 * MiB_1);
+            Refused := B = System.Null_Address;
+         exception
+            when Storage_Error => Refused := True;
+         end;
+         Assert (Refused and then H.Used >= Before + 2 * MiB_1, "a block grown past it is refused");
+         A := H.Reallocate (A, 1_000);
+         Assert (H.Used < Before + MiB_1, "a block shrunk gives back the rest");
+         H.Deallocate (A);
+         Assert (H.Used = Before, "and freed gives back all of it");
+
+         A := H.Reallocate (System.Null_Address, MiB_1);
+         Assert (A /= System.Null_Address and then H.Used >= Before + MiB_1, "growing nothing allocates");
+         H.Deallocate (A);
+         A := H.Allocate (16);
+         begin
+            B := H.Reallocate (A, H.Size_T'Last);
+            Refused := False;
+         exception
+            when Storage_Error => Refused := True;
+         end;
+         Assert (Refused, "growing to an object too large is refused");
+         H.Deallocate (A);
+
+         --  Already past it, a block bigger than the grace is refused at once.
+         H.Set_Ceiling (H.Used - 1);
+         begin
+            A := H.Allocate (4_097);
+            Refused := False;
+         exception
+            when Storage_Error => Refused := True;
+         end;
+         Assert (Refused, "past the ceiling a block is refused");
+
+         --  The raise that refused it took a few small blocks past the
+         --  ceiling, and its task gets no more than eight; then even a byte is
+         --  refused, and raising that refusal works too.
+         declare
+            Given : Natural := 0;
+            Taken : array (1 .. 9) of System.Address := [others => System.Null_Address];
+         begin
+            Refused := False;
+            for Index in Taken'Range loop
+               begin
+                  Taken (Index) := H.Allocate (1);
+                  Given := Given + 1;
+               exception
+                  when Storage_Error =>
+                     Refused := True;
+                     exit;
+               end;
+            end loop;
+            for Block of Taken loop
+               H.Deallocate (Block);
+            end loop;
+            Assert (Refused and then Given in 1 .. 7,
+                    "past the ceiling only what the raise left of the grace:" & Given'Image);
+         end;
+      exception
+         when others =>
+            H.Set_Ceiling (Kept);
+            raise;
+      end;
+      H.Set_Ceiling (Kept);
+      Assert (H.Ceiling = Kept, "the ceiling put back");
+   end Heap;
 
    procedure Archives (T : in out Context) is
       pragma Unreferenced (T);
@@ -231,6 +378,7 @@ procedure Books_Tests is
       S : constant AUnit.Test_Suites.Access_Test_Suite := AUnit.Test_Suites.New_Suite;
    begin
       S.Add_Test (Caller.Create ("limits", Boundaries'Access));
+      S.Add_Test (Caller.Create ("heap", Heap'Access));
       S.Add_Test (Caller.Create ("EPUB containers", Archives'Access));
       S.Add_Test (Caller.Create ("internal references", References'Access));
       S.Add_Test (Caller.Create ("metadata XML", Metadata'Access));
@@ -279,6 +427,8 @@ begin
          Capped : constant Boolean := Ada.Command_Line.Argument (2) = "capped";
          Made : Boolean;
       begin
+         --  The host's ceiling alone: Books.Heap's would refuse it too.
+         Books.Heap.Set_Ceiling (Size'Last);
          if Capped and then not Books.Memory.Cap then
             Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
             return;
