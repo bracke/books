@@ -169,6 +169,28 @@ begin
          Assert (Text'Length > 0 and then Slice (S.Doc.Visible, Byte + 1, Byte + 5) = "after",
                  "a character offset skips a picture's mark");
       end;
+      --  A picture as wide as the line, on a row of its own: its lines still
+      --  start one after another, as a screen reader needs them.
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Picture => PNG, Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before <img src='image' style='width:100%'/>after</p>"
+        & "</body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 320);
+      Draw (S'Access, V, Font, Frame);
+      Para := 0;
+      for I in V.Access_Details.First_Index .. V.Access_Details.Last_Index loop
+         if Index (V.Access_Details (I).Content, "before") > 0 then
+            Para := I;
+         end if;
+      end loop;
+      declare
+         Lines : Guikit.Draw.Accessibility_Line_Vectors.Vector renames V.Access_Details (Para).Lines;
+      begin
+         Assert (Para > 0 and then Natural (Lines.Length) >= 2 and then Lines (1).First = 0
+                 and then (for all I in Lines.First_Index + 1 .. Lines.Last_Index =>
+                             Lines (I).First > Lines (I - 1).First)
+                 and then Lines.Last_Element.First = Index (V.Access_Details (Para).Content, "after") - 1,
+                 "a picture on a row of its own keeps the lines in order" & Lines.Length'Image);
+      end;
    end;
    --  Two images cut by the same scroll, side by side in columns: each
    --  one's rows are charged, together.

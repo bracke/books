@@ -790,6 +790,8 @@ package body Books.Rendering is
          Group_Level : Natural := 0;
          Group_First, Group_Limit : Natural := 0;
          GX0, GY0, GX1, GY1 : Integer := 0;
+         --  The group's rows, each its first byte and where it is drawn.
+         Group_Rows : Accessibility_Line_Vectors.Vector;
 
          --  A heading's level, from its element's name (h1 .. h6).
          function Heading_Level (Node : Positive) return Natural is
@@ -812,6 +814,10 @@ package body Books.Rendering is
          procedure Flush is
             Content : Unbounded_String;
             Before_Start, Before_End, Before_Caret : Natural := 0;
+            --  The rows as lines, each from the character its first byte is.
+            Lines : Accessibility_Line_Vectors.Vector;
+            Characters : Natural := 0;
+            Next_Row : Positive := 1;
             Caret : constant Integer := (if Own then Reader.Caret_At (S.all) else -1);
             Low  : constant Natural := S.Selection_Start;
             High : constant Natural := S.Selection_End;
@@ -832,7 +838,15 @@ package body Books.Rendering is
                                        elsif Lead < 16#F0# then 3 else 4));
                   Piece : constant String := Slice (Doc.Visible, B + 1, Stop);
                begin
+                  while Next_Row <= Group_Rows.Last_Index and then Group_Rows (Next_Row).First <= B loop
+                     --  A row of pictures alone starts at the line after it.
+                     if Lines.Is_Empty or else Characters > Lines.Last_Element.First then
+                        Lines.Append ((Group_Rows (Next_Row) with delta First => Characters));
+                     end if;
+                     Next_Row := Next_Row + 1;
+                  end loop;
                   if Piece /= Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#) then
+                     Characters := Characters + 1;
                      Append (Content, Piece);
                      Before_Start := Before_Start + Boolean'Pos (B < Low);
                      Before_Caret := Before_Caret + Boolean'Pos (B < Caret);
@@ -850,7 +864,9 @@ package body Books.Rendering is
                Caret => (if Caret in Group_First .. Group_Limit then Before_Caret else -1),
                Selection_First => (if Have then Before_Start else 0),
                Selection_Last  => (if Have then Before_End else 0),
-               Level => Group_Level, others => <>);
+               Level => Group_Level, Lines => (if Natural (Lines.Length) > 1 then Lines
+                                                else Accessibility_Line_Vectors.Empty_Vector),
+               others => <>);
             if Own then
                V.Access_Spans (Group_Slot) := (First => Group_First, Limit => Group_Limit);
             end if;
@@ -899,6 +915,8 @@ package body Books.Rendering is
                      if Row.Limit > Row.First then
                         if Block /= 0 and then Block = Group_Block and then Row.First >= Group_Limit then
                            Group_Limit := Row.Limit;
+                           Group_Rows.Append (Accessibility_Line'(Row.First, X0, Y0, X1 - X0,
+                                                                     Y1 - Y0));
                            GX0 := Integer'Min (GX0, X0);
                            GY0 := Integer'Min (GY0, Y0);
                            GX1 := Integer'Max (GX1, X1);
@@ -912,6 +930,9 @@ package body Books.Rendering is
                            Group_Level := Level;
                            Group_First := Row.First;
                            Group_Limit := Row.Limit;
+                           Group_Rows.Clear;
+                           Group_Rows.Append (Accessibility_Line'(Row.First, X0, Y0, X1 - X0,
+                                                                     Y1 - Y0));
                            GX0 := X0;
                            GY0 := Y0;
                            GX1 := X1;

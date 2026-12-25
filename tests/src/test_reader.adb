@@ -175,6 +175,29 @@ begin
                  "the paragraph takes several lines");
          Assert (V.Access_Tree (Para).Height > 2 * Natural (R.Flow.Rows (R.Flow.Rows.Last_Index).Height) - 2,
                  "its node covers its lines");
+         --  Its lines: one per row, each from the character its row starts at,
+         --  where the row is drawn.
+         declare
+            Rows : Natural := 0;
+            Second : Natural := 0;
+            Lines : Guikit.Draw.Accessibility_Line_Vectors.Vector renames V.Access_Details (Para).Lines;
+         begin
+            for Row of R.Flow.Rows loop
+               if Row.First >= V.Access_Spans (Para).First and then Row.Limit <= V.Access_Spans (Para).Limit then
+                  Rows := Rows + 1;
+                  if Rows = 2 then
+                     Second := Row.First;
+                  end if;
+               end if;
+            end loop;
+            Assert (Natural (Lines.Length) = Rows and then Lines (1).First = 0
+                    and then Lines (1).X = V.Access_Tree (Para).X and then Lines (1).Y = V.Access_Tree (Para).Y,
+                    "a line per row, the first where the node starts" & Lines.Length'Image & Rows'Image);
+            Assert (Byte_At (R.Doc.Visible, V.Access_Spans (Para), Lines (2).First) = Second
+                    and then Lines (2).Y >= Lines (1).Y + Lines (1).Height and then Lines (2).Height > 0,
+                    "the second from its row's first character, below the first");
+            Assert (V.Access_Details (Heading).Lines.Is_Empty, "a one-line node has no lines");
+         end;
          --  A selection of "nough" (characters 14 .. 19, the é one), shown in characters.
          Select_Bytes (R, Byte_At (R.Doc.Visible, V.Access_Spans (Para), 14),
                        Byte_At (R.Doc.Visible, V.Access_Spans (Para), 19));
