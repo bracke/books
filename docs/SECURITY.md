@@ -53,9 +53,20 @@ another ZIP is read into memory whole, at most 128 MiB (Limits.Max_Inner_Book), 
 against a 256 MiB pool while it is open; it is then the book's snapshot, and the outer file
 is closed. These pools hold across all
 tabs, so a book or chapter past what other tabs leave is refused as too large. Shared
-leases return capacity when the last owner releases a resource. These limits exclude
-decoder scratch allocations, in-progress reflow, UI and GPU buffers, duplicate copies,
-metadata and other heap overhead. Those are bounded by the process-wide limit instead:
+leases return capacity when the last owner releases a resource. Working memory has pools
+of its own, across all tabs too. An image's decode in progress is charged its encoded
+bytes and four bytes for each pixel its header declares (the most the decode bounds allow
+when it declares none), against 256 MiB; a decode waits while others hold the pool,
+for at most ten seconds, then the image is refused. A layout being built is charged its
+vectors as they grow, before each paragraph, against 256 MiB, and the charge moves to
+the layout pool once it is built. Search results are charged with their snippets against
+16 MiB, and the list ends where the pool does. Each view's display buffers, its glyph
+atlas combined with a chapter's book fonts and the rows of an image cut to fit a frame,
+are charged against 128 MiB: without room the host's fonts draw the chapter, and a cut
+image is left out with the limit shown. GPU textures and buffers are uploaded from these
+charged bytes. These limits exclude a decoder's own tables, glyph shaping, the toolkit's
+widgets, duplicate copies, metadata and other heap overhead. Those are bounded by the
+process-wide limit instead:
 at start Books lowers the host's data-size limit (RLIMIT_DATA: heap, task stacks and
 private mappings) to 6 GiB (Limits.Max_Process), keeping a lower one a user set, so an
 allocation past it fails as Storage_Error and the work needing it is refused rather

@@ -276,6 +276,8 @@ package body Books.Layout is
       Measuring : Boolean; Column_Limits : in out Limit_Maps.Map)
    is
       Text : constant String := To_String (Doc.Visible);
+      Work : Budgets.Lease;
+      Charged : Limits.Size := 0;
       Node : Positive := 1;
       Top : Float := 0.0;
       New_Page : Boolean := False;
@@ -2431,6 +2433,29 @@ package body Books.Layout is
          return Result;
       end Grid_Of;
 
+      --  What the layout's vectors hold so far.
+      function Built return Limits.Size is
+        (Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
+         Limits.Size (Result.Rows.Capacity) * (Line'Size / 8) +
+         Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8) +
+         Limits.Size (Result.Rules.Capacity) * (Rule'Size / 8) +
+         Limits.Size (Result.Fragments.Capacity) * (Area'Size / 8));
+
+      --  Charge the layout built so far against the reflow pool before each
+      --  paragraph, when its vectors have grown (they double, so seldom):
+      --  past what other layouts in progress leave, it is refused as too
+      --  large. Once built, the charge moves to the layout pool.
+      procedure Charge_Work is
+         Now : constant Limits.Size := Built;
+      begin
+         if Now > Charged then
+            Charged := Now;
+            if not Budgets.Reserve (Work, Budgets.Reflows, Charged) then
+               raise Overflow;
+            end if;
+         end if;
+      end Charge_Work;
+
       procedure Paragraph (Start, Last : Positive; LF : Boolean) is
          Data : constant String (1 .. Last - Start) := Text (Start .. Last - 1);
          Boundaries : constant Seg.Offset_Array := Seg.Boundaries (Data, Seg.Grapheme);
@@ -3431,6 +3456,7 @@ package body Books.Layout is
             raise Overflow;
          elsif I > Text'Last or else Text (I) = ASCII.LF then
             if I /= Start then
+               Charge_Work;
                while Node <= Doc.Info.Last_Index and then
                  (Doc.Info (Node).Kind not in Documents.Text_Node | Documents.Image
                   or else Doc.Info (Node).Limit < Start)
@@ -3468,14 +3494,7 @@ package body Books.Layout is
             end if;
          end loop;
       end if;
-      if not Budgets.Reserve
-        (Result.Reservation, Budgets.Layouts,
-         Limits.Size (Result.Items.Capacity) * (Glyph'Size / 8) +
-         Limits.Size (Result.Rows.Capacity) * (Line'Size / 8) +
-         Limits.Size (Result.Decorations.Capacity) * (Box'Size / 8) +
-         Limits.Size (Result.Rules.Capacity) * (Rule'Size / 8) +
-         Limits.Size (Result.Fragments.Capacity) * (Area'Size / 8))
-      then
+      if not Budgets.Reserve (Result.Reservation, Budgets.Layouts, Built) then
          raise Overflow;
       end if;
    exception

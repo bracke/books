@@ -1,5 +1,6 @@
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
+with Books.Budgets;
 with Books.Containers;
 with Books.Documents;
 with Books.Errors;
@@ -82,6 +83,8 @@ package Books.Reader is
       Backwards : Boolean := False;
       Search_Settings : Search.Options;
       Matches : Results.Vector;
+      --  The results charged against the search pool (Budgets.Searches).
+      Matches_Charge : Budgets.Lease;
       Truncated, Wrapped : Boolean := False;
       Book : Containers.Source;
       Stop : Jobs.Cancellation;

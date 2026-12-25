@@ -1,13 +1,14 @@
 with Ada.Calendar.Formatting;
 with Books.CFI;
 with Books.Files;
+with Books.Limits;
 with Books.Media;
 with Books.URIs;
 with Guikit.Utf8;
 package body Books.Reader is
    use type Styles.Preferences;
    use Ada.Strings.Unbounded, Books.Errors;
-   use type Types.Occurrence_ID, Types.Generation;
+   use type Types.Occurrence_ID, Types.Generation, Limits.Size;
    function Here (S : Session) return Location is (S.Doc.Occurrence, Layout.First_Byte (S.Flow, S.Page));
 
    procedure Push (List : in out Trail.Vector; Value : Location) is
@@ -291,6 +292,7 @@ package body Books.Reader is
       S.Page_Totals.Clear;
       S.Search_Settings := (others => <>);
       S.Matches.Clear;
+      Budgets.Release (S.Matches_Charge);
       S.Wrapped := False;
       S.Truncated := False;
       S.Target_Width := Width;
@@ -1052,6 +1054,7 @@ package body Books.Reader is
       Full : exception;
       Doc : Documents.Chapter;
       Hit, Other : Search.Span;
+      Held : Limits.Size := 0;
 
       procedure Record_Hit (Value : Search.Span) is
          Last : Natural := Natural'Min (Length (Doc.Visible), Value.First + 96);
@@ -1064,11 +1067,18 @@ package body Books.Reader is
          while Last < Length (Doc.Visible) and then Character'Pos (Element (Doc.Visible, Last + 1)) in 128 .. 191 loop
             Last := Last - 1;
          end loop;
+         --  Each result with its snippet, charged before it is kept: past
+         --  what other tabs' results leave, the list ends there.
+         Held := Held + Result_Item'Size / 8 + Limits.Size (Last - Value.First);
+         if not Budgets.Reserve (S.Matches_Charge, Budgets.Searches, Held) then
+            raise Full;
+         end if;
          S.Matches.Append (Result_Item'((Doc.Occurrence, Value.First), Value.Limit,
                            Unbounded_Slice (Doc.Visible, Value.First + 1, Last)));
       end Record_Hit;
    begin
       S.Matches.Clear;
+      Budgets.Release (S.Matches_Charge);
       S.Truncated := False;
       if S.Query = "" then
          return;
@@ -1442,6 +1452,8 @@ package body Books.Reader is
          return;
       elsif Candidate.Pending = List_Matches then
          S.Matches.Move (Candidate.Matches);
+         S.Matches_Charge := Candidate.Matches_Charge;
+         Budgets.Release (Candidate.Matches_Charge);
          S.Truncated := Candidate.Truncated;
          S.Wrapped := False;
          return;

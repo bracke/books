@@ -1,4 +1,5 @@
 with Ada.Strings.Unbounded;
+with Books.Budgets;
 with Books.Reader;
 with Books.Embedded;
 with Books.Chooser;
@@ -48,6 +49,9 @@ package Books.Rendering is
       Miss : Boolean := False;
       Version : Natural := 0;
       Combined : Embedded.Buffers.Holder;
+      --  The display pool's charges (Budgets.Display): Combined while the
+      --  view keeps it, and the image rows the last frame cut to fit.
+      Combined_Charge, Frame_Charge : Budgets.Lease;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;

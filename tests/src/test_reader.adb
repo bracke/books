@@ -191,6 +191,43 @@ begin
       Books.Layout.Reflow (S.Doc, Font, 200, 200, Stop, Flow, Status);
       Assert (Status = Stopped and then Flow.Rows.Is_Empty, "cancelled reflow");
    end;
+   --  A layout in progress is charged against the reflow pool as its vectors
+   --  grow, and the charge moves to the layout pool once it is built.
+   declare
+      use Books.Budgets;
+      use type Books.Limits.Size;
+      Stop : Books.Jobs.Cancellation;
+      Flow : Books.Layout.Flow;
+      Status : Code;
+      Full : Lease;
+      Text : Unbounded_String;
+      Before : Books.Limits.Size;
+      Long : Books.Reader.Session;
+   begin
+      for I in 1 .. 400 loop
+         Append (Text, "<p>a few words in a paragraph</p>");
+      end loop;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                                            & To_String (Text) & "</body></html>"));
+      Books.Reader.Open (Long, File, Font, 200, 200);
+      Assert (Long.Status = OK, "long chapter");
+      Before := Used (Layouts);
+      Books.Layout.Reflow (Long.Doc, Font, 200, 200, Stop, Flow, Status);
+      Assert (Status = OK and then Used (Reflows) = 0 and then Used (Layouts) > Before, "work moved to the layout"
+              & Status'Image & Used (Reflows)'Image & Used (Layouts)'Image & Before'Image);
+      Assert (Reserve (Full, Reflows, Capacity (Reflows)), "reflow pool taken");
+      Books.Layout.Reflow (Long.Doc, Font, 200, 200, Stop, Flow, Status);
+      Assert (Status = Too_Large and then Flow.Items.Is_Empty and then Used (Reflows) = Capacity (Reflows),
+              "no room to lay out" & Status'Image);
+      Release (Full);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+                                            & "<p>one paragraph</p></body></html>"));
+      Books.Reader.Open (Long, File, Font, 200, 200);
+      Assert (Reserve (Full, Reflows, Capacity (Reflows)), "reflow pool taken again");
+      Books.Layout.Reflow (Long.Doc, Font, 200, 200, Stop, Flow, Status);
+      Assert (Status = OK, "one paragraph needs no work charged" & Status'Image);
+      Release (Full);
+   end;
    Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
      "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>office fi fl f<i>i</i></p></body></html>"));
    Open (S, File, Font, 300, 180);

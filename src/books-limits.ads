@@ -46,11 +46,19 @@ package Books.Limits with Pure, SPARK_Mode is
    Document_Cache : constant Size := 512 * MiB;
    Inner_Cache : constant Size := 256 * MiB;
    Snapshot_Cache : constant Size := 1_024 * MiB;
+   --  Working memory, across all tabs: an image's decode in progress (its
+   --  encoded bytes and four bytes a declared pixel), a layout's vectors
+   --  while it is built, the search results tabs hold, and each view's
+   --  display buffers (its combined glyph atlas, image rows cut to fit).
+   Decode_Scratch : constant Size := 256 * MiB;
+   Reflow_Work : constant Size := 256 * MiB;
+   Search_Results : constant Size := 16 * MiB;
+   Display_Buffers : constant Size := 128 * MiB;
    --  The whole process's data (the host's data-size limit: its heap, task
    --  stacks and private mappings), past which an allocation fails as
    --  Storage_Error and the work needing it is refused, rather than the host
    --  running out of memory. It also bounds what no pool above charges:
-   --  decoder scratch, reflow in progress, search results, UI buffers.
+   --  a decoder's own tables, glyph shaping, the toolkit's widgets.
    Max_Process : constant Size := 6 * 1_024 * MiB;
    Max_Workers : constant := 4;
    Max_Queued : constant := 64;

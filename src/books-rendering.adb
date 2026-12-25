@@ -18,6 +18,7 @@ with Guikit.Fonts;
 
 package body Books.Rendering is
    use type Settings.Action;
+   use type Limits.Size;
    use type Documents.Role;
    use type Reader.Operation;
    use Ada.Strings.Unbounded, Guikit.Draw;
@@ -100,7 +101,6 @@ package body Books.Rendering is
    --  resolve a codepoint through the same font. The atlas leaves room for a
    --  chapter's book fonts (Combine) within what guikit uploads.
    function Initialize (Font : in out Textrender.Renderer) return Boolean is
-      use type Limits.Size;
       Primary : constant String := Hostkit.Resources.Beside_Executable ("share/fonts/DejaVuSans.ttf");
       Used : Limits.Size := 0;
    begin
@@ -144,7 +144,26 @@ package body Books.Rendering is
       Layered : constant Boolean := V.Input = Reading;
       M : Textrender.Glyph_Metric;
       Used_Embedded : Boolean := False;
+      Frame_Bytes : Limits.Size := 0;
+      Checked, Room : Boolean := False;
+      Kept : Boolean with Unreferenced;
       function P (N : Integer) return Integer is (Px (V, N));
+
+      --  Whether the chapter's book fonts may be drawn: their atlas joins
+      --  the renderer's in V.Combined, charged against the display pool
+      --  while the view keeps it. With no room there, the host's fonts
+      --  draw the chapter instead.
+      function Book_Fonts return Boolean is
+      begin
+         if not Checked then
+            Checked := True;
+            Room := not V.Combined.Is_Empty
+              or else Budgets.Reserve
+                (V.Combined_Charge, Budgets.Display,
+                 Limits.Size (Font.Atlas_Width) * Limits.Size (Font.Atlas_Height + Embedded.Height));
+         end if;
+         return Room;
+      end Book_Fonts;
       function Load (C : Natural; Italic : Boolean := False) return Boolean is
         (Font.Get_Glyph (C, M, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success
          or else Font.Get_Glyph (16#FFFD#, M) = Textrender.Success);
@@ -153,7 +172,8 @@ package body Books.Rendering is
          K : constant Natural := Embedded.Key (Face, C);
       begin
          if Source = Embedded.Book_Font then
-            if Face > 0 and then S.Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Face, Index)) then
+            if Face > 0 and then S.Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Face, Index)) and then Book_Fonts
+            then
                M := S.Doc.Fonts.Shaped (Embedded.Glyph_Key (Face, Index)).Metric;
                M.Y := M.Y + Font.Atlas_Height;
                Used_Embedded := True;
@@ -163,7 +183,7 @@ package body Books.Rendering is
          elsif Index /= 0 or else Source /= 0 then
             return Font.Get_Glyph_By_Index
               (Index, M, Source, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success;
-         elsif Face > 0 and then S.Doc.Fonts.Items.Contains (K) then
+         elsif Face > 0 and then S.Doc.Fonts.Items.Contains (K) and then Book_Fonts then
             M := S.Doc.Fonts.Items (K).Metric;
             M.Y := M.Y + Font.Atlas_Height;
             Used_Embedded := True;
@@ -330,11 +350,23 @@ package body Books.Rendering is
             Last : constant Integer := Integer'Min (Top (V) + Height (V), Y + H);
             Skip : constant Natural := Integer'Min (P.Height - 1, (First - Y) * P.Height / H);
             Pixels : Shared.Bytes := P.Pixels;
+            Rest : Limits.Size;
          begin
             if First >= Last or else X < L or else X >= L + Slot then
                return;
             end if;
             if Skip > 0 then
+               --  The rows left, copied for this frame and charged until the next.
+               --  With no room, the picture is left out and the limit shown.
+               Rest := Limits.Size (Shared.Length (P.Pixels)) - Limits.Size (4 * P.Width * Skip);
+               if not Budgets.Reserve (V.Frame_Charge, Budgets.Display, Frame_Bytes + Rest) then
+                  V.Overflow := True;
+                  if Frame_Bytes > 0 then
+                     Kept := Budgets.Reserve (V.Frame_Charge, Budgets.Display, Frame_Bytes);
+                  end if;
+                  return;
+               end if;
+               Frame_Bytes := Frame_Bytes + Rest;
                declare
                   Data : Shared.Byte_Vectors.Vector := Shared.To_Vector (P.Pixels);
                begin
@@ -787,6 +819,8 @@ package body Books.Rendering is
       --  The face of last resort, where layout has asked for it, at the same
       --  place in this renderer's chain as in layout's.
       Last_Resort.Sync (Font);
+      --  The last frame's batch has been presented: its rows are given back.
+      Budgets.Release (V.Frame_Charge);
       V.Access_Tree.Clear;
       Describe (Role_Window, Text ("title"), 0, 0, V.Width, V.Height);
       Box (0, 0, V.Width, V.Height, Main_Color);
@@ -1100,6 +1134,7 @@ package body Books.Rendering is
          Combine;
       else
          V.Combined.Clear;
+         Budgets.Release (V.Combined_Charge);
       end if;
       Run.Atlas_Dirty := True;
       Run.Atlas_Version := V.Version;

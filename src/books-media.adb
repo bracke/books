@@ -6,7 +6,7 @@ with Interfaces;
 
 package body Books.Media is
    use Books.Errors;
-   use type Imagelib.Outcome, Imagelib.Format;
+   use type Imagelib.Outcome, Imagelib.Format, Limits.Size;
    type Buffer is access Imagelib.Byte_Array;
    procedure Free is new Ada.Unchecked_Deallocation (Imagelib.Byte_Array, Buffer);
    procedure Decode
@@ -31,6 +31,10 @@ package body Books.Media is
       Source : Imagelib.Image;
       Outcome : Imagelib.Outcome;
       Pixels : Guikit.Shared_Bytes.Byte_Vectors.Vector;
+      Scratch : Budgets.Lease;
+      Declared_Width, Declared_Height : Natural;
+      Waited : Natural := 0;
+      Need : Limits.Size;
    begin
       Result := (others => <>);
       Status := OK;
@@ -48,6 +52,32 @@ package body Books.Media is
          Status := Unsupported_Content;
          return;
       end if;
+      --  The decode's working memory: the encoded bytes and the pixels the
+      --  header declares (the most Bounds lets through when it declares
+      --  none), held until the decode and its copy are done. A decode
+      --  waits while others hold the pool, at most ten seconds (one decode
+      --  within Bounds always fits).
+      if Imagelib.Extent (Raw.all, Declared_Width, Declared_Height)
+        and then Imagelib.Within (Declared_Width, Declared_Height, Bounds)
+      then
+         Need := Limits.Size (Declared_Width) * Limits.Size (Declared_Height);
+      else
+         Need := Limits.Size (Bounds.Max_Source_Pixels);
+      end if;
+      Need := Limits.Size (Bytes'Length) + 4 * Need;
+      while not Budgets.Reserve (Scratch, Budgets.Decoding, Need) loop
+         if Waited = 2_000 then
+            Free (Raw);
+            Status := Too_Large;
+            return;
+         elsif Stop.Requested then
+            Free (Raw);
+            Status := Stopped;
+            return;
+         end if;
+         delay 0.005;
+         Waited := Waited + 1;
+      end loop;
       Imagelib.Decode
         (Raw.all, Source, Outcome, Result.Links, Max_Side => Natural'Min (Side, 2_048), Bounds => Bounds);
       Free (Raw);

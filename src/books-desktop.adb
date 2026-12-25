@@ -8,6 +8,7 @@ with Ada.Unchecked_Deallocation;
 with Books.Errors; use Books.Errors;
 with Books.Localization; use Books.Localization;
 with Books.Navigation;
+with Books.Budgets;
 with Books.Reader;
 with Books.Files;
 with Books.Settings;
@@ -1023,6 +1024,7 @@ package body Books.Desktop is
                   end if;
                   S.Query := V.Buffer;
                   S.Matches.Clear;
+                  Books.Budgets.Release (S.Matches_Charge);
                   S.Backwards := E.Shift;
                   V.Input := Reading;
                   Queue_Operation (if E.Primary then Reader.List_Matches else Reader.Look_Up);

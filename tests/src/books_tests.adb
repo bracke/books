@@ -49,9 +49,11 @@ procedure Books_Tests is
             Max : constant Size := (case Kind is
               when Images => Image_Cache, when Fonts => Font_Cache, when Layouts => Layout_Cache,
               when Indexes => Index_Cache, when Documents => Document_Cache, when Inner_Books => Inner_Cache,
-              when Snapshots => Snapshot_Cache);
+              when Snapshots => Snapshot_Cache, when Decoding => Decode_Scratch, when Reflows => Reflow_Work,
+              when Searches => Search_Results, when Display => Display_Buffers);
             A, B : Lease;
          begin
+            Assert (Capacity (Kind) = Max, "capacity");
             Assert (Reserve (A, Kind, Max), "exact retained budget");
             B := A;
             Assert (not Reserve (A, Kind, 1) and then Used (Kind) = Max, "shared lease lifetime");

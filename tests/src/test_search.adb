@@ -200,7 +200,9 @@ begin
    Fixtures.Write (File, Fixtures.Build (Package_XML => Ada.Strings.Fixed.Replace_Slice
      (Fixtures.OPF, Start, Start + 6, "<spine><itemref idref='c'/><itemref idref='n'/>"),
      Chapter_XML => "<broken>"));
+   Assert (Books.Limits.">" (Books.Budgets.Used (Books.Budgets.Searches), 0), "the listed result charged");
    Books.Reader.Open (S, File, Font, 400, 300);
+   Assert (Books.Limits."=" (Books.Budgets.Used (Books.Budgets.Searches), 0), "opening a book gives the results back");
    Assert (S.Status = OK and then S.Notice = Invalid_XML and then S.Doc.Occurrence = 2,
            "preserve chapter error while opening next readable occurrence");
    Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML =>
@@ -266,7 +268,7 @@ begin
       Assert (S.Pending = Idle, "not retried");
    end;
    declare
-      Candidate, Superseded, Retry, Listed, Capped, Counted : Books.Reader.Session;
+      Candidate, Superseded, Retry, Listed, Capped, Pooled, Counted : Books.Reader.Session;
       use type Books.Reader.Operation;
    begin
       S.Pending := Books.Reader.Look_Up;
@@ -306,6 +308,31 @@ begin
       Books.Reader.Process (Capped, Font);
       Books.Reader.Collect (S, Capped);
       Assert (S.Matches.Last_Index = 100 and then S.Truncated, "bounded list reports truncation");
+      --  The results are charged against the search pool, each with its
+      --  snippet; past what other tabs' results leave, the list ends.
+      declare
+         use Books.Budgets;
+         use type Books.Limits.Size;
+         Item : constant Books.Limits.Size := Books.Reader.Result_Item'Size / 8;
+         Held : Books.Limits.Size := 0;
+         Full : Lease;
+      begin
+         for M of S.Matches loop
+            Held := Held + Item + Books.Limits.Size (Ada.Strings.Unbounded.Length (M.Snippet));
+         end loop;
+         Assert (Used (Searches) = Held, "results charged" & Used (Searches)'Image & Held'Image);
+         Assert (Reserve (Full, Searches, Capacity (Searches) - Held - Item
+                          - Books.Limits.Size (Ada.Strings.Unbounded.Length (S.Matches (1).Snippet))),
+                 "search pool taken");
+         S.Pending := Books.Reader.List_Matches;
+         Books.Reader.Start_Work (S, Pooled);
+         Pooled.Doc.Visible := Ada.Strings.Unbounded.To_Unbounded_String ([1 .. 120 => 'a']);
+         Books.Reader.Process (Pooled, Font);
+         Books.Reader.Collect (S, Pooled);
+         Assert (S.Matches.Last_Index = 1 and then S.Truncated, "the list ends where the pool does"
+                 & S.Matches.Last_Index'Image);
+         Release (Full);
+      end;
       S.Pending := Books.Reader.Count_Pages;
       Books.Reader.Start_Work (S, Counted);
       Books.Reader.Process (Counted, Font);

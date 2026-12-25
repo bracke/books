@@ -5,7 +5,8 @@ package body Books.Budgets is
    type Amounts is array (Pool) of Size;
    Caps : constant Amounts := [Images => Image_Cache, Fonts => Font_Cache, Layouts => Layout_Cache,
                                Indexes => Index_Cache, Documents => Document_Cache, Inner_Books => Inner_Cache,
-                               Snapshots => Snapshot_Cache];
+                               Snapshots => Snapshot_Cache, Decoding => Decode_Scratch, Reflows => Reflow_Work,
+                               Searches => Search_Results, Display => Display_Buffers];
    procedure Free is new Ada.Unchecked_Deallocation (Charge, Reference);
    protected Totals is
       procedure Claim (Kind : Pool; Bytes : Size; Success : out Boolean);
@@ -30,6 +31,7 @@ package body Books.Budgets is
    end Totals;
 
    function Used (Kind : Pool) return Size is (Totals.Current (Kind));
+   function Capacity (Kind : Pool) return Size is (Caps (Kind));
 
    overriding procedure Adjust (Value : in out Lease) is
    begin

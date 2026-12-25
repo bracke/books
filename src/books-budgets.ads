@@ -3,7 +3,10 @@ private with System.Atomic_Counters;
 with Books.Limits;
 
 package Books.Budgets is
-   type Pool is (Images, Fonts, Layouts, Indexes, Documents, Inner_Books, Snapshots);
+   type Pool is (Images, Fonts, Layouts, Indexes, Documents, Inner_Books, Snapshots,
+                 Decoding, Reflows, Searches, Display);
+   --  The most a pool holds at once.
+   function Capacity (Kind : Pool) return Limits.Size;
    type Lease is private;
    --  Copies share a reservation until the last holder goes out of scope.
    --  Reserve releases any previous reservation in Value, even on failure.

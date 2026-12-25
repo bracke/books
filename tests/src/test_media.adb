@@ -8,6 +8,9 @@ with Ada.Streams;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
+with Books.Budgets;
+with Books.Jobs;
+with Books.Limits;
 with Books.Reader;
 with Books.Media;
 with Books.Files;
@@ -50,6 +53,29 @@ procedure Test_Media is
          V.Scroll := Natural (S.Flow.Rows (2).Y) + 20;
          Draw (S'Access, V, Font, Frame);
          Assert (Frame.Icon_Quad_Count = 1, "partly scrolled image remains visible");
+         declare
+            use Books.Budgets;
+            use type Books.Limits.Size;
+            Kept : constant Books.Limits.Size := Used (Display);
+            Full : Lease;
+         begin
+            --  The rows left of the cut image, 160 wide, charged until the next frame.
+            Assert (Kept > 0 and then Kept < Books.Limits.Size (Guikit.Shared_Bytes.Length
+                                                                  (S.Doc.Pictures.First_Element.Pixels))
+                    and then Kept mod Books.Limits.Size (4 * S.Doc.Pictures.First_Element.Width) = 0,
+                    "cut rows charged" & Kept'Image);
+            Draw (S'Access, V, Font, Frame);
+            Assert (Used (Display) = Kept, "the last frame's rows given back");
+            Release (V.Frame_Charge);
+            Assert (Reserve (Full, Display, Capacity (Display) - Used (Display) - Kept + 1), "display pool taken");
+            V.Overflow := False;
+            Draw (S'Access, V, Font, Frame);
+            Assert (Frame.Icon_Quad_Count = 0 and then V.Overflow, "no room: the cut image left out");
+            Release (Full);
+            V.Overflow := False;
+            Draw (S'Access, V, Font, Frame);
+            Assert (Frame.Icon_Quad_Count = 1 and then not V.Overflow and then Used (Display) = Kept, "room again");
+         end;
          V.Scroll := V.Scroll + 21;
          Draw (S'Access, V, Font, Frame);
          Assert (Frame.Icon_Quad_Count = 0, "fully scrolled image disappears");
@@ -95,6 +121,40 @@ begin
            and then Font.Atlas_Width * (Font.Atlas_Height + Books.Embedded.Height) <= Guikit.Draw.Max_Atlas_Bytes,
            "combined atlas within the upload limit");
    Check (PNG, "image/png", True);
+   --  Two images cut by the same scroll, side by side in columns: each
+   --  one's rows are charged, together.
+   declare
+      use Books.Budgets;
+      use type Books.Limits.Size;
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='image/png'/>");
+      Pair : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body>"
+        & "<div style='column-count:2;column-gap:0'><img src='image' alt='a'/><img src='image' alt='b'/></div>"
+        & "</body></html>";
+      One : Books.Limits.Size;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Chapter_XML => Pair, Picture => PNG));
+      Books.Reader.Open (S, File, Font, 160, 320);
+      V.Display := Continuous;
+      V.Scroll := Natural (S.Flow.Rows (1).Y) + 10;
+      Draw (S'Access, V, Font, Frame);
+      One := Books.Limits.Size (Guikit.Shared_Bytes.Length (S.Doc.Pictures.First_Element.Pixels));
+      Assert (Frame.Icon_Quad_Count = 2 and then Used (Display) > One and then Used (Display) < 2 * One,
+              "both cut images charged" & Frame.Icon_Quad_Count'Image & Used (Display)'Image & One'Image);
+      declare
+         Each : constant Books.Limits.Size := Used (Display) / 2;
+         Full : Lease;
+      begin
+         --  Room for one: the first is drawn and stays charged, the second left out.
+         Release (V.Frame_Charge);
+         Assert (Reserve (Full, Display, Capacity (Display) - 2 * Each + 1), "room for one cut image");
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Icon_Quad_Count = 1 and then Used (Display) = Capacity (Display) - Each + 1,
+                 "the first kept charged" & Used (Display)'Image);
+      end;
+      V.Scroll := 0;
+      V.Display := Single;
+   end;
    --  Every format Imagelib reads is drawn, the bytes deciding over the
    --  declared type: 2x1 PNM, BMP and XPM images, and a PNG declared WebP.
    declare
@@ -206,8 +266,28 @@ begin
             Books.Reader.Resize (S, Font, 210, 320);
             Draw (S'Access, V, Font, Frame);
             Assert (not V.Combined.Is_Empty, "font atlas after resize");
+            declare
+               use Books.Budgets;
+               use type Books.Limits.Size;
+               Atlas : constant Books.Limits.Size :=
+                 Books.Limits.Size (Font.Atlas_Width) * Books.Limits.Size (Font.Atlas_Height + Books.Embedded.Height);
+               Full : Lease;
+            begin
+               Assert (Used (Display) = Atlas, "combined atlas charged" & Used (Display)'Image);
+               V.Combined.Clear;
+               Release (V.Combined_Charge);
+               Assert (Reserve (Full, Display, Capacity (Display) - Atlas + 1), "display pool taken");
+               Draw (S'Access, V, Font, Frame);
+               Assert (Frame.Atlas_Height = Font.Atlas_Height and then V.Combined.Is_Empty
+                       and then Used (Display) = Capacity (Display) - Atlas + 1, "no room: the host's fonts");
+               Release (Full);
+               Draw (S'Access, V, Font, Frame);
+               Assert (Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height and then Used (Display) = Atlas,
+                       "room again: the book's fonts");
+            end;
          else
-            Assert (S.Doc.Unsupported > 0 and then V.Combined.Is_Empty, "font fallback");
+            Assert (S.Doc.Unsupported > 0 and then V.Combined.Is_Empty
+                    and then Books.Limits."=" (Books.Budgets.Used (Books.Budgets.Display), 0), "font fallback, no atlas charged");
          end if;
       end Typeface;
    begin
@@ -357,6 +437,20 @@ begin
             Draw (S'Access, V, Font, Frame);
             Assert (Frame.Atlas_Height = Font.Atlas_Height + Books.Embedded.Height
                     and then Frame.Glyph_Vertex_Count > 0, "book face glyphs drawn");
+            --  With no room for the combined atlas, the host's fonts draw them.
+            declare
+               use Books.Budgets;
+               use type Books.Limits.Size;
+               Full : Lease;
+            begin
+               V.Combined.Clear;
+               Release (V.Combined_Charge);
+               Assert (Reserve (Full, Display, Capacity (Display) - Used (Display)), "display pool taken");
+               Draw (S'Access, V, Font, Frame);
+               Assert (Frame.Atlas_Height = Font.Atlas_Height and then V.Combined.Is_Empty,
+                       "no room: shaped glyphs from the host's fonts");
+            end;
+            Draw (S'Access, V, Font, Frame);
             if First in 16#915# | 16#1780# then
                Assert (S.Flow.Items (1).Glyph_Index /= Nominal_First
                        and then S.Flow.Items (2).Glyph_Index = Nominal_First
@@ -890,6 +984,52 @@ begin
         "<g xmlns='http://www.w3.org/2000/svg'><rect width='200' height='100'/></g>"));
       Books.Reader.Open (S, File, Font, 300, 400);
       Assert (S.Status /= OK, "an SVG chapter whose root is no svg" & S.Status'Image);
+   end;
+   --  A decode charges its encoded bytes and declared pixels while it runs,
+   --  and waits while other decodes hold the pool.
+   declare
+      use Books.Budgets;
+      use type Books.Limits.Size;
+      Data : constant String := PNG;
+      Need : constant Books.Limits.Size := Data'Length + 4 * 160 * 80;
+      Full : Lease;
+      Picture : Books.Media.Picture;
+      Status : Code;
+      Stop, Halt : Books.Jobs.Cancellation;
+      task Releaser is
+         entry Start;
+      end Releaser;
+      task body Releaser is
+      begin
+         select
+            accept Start;
+            delay 0.2;
+            Release (Full);
+         or
+            terminate;
+         end select;
+      end Releaser;
+   begin
+      Books.Media.Decode_Data (Data, Stop, Picture, Status);
+      Assert (Status = OK and then Picture.Width = 160 and then Used (Decoding) = 0, "scratch given back");
+      Assert (Reserve (Full, Decoding, Capacity (Decoding) - Need), "all but one decode taken");
+      Books.Media.Decode_Data (Data, Halt, Picture, Status);
+      Assert (Status = OK and then Used (Decoding) = Capacity (Decoding) - Need, "exactly room for it");
+      Assert (Reserve (Full, Decoding, Capacity (Decoding) - Need + 1), "decode pool taken");
+      Halt.Cancel;
+      Books.Media.Decode_Data (Data, Halt, Picture, Status);
+      Assert (Status = Stopped and then Picture.Width = 0, "a waiting decode stopped" & Status'Image);
+      Releaser.Start;
+      Books.Media.Decode_Data (Data, Stop, Picture, Status);
+      Assert (Status = OK and then Picture.Width = 160 and then Used (Decoding) = 0, "a decode waits for room");
+      --  A header that declares no size (a PNG signature alone) is charged
+      --  the most the bounds let through; with no room for that within ten
+      --  seconds, the image is refused.
+      Assert (Reserve (Full, Decoding, Capacity (Decoding) - 4 * 8_388_608), "room for a declared decode only");
+      Books.Media.Decode_Data (Data (Data'First .. Data'First + 7), Stop, Picture, Status);
+      Assert (Status = Too_Large and then Used (Decoding) = Capacity (Decoding) - 4 * 8_388_608,
+              "no room within ten seconds" & Status'Image);
+      Release (Full);
    end;
    Ada.Directories.Delete_File (File);
 end Test_Media;
