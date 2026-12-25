@@ -41,13 +41,24 @@ package Books.Heap is
    --  host's footprint (Hostkit.Memory_Footprint) less what is counted here.
    --  It is read again every Sample_Every allocations and before each one of
    --  Large_Block or more, so a library's growth between two reads is seen
-   --  late, by the next. Off until turned on; Off again for tests.
+   --  late, by the next. Before a refusal the C allocator is asked to give
+   --  back what it keeps of freed blocks, and the footprint read again.
+   --  Off until turned on; Off again for tests.
    Sample_Every : constant := 1_024;
    Large_Block  : constant := 1_048_576;
    procedure Watch_Footprint (On : Boolean := True);
 
    --  What the rest of the process held at the last read: 0 unless watching.
    function Others_Held return Limits.Size;
+
+   --  Where the host lets a program be asked before each allocation C makes
+   --  (Hostkit.Foreign_Allocations, macOS), watching also has each one asked
+   --  whether it fits under the ceiling with what is counted, and refused as
+   --  out of memory when it does not: so C libraries are held to the ceiling
+   --  too, not only seen at the next read.
+   --
+   --  @return Whether C's allocations are asked now.
+   function Guards_Foreign return Boolean;
 
    --  What __gnat_malloc, __gnat_free and __gnat_realloc do, callable by
    --  name. The exported three are declared in the body: a unit that saw them

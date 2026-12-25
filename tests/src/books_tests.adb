@@ -293,17 +293,23 @@ procedure Books_Tests is
             H.Watch_Footprint (False);
          end if;
          H.Watch_Footprint;
-         H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
-         Assert (Fits (2 * MiB_1), "a large block within the ceiling, the rest of the process counted");
+         Assert (H.Guards_Foreign = Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.MacOS),
+                 "only macOS asks before each allocation C makes");
 
+         --  C takes memory under the process limit; with the ceiling then
+         --  lowered to 64 MiB past what was last read, a large block reads
+         --  the footprint again and is refused.
          Take;
+         H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
          Assert (not Fits (2 * MiB_1), "memory C took is counted when a large block is asked for");
          C_Free (C_Block);
          Assert (Fits (2 * MiB_1), "and no longer once C freed it");
 
          --  Small blocks read the footprint every Sample_Every allocations;
          --  the refusals above left this task a few blocks of grace past it.
+         H.Set_Ceiling (Kept);
          Take;
+         H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
          declare
             Taken : array (1 .. 2 * H.Sample_Every) of System.Address := [others => System.Null_Address];
             Given : Natural := 0;
@@ -326,8 +332,20 @@ procedure Books_Tests is
          end;
          C_Free (C_Block);
 
+         --  Where C is asked first, it is refused past the ceiling itself.
+         if H.Guards_Foreign then
+            Assert (Fits (2 * MiB_1), "the footprint read again without what C freed");
+            H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
+            C_Block := C_Malloc (Outside);
+            Assert (C_Block = System.Null_Address, "C asking past the ceiling is refused");
+            C_Block := C_Malloc (MiB_1);
+            Assert (C_Block /= System.Null_Address, "and given what fits");
+            C_Free (C_Block);
+            H.Set_Ceiling (Kept);
+         end if;
+
          H.Watch_Footprint (False);
-         Assert (H.Others_Held = 0, "nothing outside is counted once watching stops");
+         Assert (H.Others_Held = 0 and then not H.Guards_Foreign, "nothing outside is counted once watching stops");
          H.Set_Ceiling (Kept);
          Take;
          Assert (Fits (2 * MiB_1), "unwatched, memory C took is not counted");

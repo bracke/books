@@ -1,4 +1,7 @@
+with Interfaces.C;
+
 with Hostkit.Allocations;
+with Hostkit.Foreign_Allocations;
 with Hostkit.Memory_Footprint;
 
 package body Books.Heap is
@@ -84,14 +87,56 @@ package body Books.Heap is
       end if;
    end Sample;
 
-   function Room (Bytes : Size_T) return Boolean is
+   --  Read the footprint again when it is due: every Sample_Every
+   --  allocations, and before each of Large_Block or more.
+   procedure Sample_When_Due (Bytes : Size_T) is
    begin
       if Watching
         and then (Bytes >= Large_Block or else Add_Fetch (Calls'Access, 1) mod Sample_Every = 0)
       then
          Sample;
       end if;
+   end Sample_When_Due;
+
+   --  Whether Bytes more fit; when watching and they do not, after the C
+   --  allocator has given back what it kept of freed blocks and the
+   --  footprint is read again, since those still counted as held.
+   function Fits (Bytes : Size_T) return Boolean is
+   begin
       if Within (Bytes) then
+         return True;
+      elsif not Watching then
+         return False;
+      end if;
+      Hostkit.Memory_Footprint.Give_Back;
+      Sample;
+      return Within (Bytes);
+   end Fits;
+
+   --  Set while this task's own allocation is in malloc, so the allocator's
+   --  question (Admit) is not asked of it a second time.
+   In_Own : Boolean := False with Thread_Local_Storage;
+
+   --  What the allocator asks before each allocation C makes, where the host
+   --  lets it (Hostkit.Foreign_Allocations): within the ceiling, with no
+   --  grace, since C is told no by a null and raises nothing.
+   function Admit (Bytes : Interfaces.C.size_t) return Boolean with Convention => C;
+   function Admit (Bytes : Interfaces.C.size_t) return Boolean is
+   begin
+      if In_Own then
+         return True;
+      end if;
+      Sample_When_Due (Size_T (Bytes));
+      return Fits (Size_T (Bytes));
+   end Admit;
+
+   --  Hostkit.Foreign_Allocations asks Admit from now on, where it can.
+   Guarding : Boolean := False with Atomic;
+
+   function Room (Bytes : Size_T) return Boolean is
+   begin
+      Sample_When_Due (Bytes);
+      if Fits (Bytes) then
          return True;
       elsif Grace > 0 and then Bytes <= Grace_Size then
          Grace := Grace - 1;
@@ -114,12 +159,18 @@ package body Books.Heap is
       Watching := On;
       if On then
          Sample;
+         Guarding := Hostkit.Foreign_Allocations.Install (Admit'Access);
       else
+         if Guarding then
+            Guarding := not Hostkit.Foreign_Allocations.Install (null);
+         end if;
          Rest_Held := 0;
       end if;
    end Watch_Footprint;
 
    function Others_Held return Limits.Size is (Limits.Size (Rest_Held));
+
+   function Guards_Foreign return Boolean is (Guarding);
 
    function Alloc (Size : Size_T) return System.Address is
       Wanted : constant Size_T := Size_T'Max (Size, 1);
@@ -129,7 +180,9 @@ package body Books.Heap is
       if not Room (Wanted) then
          Refuse ("heap exhausted");
       end if;
+      In_Own := True;
       Block := C_Malloc (Wanted);
+      In_Own := False;
       if Block = System.Null_Address then
          Refuse ("heap exhausted");
       end if;
@@ -158,7 +211,9 @@ package body Books.Heap is
       if Wanted > Size_T (Before) and then not Room (Wanted - Size_T (Before)) then
          Refuse ("heap exhausted");
       end if;
+      In_Own := True;
       Block := C_Realloc (Ptr, Wanted);
+      In_Own := False;
       if Block = System.Null_Address then
          Refuse ("heap exhausted");
       end if;
