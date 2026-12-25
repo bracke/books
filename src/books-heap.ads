@@ -35,6 +35,20 @@ package Books.Heap is
    --  given back.
    procedure Set_Ceiling (Bytes : Limits.Size);
 
+   --  Where the host holds the process to no ceiling of its own
+   --  (Books.Memory), count against this one what the rest of the process
+   --  holds too -- C libraries, the window system, the GPU driver -- as the
+   --  host's footprint (Hostkit.Memory_Footprint) less what is counted here.
+   --  It is read again every Sample_Every allocations and before each one of
+   --  Large_Block or more, so a library's growth between two reads is seen
+   --  late, by the next. Off until turned on; Off again for tests.
+   Sample_Every : constant := 1_024;
+   Large_Block  : constant := 1_048_576;
+   procedure Watch_Footprint (On : Boolean := True);
+
+   --  What the rest of the process held at the last read: 0 unless watching.
+   function Others_Held return Limits.Size;
+
    --  What __gnat_malloc, __gnat_free and __gnat_realloc do, callable by
    --  name. The exported three are declared in the body: a unit that saw them
    --  beside System.Memory's own declarations would be refused for naming the

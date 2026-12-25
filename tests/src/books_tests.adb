@@ -252,6 +252,92 @@ procedure Books_Tests is
       end;
       H.Set_Ceiling (Kept);
       Assert (H.Ceiling = Kept, "the ceiling put back");
+
+      --  Watching the footprint, as on macOS: memory C takes and writes counts
+      --  against the ceiling from the next read, and stops counting once freed.
+      declare
+         function C_Malloc (Size : H.Size_T) return System.Address
+           with Import, Convention => C, External_Name => "malloc";
+         function C_Memset (Block : System.Address; Value : Integer; Size : H.Size_T) return System.Address
+           with Import, Convention => C, External_Name => "memset";
+         procedure C_Free (Block : System.Address)
+           with Import, Convention => C, External_Name => "free";
+
+         Outside : constant := 128 * MiB_1;
+         C_Block : System.Address;
+
+         --  Whether a block of Bytes is given now.
+         function Fits (Bytes : H.Size_T) return Boolean is
+            Given : System.Address;
+         begin
+            Given := H.Allocate (Bytes);
+            H.Deallocate (Given);
+            return True;
+         exception
+            when Storage_Error => return False;
+         end Fits;
+
+         --  Write Outside bytes C took, so the host really gives them.
+         procedure Take is
+         begin
+            C_Block := C_Malloc (Outside);
+            Assert (C_Block /= System.Null_Address and then C_Memset (C_Block, 1, Outside) = C_Block,
+                    "C took no memory");
+         end Take;
+      begin
+         Assert (H.Others_Held = 0, "nothing outside is counted until watched");
+         if Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.MacOS) then
+            --  macOS will not hold the process to the limit, so Books does.
+            Assert (not Books.Memory.Cap and then H.Others_Held > 0,
+                    "the cap turns watching on where it cannot hold");
+            H.Watch_Footprint (False);
+         end if;
+         H.Watch_Footprint;
+         H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
+         Assert (Fits (2 * MiB_1), "a large block within the ceiling, the rest of the process counted");
+
+         Take;
+         Assert (not Fits (2 * MiB_1), "memory C took is counted when a large block is asked for");
+         C_Free (C_Block);
+         Assert (Fits (2 * MiB_1), "and no longer once C freed it");
+
+         --  Small blocks read the footprint every Sample_Every allocations;
+         --  the refusals above left this task a few blocks of grace past it.
+         Take;
+         declare
+            Taken : array (1 .. 2 * H.Sample_Every) of System.Address := [others => System.Null_Address];
+            Given : Natural := 0;
+         begin
+            Refused := False;
+            for Index in Taken'Range loop
+               begin
+                  Taken (Index) := H.Allocate (16);
+                  Given := Given + 1;
+               exception
+                  when Storage_Error =>
+                     Refused := True;
+                     exit;
+               end;
+            end loop;
+            for Block of Taken loop
+               H.Deallocate (Block);
+            end loop;
+            Assert (Refused and then Given >= 1, "small blocks see memory C took within a read or two:" & Given'Image);
+         end;
+         C_Free (C_Block);
+
+         H.Watch_Footprint (False);
+         Assert (H.Others_Held = 0, "nothing outside is counted once watching stops");
+         H.Set_Ceiling (Kept);
+         Take;
+         Assert (Fits (2 * MiB_1), "unwatched, memory C took is not counted");
+         C_Free (C_Block);
+      exception
+         when others =>
+            H.Watch_Footprint (False);
+            H.Set_Ceiling (Kept);
+            raise;
+      end;
    end Heap;
 
    procedure Archives (T : in out Context) is

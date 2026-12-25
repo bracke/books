@@ -1,4 +1,5 @@
 with Hostkit.Allocations;
+with Hostkit.Memory_Footprint;
 
 package body Books.Heap is
 
@@ -18,6 +19,12 @@ package body Books.Heap is
 
    Held  : aliased Count := 0;
    Limit : Count := Count (Limits.Max_Process);
+
+   --  Whether the footprint is read, what it showed past Held when last read,
+   --  and the allocations since, counted to time the next read.
+   Watching  : Boolean := False with Atomic;
+   Rest_Held : Count := 0 with Atomic;
+   Calls     : aliased Count := 0;
 
    --  GCC's own atomics, as GNAT's run-time uses them: no call, no lock.
    function Add_Fetch (Ptr : access Count; Value : Count; Model : Integer := 5) return Count
@@ -54,12 +61,36 @@ package body Books.Heap is
    function Block_Size (Ptr : System.Address) return Count is
      (Count (Hostkit.Allocations.Usable_Size (Ptr)));
 
-   --  Whether Bytes more would stay within the ceiling.
+   --  Whether Bytes more would stay within the ceiling, with what the rest of
+   --  the process held at the last read.
    function Within (Bytes : Size_T) return Boolean is
-     (declare Taken : constant Count := Now; begin Taken <= Limit and then Count (Bytes) <= Limit - Taken);
+     (declare
+         Taken : constant Count := Now;
+         Rest  : constant Count := Rest_Held;
+      begin
+         Taken <= Limit and then Rest <= Limit - Taken and then Count (Bytes) <= Limit - Taken - Rest);
+
+   --  Read the footprint again: what it shows past Held is what the rest of
+   --  the process holds. Kept as it was when the host cannot tell.
+   procedure Sample is
+      Value : Hostkit.Memory_Footprint.Amount;
+   begin
+      if Hostkit.Memory_Footprint.Current (Value) then
+         declare
+            Mine : constant Count := Now;
+         begin
+            Rest_Held := (if Count (Value) > Mine then Count (Value) - Mine else 0);
+         end;
+      end if;
+   end Sample;
 
    function Room (Bytes : Size_T) return Boolean is
    begin
+      if Watching
+        and then (Bytes >= Large_Block or else Add_Fetch (Calls'Access, 1) mod Sample_Every = 0)
+      then
+         Sample;
+      end if;
       if Within (Bytes) then
          return True;
       elsif Grace > 0 and then Bytes <= Grace_Size then
@@ -77,6 +108,18 @@ package body Books.Heap is
    begin
       Limit := Count (Bytes);
    end Set_Ceiling;
+
+   procedure Watch_Footprint (On : Boolean := True) is
+   begin
+      Watching := On;
+      if On then
+         Sample;
+      else
+         Rest_Held := 0;
+      end if;
+   end Watch_Footprint;
+
+   function Others_Held return Limits.Size is (Limits.Size (Rest_Held));
 
    function Alloc (Size : Size_T) return System.Address is
       Wanted : constant Size_T := Size_T'Max (Size, 1);

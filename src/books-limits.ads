@@ -60,6 +60,10 @@ package Books.Limits with Pure, SPARK_Mode is
    --  running out of memory. It also bounds what no pool above charges:
    --  a decoder's own tables, glyph shaping, the toolkit's widgets.
    Max_Process : constant Size := 6 * 1_024 * MiB;
+   --  The GPU memory the renderers allocate, across all windows: atlases,
+   --  vertex, readback and multisample buffers (Guikit.Device_Memory). The
+   --  multisample target of a 4K window at four samples is 132 MB.
+   Device_Memory : constant Size := 512 * MiB;
    Max_Workers : constant := 4;
    Max_Queued : constant := 64;
 

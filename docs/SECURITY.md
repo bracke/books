@@ -77,10 +77,18 @@ what they asked for. Memory C libraries allocate (GLFW, the Vulkan loader and dr
 outside that count. For it, Books also has the host enforce the same 6 GiB
 (Hostkit.Memory_Ceiling), keeping a lower ceiling a user set. Linux enforces it as the
 data-size limit (RLIMIT_DATA: heap, task stacks and private mappings), which programs Books
-starts inherit, and Windows as a job object's process-memory limit on committed memory, which programs Books starts (a browser
-for a link) break away from. macOS has no such ceiling, since its allocator's memory is not
-counted against the data-size limit, so there C libraries are not bounded. GPU memory the
-driver keeps on the device is not counted on any host.
+starts inherit, and Windows as a job object's process-memory limit on committed memory,
+which programs Books starts (a browser for a link) break away from. macOS has no such
+ceiling: it will not lower the data-size limit. There Books.Heap counts the rest of the
+process against the same 6 GiB instead: the host's physical footprint
+(Hostkit.Memory_Footprint, which on Apple silicon takes in GPU memory too) less its own
+count, read again every 1,024 allocations and before each one of 1 MiB or more. A C
+library that grows between two reads is refused nothing; the next Ada allocation past the
+limit is. GPU memory the renderers allocate (atlases, vertex, readback and multisample
+buffers) is counted across all windows (Guikit.Device_Memory) and kept within 512 MiB
+(Limits.Device_Memory); past it an allocation fails as out of device memory and the frame
+is not drawn. Memory the driver takes for itself (swapchain images, pipelines, command
+buffers) is not counted.
 
 A chapter has a 256 KiB stylesheet budget, 32 imports, import depth eight, a four
 million unit CSS work budget and a 32 KiB paragraph limit for segmentation scratch
