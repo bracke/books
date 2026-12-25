@@ -187,6 +187,31 @@ begin
                  "a character of two bytes counts as one");
          Assert (Byte_At (R.Doc.Visible, V.Access_Spans (Para), 10_000) = V.Access_Spans (Para).Limit,
                  "an offset past the text is its end");
+         Assert (Caret_At (R) = Byte_At (R.Doc.Visible, V.Access_Spans (Para), 19)
+                 and then V.Access_Details (Para).Caret = 19, "the caret at the selection's end");
+         --  The reading caret a screen reader moves: reported in characters,
+         --  drawn before its character, and in no other node.
+         declare
+            Without : Natural;
+         begin
+            Clear_Selection (R);
+            R.Caret_Chapter := 0;
+            Draw (R'Access, V, Font, Batch);
+            Without := Batch.Rectangle_Vertex_Count;
+            Assert (V.Access_Details (Para).Caret = -1, "no caret before one is set");
+            Set_Caret (R, Byte_At (R.Doc.Visible, V.Access_Spans (Para), 3));
+            Draw (R'Access, V, Font, Batch);
+            Assert (R.Selection_End = 0 and then V.Access_Details (Para).Caret = 3
+                    and then V.Access_Details (Heading).Caret = -1
+                    and then not V.Access_Tree (Para).Selected, "the caret moved, the selection gone");
+            Assert (Batch.Rectangle_Vertex_Count > Without, "the caret is drawn");
+            R.Caret_Chapter := Natural (R.Doc.Occurrence) + 1;
+            Assert (Caret_At (R) = -1, "a caret in another chapter is not here");
+         end;
+         Select_Bytes (R, 2, 6);
+         Set_Caret (R, Natural'Last);
+         Assert (Caret_At (R) = Length (R.Doc.Visible) and then R.Selection_End = 0,
+                 "a caret past the chapter is at its end, and moving it clears the selection");
          Select_Bytes (R, 5, 5);
          Assert (R.Selection_End = 0, "an empty run clears the selection");
          Select_Bytes (R, 2, Natural'Last);
@@ -2659,9 +2684,11 @@ begin
       Assert (S.Pub.Mapping.Is_Empty, "no mapping");
       S.Page := Page_Of ("Third");
       S.Notes_Path := To_Unbounded_String ("one.xhtml");
+      Set_Caret (S, 1);
       Resize (S, Font, 1200, 100);
       Assert (S.Pub.Rendition = 2 and then S.Page = 1, "without a mapping, the start" & S.Page'Image);
-      Assert (Length (S.Notes_Path) = 0, "another rendition forgets the notes of the last");
+      Assert (Length (S.Notes_Path) = 0 and then Caret_At (S) = -1,
+              "another rendition forgets the notes and caret of the last");
       --  The language.
       Fixtures.Write (File, Fixtures.Renditions (Selection => "rendition:language=""de"""));
       S.Language := To_Unbounded_String ("en");
@@ -2798,9 +2825,10 @@ begin
                  "a long note is cut, with an ellipsis" & Shown'Length'Image);
          Assert (Character'Pos (Shown (Shown'Last - 3)) = 16#A9#, "at a character's end");
       end;
+      Set_Caret (S, 1);
       Open (S, File, Font, 600, 2_000);
-      Assert (Length (S.Notes_Path) = 0 and then Note_On ("D long") = "",
-              "opening a book forgets the other chapter's notes");
+      Assert (Length (S.Notes_Path) = 0 and then Note_On ("D long") = "" and then Caret_At (S) = -1,
+              "opening a book forgets the other chapter's notes, and the caret");
       --  In the background: Look_Note loads the notes, which Collect keeps.
       declare
          Worker : Session;

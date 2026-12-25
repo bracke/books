@@ -811,7 +811,8 @@ package body Books.Rendering is
 
          procedure Flush is
             Content : Unbounded_String;
-            Before_Start, Before_End : Natural := 0;
+            Before_Start, Before_End, Before_Caret : Natural := 0;
+            Caret : constant Integer := (if Own then Reader.Caret_At (S.all) else -1);
             Low  : constant Natural := S.Selection_Start;
             High : constant Natural := S.Selection_End;
             Have : constant Boolean :=
@@ -834,6 +835,7 @@ package body Books.Rendering is
                   if Piece /= Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#) then
                      Append (Content, Piece);
                      Before_Start := Before_Start + Boolean'Pos (B < Low);
+                     Before_Caret := Before_Caret + Boolean'Pos (B < Caret);
                      Before_End := Before_End + Boolean'Pos (B < High);
                   end if;
                   B := Stop;
@@ -844,7 +846,8 @@ package body Books.Rendering is
                Width => Natural'Max (1, GX1 - GX0), Height => Natural'Max (1, GY1 - GY0),
                Selected => Have, others => <>);
             V.Access_Details (Group_Slot) :=
-              (Has_Content => True, Content => Content, Caret => -1,
+              (Has_Content => True, Content => Content,
+               Caret => (if Caret in Group_First .. Group_Limit then Before_Caret else -1),
                Selection_First => (if Have then Before_Start else 0),
                Selection_Last  => (if Have then Before_End else 0),
                Level => Group_Level, others => <>);
@@ -988,6 +991,11 @@ package body Books.Rendering is
                            then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);
+                           end if;
+                           --  The reading caret, before its character.
+                           if Own and then Reader.Caret_At (S.all) = G.First then
+                              Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
+                                    Integer (Row.Height), Text_Color);
                            end if;
                            if Style.Underline or else Style.Strike then
                               Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),

@@ -119,6 +119,11 @@ package Books.Reader is
       Aside : Annotations.Vector;
       Match, Match_End : Natural := 0;
       Selection_Start, Selection_End : Natural := 0;
+      --  The reading caret, a byte offset in Caret_Chapter's visible text,
+      --  which a screen reader moves and reads back; meant only while that
+      --  chapter is shown (see Caret_At).
+      Caret : Natural := 0;
+      Caret_Chapter : Natural := 0;
       Extending_Left : Boolean := False;
       Completed : Segments.Vector;
       --  The other chapter whose notes were last shown (Notes_Path, "" for
@@ -269,6 +274,13 @@ package Books.Reader is
    procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
                    Page_1, Page_2 : Natural := 0);
    function Selected_Text (S : Session) return String;
+   --  Put the reading caret at byte Offset of this chapter's visible text,
+   --  at most its end, clearing the selection.
+   procedure Set_Caret (S : in out Session; Offset : Natural);
+   --  The caret's byte offset in this chapter, -1 where it is in no other
+   --  or was never set.
+   function Caret_At (S : Session) return Integer is
+     (if S.Caret_Chapter /= 0 and then S.Caret_Chapter = Natural (S.Doc.Occurrence) then S.Caret else -1);
    function Find (S : in out Session; Font : in out Textrender.Renderer; Query : String;
                   Reverse_Order : Boolean := False) return Boolean;
 end Books.Reader;

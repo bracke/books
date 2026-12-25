@@ -1629,13 +1629,13 @@ package body Books.Desktop is
               and then V.Access_Spans (Text_Item.Node).Limit > V.Access_Spans (Text_Item.Node).First
             then
                --  A screen reader selects in a paragraph's text, counted in
-               --  its characters: the selection is that run of the chapter.
-               --  Books has no caret of its own; moving one clears it.
+               --  its characters: the selection is that run of the chapter,
+               --  and its caret Books' reading caret.
                declare
                   Span : constant Books.Documents.Text_Span := V.Access_Spans (Text_Item.Node);
                begin
                   if A11y.Hosts."=" (Text_Item.Kind, A11y.Hosts.Set_Caret_Request) then
-                     Reader.Clear_Selection (Active.all);
+                     Reader.Set_Caret (Active.all, Rendering.Byte_At (Active.Doc.Visible, Span, Text_Item.First));
                   else
                      Reader.Select_Bytes
                        (Active.all,

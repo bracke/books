@@ -316,6 +316,7 @@ package body Books.Reader is
       S.Flow := (others => <>);
       S.Notes := (others => <>);
       S.Notes_Path := Null_Unbounded_String;
+      S.Caret_Chapter := 0;
       S.Pub := (others => <>);
       S.Guide := (others => <>);
       S.Page := 1;
@@ -437,9 +438,10 @@ package body Books.Reader is
             return;
          end if;
          S.Pub := New_Pub;
-         --  Another rendition's chapters: its notes are not these.
+         --  Another rendition's chapters: its notes and caret are not these.
          S.Notes := (others => <>);
          S.Notes_Path := Null_Unbounded_String;
+         S.Caret_Chapter := 0;
          Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, Status);
          if Status /= OK then
             S.Pub := Old_Pub;
@@ -918,8 +920,18 @@ package body Books.Reader is
       if Natural'Min (Last, Size) > First then
          S.Selection_Start := First;
          S.Selection_End := Natural'Min (Last, Size);
+         --  A selection ends at the caret.
+         S.Caret := S.Selection_End;
+         S.Caret_Chapter := Natural (S.Doc.Occurrence);
       end if;
    end Select_Bytes;
+
+   procedure Set_Caret (S : in out Session; Offset : Natural) is
+   begin
+      Clear_Selection (S);
+      S.Caret := Natural'Min (Offset, Length (S.Doc.Visible));
+      S.Caret_Chapter := Natural (S.Doc.Occurrence);
+   end Set_Caret;
 
    procedure Extend_Selection (S : in out Session; Forward : Boolean) is
       Anchor : Natural := (if S.Extending_Left then S.Selection_End else S.Selection_Start);
