@@ -6,6 +6,7 @@ with Books.Chooser;
 with Books.Navigation;
 with Books.Settings;
 with Guikit.Draw;
+with Guikit.Fonts;
 with Guikit.Vulkan;
 with Textrender;
 
@@ -26,6 +27,16 @@ package Books.Rendering is
       Tab_Names : Titles;
       Panel_Width : Positive range 160 .. 560 := 280;
       Info : Boolean := False;
+      --  The text settings panel: font, size, spacing, alignment, appearance.
+      Typeset : Boolean := False;
+      --  The installed text font families, listed when that panel first opens.
+      Families : Guikit.Fonts.Text_Family_Vectors.Vector;
+      Families_Listed : Boolean := False;
+      --  A note shown over the page (Reader.Note_At), and where its link was
+      --  clicked, to follow it from there.
+      Note : Ada.Strings.Unbounded.Unbounded_String;
+      Note_X, Note_Y : Float := 0.0;
+      Note_Page : Natural := 0;
       Theme : Guikit.Draw.Theme_Kind := Guikit.Draw.Theme_Light;
       Panel : Boolean := False;
       Section : Navigation.Section := Navigation.Contents;
@@ -59,6 +70,12 @@ package Books.Rendering is
    function First_Row (V : View) return Positive;
    function Menu_Start (V : View) return Positive;
    function Two (V : View) return Boolean;
+   --  The rows of the text settings panel, in order.
+   type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Look_Row);
+   --  What a row of the text settings panel shows: the reading font, the
+   --  book's text size, the line and paragraph spacing, the alignment, or
+   --  the appearance, each "as the book has it" where none is chosen.
+   function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String;
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;
    function Button_Width (V : View) return Positive;

@@ -2940,6 +2940,7 @@ package body Books.CSS is
                end if;
             end loop;
          end if;
+         Styles.Override (C, E, Options);
          Styles.Settle_Border (C);
          Sheet.Append (C);
          if E.Is_Text then

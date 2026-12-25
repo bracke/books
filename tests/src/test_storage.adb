@@ -5,6 +5,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Books.Files; use Books.Files;
 with Books.Storage; use Books.Storage;
 with Books.Settings;
+with Books.Styles;
 with Books.Localization;
 with Books.Reader; use Books.Reader;
 with Books.Rendering;
@@ -22,7 +23,7 @@ with Hostkit.Fs;
 procedure Test_Storage is
    use type Annotations.Vector;
    use type Books.Localization.Language;
-   use type Books.Settings.Action;
+   use type Books.Settings.Action, Books.Settings.Appearance, Books.Styles.Reader_Font;
    Root : constant String := "obj/state-" & Random_ID;
    File : constant String := Root & "/sample.epub";
    Copy : constant String := Root & "/copy.epub";
@@ -72,13 +73,42 @@ begin
       C.Column := 600;
       C.Base_Size := 22;
       C.Publisher := False;
+      Assert (C.Look = Books.Settings.System_Look, "the host's appearance unless one is chosen");
+      C.Look := Books.Settings.Sepia_Look;
+      C.Font := (Name => To_Unbounded_String ("Serif Font"), Regular => To_Unbounded_String ("/fonts/r.ttf"),
+                 Italic => To_Unbounded_String ("/fonts/i.ttf"), others => <>);
+      C.Spacing := 160;
+      C.Paragraphs := 0;
+      C.Align := Books.Styles.Justified;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
+      Assert (D.Look = Books.Settings.Sepia_Look and then D.Font = C.Font and then D.Spacing = 160
+              and then D.Paragraphs = 0 and then Books.Styles."=" (D.Align, Books.Styles.Justified),
+              "the appearance and the reader's text settings");
+      Assert (Index (Read (Root & "/settings.toml"), "theme = ""THEME_LIGHT""") > 0,
+              "a Books before the choice of appearance reads the theme it draws as");
       Assert (D.Recent.Last_Index = 20 and then D.Width = 990 and then D.Recent.First_Element = C.Recent.First_Element,
               "settings values");
       D.Recent.Clear;
       Assert (D.Mode = 2 and then D.Margin = 48 and then D.Column = 600 and then D.Base_Size = 22
               and then not D.Publisher, "reading defaults");
       Assert (Books.Settings.Save (Store, D) and then Books.Settings.Save (Store, D), "clear recent");
+      --  Settings saved before the choice of appearance: the theme they had.
+      declare
+         Old : constant String := To_String (Read (Root & "/settings.toml"));
+         At_Look : constant Natural := Ada.Strings.Fixed.Index (Old, "appearance = ");
+         Line_End : constant Natural := Ada.Strings.Fixed.Index (Old, "" & ASCII.LF, At_Look);
+         Older : constant String := Old (Old'First .. At_Look - 1) & Old (Line_End + 1 .. Old'Last);
+         Theme : constant Natural := Ada.Strings.Fixed.Index (Older, "THEME_LIGHT");
+         E : Books.Settings.Config;
+      begin
+         Assert (At_Look > 0 and then Theme > 0
+                 and then Write (Root & "/settings.toml",
+                                 Ada.Strings.Fixed.Replace_Slice (Older, Theme, Theme + 10, "THEME_DARK"), True),
+                 "older settings");
+         Assert (Books.Settings.Load (Store, E) and then E.Look = Books.Settings.Dark_Look
+                 and then not E.Recovered, "a saved theme is the appearance");
+         Assert (Books.Settings.Save (Store, D), "and saved again");
+      end;
       Assert (Index (Read (Root & "/settings.toml.bak"), "sample") = 0, "forget backup paths");
       Assert (Write (Root & "/settings.toml", "schema = [", True), "truncate config");
       Assert (Books.Settings.Load (Store, C) and then C.Recovered and then C.Recent.Is_Empty

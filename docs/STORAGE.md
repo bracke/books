@@ -5,8 +5,10 @@ books directory under Hostkit.Fs.Config_Directory. A second process can read boo
 writing state. The command smoke uses its own temporary directory. Package inspection and
 headless frame rendering leave user settings alone.
 
-- settings.toml schema 1 holds window dimensions, theme, view mode, margins, column width,
-  default text size, language, Alt shortcut bindings, publisher CSS preference and at most 20 recent absolute paths. Earlier
+- settings.toml schema 1 holds window dimensions, theme and appearance, view mode, margins, column width,
+  default text size, the reading font's family and face paths, line and paragraph spacing, alignment, language,
+  Alt shortcut bindings, publisher CSS preference and at most 20 recent absolute paths. A file without the appearance
+  takes it from the theme. Earlier
   schema 1 files without the view fields use defaults. An unrecoverable or newer file disables
   writes. Forgetting a path also replaces the recovery copy on the next settings commit.
 - The lowercase SHA-256 of the entire EPUB names a schema 1 JSON file. Its contents include

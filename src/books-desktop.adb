@@ -13,6 +13,8 @@ with Books.Limits;
 with Books.Reader;
 with Books.Files;
 with Books.Settings;
+with Books.Styles;
+with Books.Looks;
 with Books.Storage;
 with Hostkit.Fs;
 with Hostkit.Process;
@@ -37,6 +39,7 @@ with Glfw.Windows.Cursor_Shape;
 with Guikit.Device_Memory;
 with Guikit.Display_Scale;
 with Guikit.Draw;
+with Guikit.Fonts;
 with Guikit.Utf8;
 with Guikit.Vulkan;
 with Hostkit.Host;
@@ -357,6 +360,15 @@ package body Books.Desktop is
          end loop;
       end Loader;
 
+      --  Give Options the reading font, spacing and alignment chosen.
+      procedure Reading_Options (Options : in out Styles.Preferences) is
+      begin
+         Options.Font := V.Preferences.Font;
+         Options.Spacing := V.Preferences.Spacing;
+         Options.Paragraphs := V.Preferences.Paragraphs;
+         Options.Align := V.Preferences.Align;
+      end Reading_Options;
+
       procedure Pump (Wait : Boolean := False) is
       begin
          if Work /= null then
@@ -437,6 +449,7 @@ package body Books.Desktop is
                Work.Options.Width := Width (V);
                Work.Options.Base_Size := V.Preferences.Base_Size;
                Work.Options.Publisher := V.Preferences.Publisher;
+               Reading_Options (Work.Options);
                Work.Options.Scale := V.Scale;
                Work.Height := Height (V);
                Work.Options.Height := Height (V);
@@ -498,7 +511,9 @@ package body Books.Desktop is
       end Prefetch;
 
       procedure Reflow_If_Needed is
+         Wanted : Styles.Preferences := (if Active = null then (others => <>) else Active.Options);
       begin
+         Reading_Options (Wanted);
          if Active /= null and then not Active.Loading and then Active.Status = OK
            and then Active.Pending in Reader.Idle | Reader.Paginate
            and then V.Input not in Results_List | Page_Number
@@ -516,6 +531,14 @@ package body Books.Desktop is
             --  Moved to a display with another scale: restyle at it.
             Active.Target_Options := Active.Options;
             Active.Target_Options.Scale := V.Scale;
+            Queue_Operation (Reader.Restyle);
+         elsif Active /= null and then not Active.Loading and then Active.Status = OK
+           and then Active.Pending = Reader.Idle
+           and then V.Input not in Results_List | Page_Number
+           and then Styles."/=" (Wanted, Active.Options)
+         then
+            --  The reading font, spacing or alignment changed: restyle with them.
+            Active.Target_Options := Wanted;
             Queue_Operation (Reader.Restyle);
          end if;
       end Reflow_If_Needed;
@@ -692,7 +715,8 @@ package body Books.Desktop is
                Settings.Go_Page => K.G, Settings.Back => K.Left, Settings.Forward => K.Right,
                Settings.Enlarge => K.Equal,
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
-               Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Focus => K.F10,
+               Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Typeset => K.Y,
+               Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
          begin
@@ -808,6 +832,60 @@ package body Books.Desktop is
             end if;
             Changed (C = Reader.Bookmark);
          end Do_Action;
+         --  Change a row of the text settings panel one step on or back.
+         procedure Adjust (Row : Typeset_Row; Forward : Boolean) is
+            P : Settings.Config renames V.Preferences;
+            Step : constant Integer := (if Forward then 1 else -1);
+            use type Styles.Text_Alignment;
+         begin
+            case Row is
+               when Font_Row =>
+                  declare
+                     --  0 for the book's own fonts, else a listed family.
+                     At_Now : Natural := 0;
+                     Next : Integer;
+                  begin
+                     for I in V.Families.First_Index .. V.Families.Last_Index loop
+                        if Length (P.Font.Regular) > 0 and then V.Families (I).Name = P.Font.Name then
+                           At_Now := I;
+                        end if;
+                     end loop;
+                     Next := Integer'Max (0, Integer'Min (V.Families.Last_Index, At_Now + Step));
+                     P.Font := (if Next = 0 then (others => <>)
+                                else (Name => V.Families (Next).Name, Regular => V.Families (Next).Regular,
+                                      Bold => V.Families (Next).Bold, Italic => V.Families (Next).Italic,
+                                      Bold_Italic => V.Families (Next).Bold_Italic));
+                  end;
+               when Size_Row =>
+                  Do_Action (if Forward then Reader.Larger else Reader.Smaller);
+               when Spacing_Row =>
+                  --  The book's, then 100 % to 250 % of the text size in tenths.
+                  P.Spacing :=
+                    (if P.Spacing = Styles.Book_Line_Spacing then (if Forward then 100 else Styles.Book_Line_Spacing)
+                     elsif not Forward and then P.Spacing <= 100 then Styles.Book_Line_Spacing
+                     else Integer'Min (250, P.Spacing + 10 * Step));
+               when Paragraph_Row =>
+                  --  The book's, then 0 to 3 em in fifths of an em.
+                  P.Paragraphs :=
+                    (if P.Paragraphs = Styles.Book_Paragraph_Spacing then
+                       (if Forward then 0 else Styles.Book_Paragraph_Spacing)
+                     elsif not Forward and then P.Paragraphs = 0 then Styles.Book_Paragraph_Spacing
+                     else Integer'Max (0, Integer'Min (30, P.Paragraphs + 2 * Step)));
+               when Alignment_Row =>
+                  if Forward and then P.Align /= Styles.Text_Alignment'Last then
+                     P.Align := Styles.Text_Alignment'Succ (P.Align);
+                  elsif not Forward and then P.Align /= Styles.Text_Alignment'First then
+                     P.Align := Styles.Text_Alignment'Pred (P.Align);
+                  end if;
+               when Look_Row =>
+                  if Forward and then Settings."/=" (P.Look, Settings.Appearance'Last) then
+                     P.Look := Settings.Appearance'Succ (P.Look);
+                  elsif not Forward and then Settings."/=" (P.Look, Settings.Appearance'First) then
+                     P.Look := Settings.Appearance'Pred (P.Look);
+                  end if;
+                  V.Theme := Looks.Apply (P.Look);
+            end case;
+         end Adjust;
          procedure Prompt (Kind : Mode) is
          begin
             V.Buffer := Null_Unbounded_String;
@@ -1059,6 +1137,17 @@ package body Books.Desktop is
             elsif E.Scalar >= 32 then
                Insert (Guikit.Utf8.Encode (E.Scalar));
             end if;
+         elsif Length (V.Note) > 0 then
+            --  A note is shown: Enter follows its link, any other key closes it.
+            if Key = K.Enter and then S /= null and then not S.Loading and then S.Status = OK then
+               declare
+                  Address : Unbounded_String;
+               begin
+                  Reader.Activate (S.all, Font, V.Note_X, V.Note_Y, V.Note_Page, Address, Defer => True);
+                  Changed;
+               end;
+            end if;
+            V.Note := Null_Unbounded_String;
          elsif Key = K.F1 then
             Prompt (Commands);
             V.Menu_Position := Settings.Open_Book;
@@ -1098,8 +1187,10 @@ package body Books.Desktop is
             V.Current := (V.Current - 1 + (if E.Shift then -1 else 1)) mod V.Count + 1;
             V.Panel := False;
          elsif Key = K.D then
-            V.Theme := Guikit.Draw.Theme_Kind'Val ((Guikit.Draw.Theme_Kind'Pos (V.Theme) + 1) mod 3);
-            V.Preferences.Theme := V.Theme;
+            V.Preferences.Look :=
+              (if Settings."=" (V.Preferences.Look, Settings.Appearance'Last) then Settings.Appearance'First
+               else Settings.Appearance'Succ (V.Preferences.Look));
+            V.Theme := Looks.Apply (V.Preferences.Look);
          elsif Key = K.F10 then
             V.Focus_Mode := not V.Focus_Mode;
             V.Panel := False;
@@ -1183,12 +1274,27 @@ package body Books.Desktop is
                      then
                         V.Current := Integer'Min (V.Count, 1 + (Integer (BX) - Sidebar (V)) / Tab_Width (V));
                         V.Panel := False;
+                        V.Note := Null_Unbounded_String;
                         V.Scroll := 0;
                         return;
                      elsif S = null or else S.Loading or else S.Status /= OK then
                         return;
                      elsif V.Panel and then abs (AX - Float (Sidebar (V))) <= Float (Px (V, 6)) then
                         V.Panel_Width := Integer'Max (Px (V, 160), Integer'Min (Px (V, 560), Integer (BX)));
+                        return;
+                     elsif V.Panel and then BX < Float (Sidebar (V)) and then V.Typeset then
+                        --  A row of the text settings: its left half steps back, its right half on.
+                        if BY >= Float (Px (V, 102)) then
+                           declare
+                              Index : constant Positive := 1 + (Integer (BY) - Px (V, 102)) / Px (V, 28);
+                           begin
+                              if Index <= Typeset_Row'Pos (Typeset_Row'Last) + 1 then
+                                 V.Selected := Index;
+                                 Dispatch ((Key => (if BX < Float (Sidebar (V)) / 2.0 then K.Left else K.Right),
+                                            others => <>));
+                              end if;
+                           end;
+                        end if;
                         return;
                      elsif V.Panel and then BX < Float (Sidebar (V)) then
                         if not V.Info and then BY in Float (Px (V, 102)) .. Float (V.Height - Px (V, 40)) then
@@ -1208,7 +1314,18 @@ package body Books.Desktop is
                      Face (V, S.all, AX);
                      Locate (V, S.all, AX, AY, A);
                      Locate (V, S.all, BX, BY, B);
-                     if abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
+                     if Length (V.Note) > 0 then
+                        --  A click closes the note shown.
+                        V.Note := Null_Unbounded_String;
+                     elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
+                       and then Reader.Note_At (S.all, BX, BY, B) /= ""
+                     then
+                        Reader.Clear_Selection (S.all);
+                        V.Note := To_Unbounded_String (Reader.Note_At (S.all, BX, BY, B));
+                        V.Note_X := BX;
+                        V.Note_Y := BY;
+                        V.Note_Page := B;
+                     elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
                         Reader.Clear_Selection (S.all);
                         Reader.Activate (S.all, Font, BX, BY, B, Address, Defer => True);
                         if Length (Address) > 0 then
@@ -1259,12 +1376,27 @@ package body Books.Desktop is
             end if;
          elsif Key = K.F9 then
             V.Panel_Width := Integer'Max (160, Integer'Min (560, V.Panel_Width + (if E.Shift then -20 else 20)));
-         elsif Key in K.T | K.M | K.I | K.Escape then
+         elsif Key in K.T | K.M | K.I | K.Y | K.Escape then
             V.Panel := Key /= K.Escape and then
-              (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I));
+              (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I)
+               or else V.Typeset /= (Key = K.Y));
             V.Notes := Key = K.M;
             V.Info := Key = K.I;
+            V.Typeset := Key = K.Y;
             V.Selected := 1;
+            if V.Panel and then V.Typeset and then not V.Families_Listed then
+               V.Families := Guikit.Fonts.Text_Families;
+               V.Families_Listed := True;
+            end if;
+         elsif V.Panel and then V.Typeset then
+            if Key = K.Up and then V.Selected > 1 then
+               V.Selected := V.Selected - 1;
+            elsif Key = K.Down and then V.Selected <= Typeset_Row'Pos (Typeset_Row'Last) then
+               V.Selected := V.Selected + 1;
+            elsif Key in K.Left | K.Right then
+               Adjust (Typeset_Row'Val (Integer'Min (V.Selected, Typeset_Row'Pos (Typeset_Row'Last) + 1) - 1),
+                       Key = K.Right);
+            end if;
          elsif V.Panel and then V.Notes then
             if Key = K.Up and then V.Selected > 1 then
                V.Selected := V.Selected - 1;
@@ -1552,6 +1684,44 @@ package body Books.Desktop is
          Press (K.L, True);
          Drain;
          if V.Preferences.Locale /= German then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The text settings: line spacing a step past 100 %, the sepia
+         --  appearance, both back as they were, and the panel closed.
+         Press (K.Y);
+         --  The panel narrows the page, laid out again in a frame of its own.
+         Drain;
+         Press (K.Down);
+         Press (K.Down);
+         Press (K.Right);
+         Press (K.Right);
+         Drain;
+         if not V.Typeset or else V.Selected /= 3 or else V.Preferences.Spacing /= 110
+           or else Active.Options.Spacing /= 110
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Left);
+         Press (K.Left);
+         for Row in 1 .. 3 loop
+            Press (K.Down);
+         end loop;
+         Press (K.Right);
+         Press (K.Right);
+         Drain;
+         if Settings."/=" (V.Preferences.Look, Settings.Sepia_Look)
+           or else Guikit.Draw."/=" (V.Theme, Guikit.Draw.Theme_Light)
+           or else Guikit.Draw."/=" (Guikit.Draw.Color_For (Guikit.Draw.Main_Color, V.Theme),
+                                     Looks.Sepia (Guikit.Draw.Main_Color))
+           or else Active.Options.Spacing /= Styles.Book_Line_Spacing
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Left);
+         Press (K.Left);
+         Press (K.Escape);
+         Drain;
+         if V.Panel or else Settings."/=" (V.Preferences.Look, Settings.System_Look) then
             return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.L, True);
@@ -1885,7 +2055,7 @@ package body Books.Desktop is
          Select_Language (V.Preferences.Locale);
          V.Width := V.Preferences.Width;
          V.Height := V.Preferences.Height;
-         V.Theme := V.Preferences.Theme;
+         V.Theme := Looks.Apply (V.Preferences.Look);
          V.Display := Display_Mode'Val (V.Preferences.Mode);
          V.Margin := V.Preferences.Margin;
          V.Column := V.Preferences.Column;

@@ -225,6 +225,30 @@ package body Books.Styles is
                    Bottom => Width (Bottom, C.Line_Width.Bottom), Left => Width (Left, C.Line_Width.Left));
    end Settle_Border;
 
+   procedure Override (C : in out Computed; E : XML.Element; Options : Preferences) is
+      --  Families are kept in lower case (Books.CSS).
+      Family : constant String := To_String (C.Family);
+   begin
+      if E.Is_Text then
+         return;
+      end if;
+      if Options.Spacing /= Book_Line_Spacing then
+         C.Leading := Float'Max (0.5, Float (Options.Spacing) / 100.0);
+      end if;
+      if Options.Paragraphs /= Book_Paragraph_Spacing and then To_String (E.Name) = "p" then
+         C.Margin.Top := 0.0;
+         C.Margin.Bottom := Pixels'Min (Pixels'Last, C.Size * Float (Options.Paragraphs) / 10.0);
+      end if;
+      if Options.Align /= Book_Alignment and then C.Align in Start | Left | Justify then
+         C.Align := (if Options.Align = Justified then Justify else Start);
+      end if;
+      if Length (Options.Font.Regular) > 0
+        and then Ada.Strings.Fixed.Index (Family, "monospace") = 0
+      then
+         C.Family := To_Unbounded_String (Reader_Family);
+      end if;
+   end Override;
+
    function Defaults (E : XML.Element; Parent : Computed) return Computed is
       Tag : constant String := To_String (E.Name);
       Result : Computed := Parent;

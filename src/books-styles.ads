@@ -123,6 +123,24 @@ package Books.Styles is
       Text : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    package Pseudo_Boxes is new Ada.Containers.Vectors (Positive, Pseudo_Box);
+   --  How the reader aligns body text: as the book does, from the start, or
+   --  justified. Centred and right-aligned text keeps the book's alignment.
+   type Text_Alignment is (Book_Alignment, Start_Alignment, Justified);
+   --  Line spacing the reader sets, in hundredths of the font size; 0 keeps
+   --  the book's.
+   subtype Line_Spacing is Natural range 0 .. 300;
+   Book_Line_Spacing : constant Line_Spacing := 0;
+   --  Space the reader puts after each paragraph, in tenths of its font
+   --  size; Book_Paragraph_Spacing keeps the book's margins.
+   subtype Paragraph_Spacing is Integer range -1 .. 30;
+   Book_Paragraph_Spacing : constant Paragraph_Spacing := -1;
+   --  The family the reader draws body text in, its face files and name;
+   --  none set (an empty Regular) keeps the book's fonts.
+   type Reader_Font is record
+      Name, Regular, Bold, Italic, Bold_Italic : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+   --  The family name reader faces are known by in a chapter's faces.
+   Reader_Family : constant String := "-books-reader";
    type Preferences is record
       Width : Positive := 800;
       --  The page's height, in device pixels: a fixed page is scaled to fit
@@ -134,6 +152,11 @@ package Books.Styles is
       Area : Natural := 0;
       Base_Size : Positive range 8 .. 72 := 18;
       Publisher : Boolean := True;
+      --  The reader's overrides, applied after the book's styles.
+      Font : Reader_Font;
+      Spacing : Line_Spacing := Book_Line_Spacing;
+      Paragraphs : Paragraph_Spacing := Book_Paragraph_Spacing;
+      Align : Text_Alignment := Book_Alignment;
       --  Device pixels per CSS pixel: absolute lengths, the base size and
       --  images' natural sizes are multiplied by it.
       Scale : Float range 0.01 .. 8.0 := 1.0;
@@ -169,5 +192,12 @@ package Books.Styles is
 
    --  Apply HTML defaults after inheriting the typographic properties of Parent.
    function Defaults (E : XML.Element; Parent : Computed) return Computed;
+
+   --  The reader's overrides on E's computed style, after the book's own
+   --  (Options): line spacing everywhere, the space after a paragraph (a p
+   --  element), body text's alignment (start, left or justified text), and
+   --  the family of all but monospaced text. Text keeps what its element
+   --  gets, as it inherits everything.
+   procedure Override (C : in out Computed; E : XML.Element; Options : Preferences);
    package Table is new Ada.Containers.Vectors (Positive, Computed);
 end Books.Styles;

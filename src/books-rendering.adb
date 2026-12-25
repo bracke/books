@@ -1,5 +1,6 @@
 with Ada.Containers;
 with Ada.Containers.Vectors;
+with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Media;
 with Books.Documents;
@@ -14,7 +15,6 @@ with Books.Colors;
 with Ada.Directories;
 with Books.Limits;
 with Books.Last_Resort;
-with Guikit.Fonts;
 
 package body Books.Rendering is
    use type Settings.Action;
@@ -25,6 +25,26 @@ package body Books.Rendering is
    use type Textrender.Status_Code;
    package Integer_Vectors is new Ada.Containers.Vectors (Positive, Integer);
    package Integer_Sorting is new Integer_Vectors.Generic_Sorting;
+   function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String is
+      function Image (N : Integer) return String is
+        (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+      function Decimal (Tenths : Natural) return String is
+        (Image (Tenths / 10) & (if Tenths mod 10 = 0 then "" else "." & Image (Tenths mod 10)));
+      P : Settings.Config renames V.Preferences;
+   begin
+      return
+        (case Row is
+            when Font_Row => (if Length (P.Font.Regular) = 0 then Text ("typeset.book") else To_String (P.Font.Name)),
+            when Size_Row => Image (S.Options.Base_Size) & " px",
+            when Spacing_Row =>
+              (if P.Spacing = Styles.Book_Line_Spacing then Text ("typeset.book") else Decimal (P.Spacing / 10)),
+            when Paragraph_Row =>
+              (if P.Paragraphs = Styles.Book_Paragraph_Spacing then Text ("typeset.book")
+               else Decimal (P.Paragraphs) & " em"),
+            when Alignment_Row => Text ("typeset." & P.Align'Image),
+            when Look_Row => Text ("typeset." & P.Look'Image));
+   end Typeset_Value;
+
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
    function Tab_Width (V : View) return Positive is
      (Integer'Max (1, (V.Width - Sidebar (V)) / Integer'Max (1, V.Count)));
@@ -292,6 +312,71 @@ package body Books.Rendering is
            (Role => Role, Name => To_Unbounded_String (Name), X => X, Y => Y, Width => W, Height => H,
             Focused => Focused, Selected => Selected, others => <>));
       end Describe;
+
+      --  How wide Value is drawn by Label at Size.
+      function Measure (Value : String; Size : Float := 15.0) return Float is
+         I : Integer := Value'First;
+         C : Natural;
+         Width : Float := 0.0;
+         Scale : constant Float := Size * V.Scale / Float (Layout.Raster_Size);
+      begin
+         while I <= Value'Last loop
+            Guikit.Utf8.Decode_Next_Codepoint (Value, I, C);
+            if C >= 32 and then Load (C) then
+               Width := Width + M.Advance_X * Scale;
+            end if;
+         end loop;
+         return Width;
+      end Measure;
+
+      --  The note over the lower part of the page, its text wrapped at
+      --  spaces, and how to follow or close it below.
+      procedure Note_Box is
+         Note : constant String := To_String (V.Note);
+         X : constant Natural := Sidebar (V) + P (24);
+         Right : constant Integer := Integer'Max (X + P (40), V.Width - P (24));
+         Height : constant Natural := Integer'Max (P (90), (V.Height - P (96)) * 2 / 5);
+         Top_Edge : constant Natural := Integer'Max (P (58), V.Height - P (46) - Height);
+         Bottom : constant Integer := Top_Edge + Height - P (34);
+         Space : constant Float := Measure (" ");
+         Y : Integer := Top_Edge + P (28);
+         Pos : Float := Float (X + P (12));
+         I : Positive := Note'First;
+      begin
+         Box (X, Top_Edge, Right - X, Height, Border_Color);
+         Box (X + P (1), Top_Edge + P (1), Right - X - P (2), Height - P (2), Pane_Color);
+         Describe (Role_Static_Text, Note, X, Top_Edge, Right - X, Height);
+         while I <= Note'Last and then Y <= Bottom loop
+            if Note (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR then
+               I := I + 1;
+            else
+               declare
+                  Last : Natural := I;
+               begin
+                  while Last < Note'Last and then Note (Last + 1) not in ' ' | ASCII.LF | ASCII.HT | ASCII.CR loop
+                     Last := Last + 1;
+                  end loop;
+                  declare
+                     Word : constant String := Note (I .. Last);
+                     Wide : constant Float := Measure (Word);
+                  begin
+                     if Pos > Float (X + P (12)) and then Pos + Wide > Float (Right - P (12)) then
+                        Y := Y + P (22);
+                        Pos := Float (X + P (12));
+                     end if;
+                     exit when Y > Bottom;
+                     Label (Word, Integer (Pos), Y, Right - P (12));
+                     Pos := Pos + Wide + Space;
+                  end;
+                  I := Last + 1;
+               end;
+            end if;
+         end loop;
+         --  An ellipsis before the hint says more of the note did not fit.
+         Label ((if I <= Note'Last then Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#) & "   "
+                 else "") & Text ("note_preview"),
+                X + P (12), Top_Edge + Height - P (10), Right - P (12), Muted_Text_Color, 13.0);
+      end Note_Box;
 
       --  Draw page Number of Flow in the first or second slot. Own is False
       --  for a neighbouring chapter shown ahead: the session's marks,
@@ -1022,6 +1107,28 @@ package body Books.Rendering is
                   Field (To_String (S.Doc.Path));
                   Field (Text ("chapter") & S.Doc.Occurrence'Image & " /" & S.Pub.Spine.Last_Index'Image);
                end;
+            elsif V.Panel and then V.Typeset then
+               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
+               Label (Text ("typeset"), P (12), P (88), Sidebar (V));
+               declare
+                  Y : Natural := P (122);
+               begin
+                  for Row in Typeset_Row loop
+                     exit when Y > V.Height - P (40);
+                     if Typeset_Row'Pos (Row) + 1 = V.Selected then
+                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
+                     end if;
+                     declare
+                        Caption : constant String :=
+                          Text ("typeset." & Row'Image) & ":  " & Typeset_Value (V, S.all, Row);
+                     begin
+                        Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28),
+                                  Selected => Typeset_Row'Pos (Row) + 1 = V.Selected);
+                        Label (Caption, P (12), Y, Sidebar (V) - P (6));
+                     end;
+                     Y := Y + P (28);
+                  end loop;
+               end;
             elsif V.Panel and then V.Notes then
                Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
                Label (Text ("marks"), P (12), P (88), Sidebar (V));
@@ -1115,6 +1222,9 @@ package body Books.Rendering is
                        & " /" & S.Flow.Pages'Image
                     else Text ("book_page") & Reader.Book_Page (S.all)'Image & " /" & S.Page_Totals.Last_Element'Image),
                    Integer'Max (0, V.Width - P (255)), V.Height - P (14), V.Width);
+            if V.Input = Reading and then Length (V.Note) > 0 then
+               Note_Box;
+            end if;
          end if;
       end if;
       if V.Preferences.Recovered and then not V.Save_Failed then

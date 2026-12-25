@@ -2,6 +2,7 @@ with Ada.Characters.Handling;
 with Ada.Strings.Fixed;
 with Guikit.Utf8;
 with Books.CSS;
+with Books.Files;
 with Books.Limits;
 
 package body Books.Documents is
@@ -306,6 +307,25 @@ package body Books.Documents is
             end if;
          end loop;
       end Synthesize_Italics;
+
+      --  The faces of the font the reader chose, under Styles.Reader_Family,
+      --  each of its files that is set.
+      procedure Add_Reader_Faces is
+         procedure Add (Path : Unbounded_String; Bold, Italic : Boolean) is
+         begin
+            if Length (Path) > 0 then
+               Faces.Append
+                 (Embedded.Descriptor'(Family => To_Unbounded_String (Styles.Reader_Family), Path => Path,
+                   Weight => (if Bold then 700 else 400), Heaviest => (if Bold then 700 else 400),
+                   Italic => Italic, Reader => True, others => <>));
+            end if;
+         end Add;
+      begin
+         Add (Styled.Font.Regular, False, False);
+         Add (Styled.Font.Bold, True, False);
+         Add (Styled.Font.Italic, False, True);
+         Add (Styled.Font.Bold_Italic, True, True);
+      end Add_Reader_Faces;
 
       --  Each element's last descendant, from the parents.
       procedure Recompute_Last is
@@ -1228,7 +1248,23 @@ package body Books.Documents is
                   Valid : Boolean := False;
                   Path : constant Unbounded_String := Faces (I).Path;
                begin
-                  if (for some M of P.Manifest =>
+                  if Faces (I).Reader then
+                     --  The reader's own font, from the host: a font file of
+                     --  at most 16 MiB, unreadable ones drawn in the reader font.
+                     begin
+                        declare
+                           Font : constant String := Embedded.Unpack
+                             (To_String (Files.Read (To_String (Path), 16 * 1_048_576)), Valid);
+                        begin
+                           if Valid then
+                              Embedded.Add (Font, To_String (Samples (I)), I, Stop, Result.Fonts, Valid,
+                                            Slanted => Faces (I).Synthetic);
+                           end if;
+                        end;
+                     exception
+                        when Files.File_Error => Valid := False;
+                     end;
+                  elsif (for some M of P.Manifest =>
                         M.Path = Path and then Publications.Is_Font (To_String (M.Media_Type)))
                   then
                      declare
@@ -1261,7 +1297,7 @@ package body Books.Documents is
                   if Stop.Requested then
                      Status := Stopped;
                      return;
-                  elsif not Valid then
+                  elsif not Valid and then not Faces (I).Reader then
                      Result.Unsupported := Result.Unsupported + 1;
                   end if;
                end;
@@ -1652,8 +1688,11 @@ package body Books.Documents is
             Result.Area_Width := Area;
             Result.Page_Width := Positive (Float'Max (1.0, Float'Rounding (Float (Page_W) * Fit)));
             Result.Page_Height := Positive (Float'Max (1.0, Float'Rounding (Float (Page_H) * Fit)));
+            --  A fixed page is drawn as designed: none of the reader's overrides.
             Styled := (Options with delta Width => Result.Page_Width, Height => Result.Page_Height,
-                       Scale => Fit, Base_Size => 16, Publisher => True);
+                       Scale => Fit, Base_Size => 16, Publisher => True, Font => (others => <>),
+                       Spacing => Styles.Book_Line_Spacing, Paragraphs => Styles.Book_Paragraph_Spacing,
+                       Align => Styles.Book_Alignment);
          end;
       end Fit_Page;
    begin
@@ -1713,6 +1752,7 @@ package body Books.Documents is
             Result := (others => <>);
             return;
          end if;
+         Add_Reader_Faces;
          Synthesize_Italics;
          Insert_Generated (Generated);
          Split_By_Range;

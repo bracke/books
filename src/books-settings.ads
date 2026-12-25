@@ -1,20 +1,37 @@
 with Ada.Containers.Indefinite_Vectors;
 with Books.Files;
 with Books.Localization;
+with Books.Styles;
 with Guikit.Draw;
 
 package Books.Settings is
    type Action is (Unassigned, Open_Book, Recent_Books, Close_Tab, Next_Tab, Export_JSON, Export_MD,
                    Copy_Text, Find, Previous_Hit, Next_Hit, Bookmark, Highlight, Add_Note, Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,
-                   Reset_Size, Styles, Defaults, Layout, Colors, Focus, Fullscreen, Locale, Reset_Book, Quit);
+                   Reset_Size, Styles, Defaults, Layout, Colors, Typeset, Focus, Fullscreen, Locale, Reset_Book, Quit);
    subtype Menu_Item is Action range Open_Book .. Quit;
    type Shortcuts is array (1 .. 9) of Action;
    package Paths is new Ada.Containers.Indefinite_Vectors (Positive, String);
+   --  How the window is colored: as the host's light or dark appearance,
+   --  or one chosen here. Sepia is drawn as the light theme in warmer colors.
+   type Appearance is (System_Look, Light_Look, Sepia_Look, Dark_Look, Contrast_Look);
+   --  The theme Look draws with: Dark_Host says the host's appearance is dark.
+   function Theme_For (Look : Appearance; Dark_Host : Boolean) return Guikit.Draw.Theme_Kind is
+     (case Look is
+         when System_Look => (if Dark_Host then Guikit.Draw.Theme_Dark else Guikit.Draw.Theme_Light),
+         when Light_Look | Sepia_Look => Guikit.Draw.Theme_Light,
+         when Dark_Look => Guikit.Draw.Theme_Dark,
+         when Contrast_Look => Guikit.Draw.Theme_High_Contrast);
    type Config is record
       Width : Positive range 320 .. 16384 := 1024;
       Height : Positive range 240 .. 16384 := 768;
-      Theme : Guikit.Draw.Theme_Kind := Guikit.Draw.Theme_Light;
+      Look : Appearance := System_Look;
+      --  The reading font, and line spacing, paragraph spacing and alignment
+      --  in place of the book's (Styles.Preferences).
+      Font : Books.Styles.Reader_Font;
+      Spacing : Books.Styles.Line_Spacing := Books.Styles.Book_Line_Spacing;
+      Paragraphs : Books.Styles.Paragraph_Spacing := Books.Styles.Book_Paragraph_Spacing;
+      Align : Books.Styles.Text_Alignment := Books.Styles.Book_Alignment;
       Mode : Natural range 0 .. 2 := 0;
       Margin : Natural range 8 .. 140 := 36;
       Column : Positive range 320 .. 1400 := 820;

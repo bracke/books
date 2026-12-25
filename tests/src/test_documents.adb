@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Budgets;
 with Books.Containers;
+with Books.Embedded;
 with Books.Limits;
 with Books.Errors; use Books.Errors;
 with Books.Documents; use Books.Documents;
@@ -11,6 +12,7 @@ with Books.Jobs;
 with Books.Publications;
 with Guikit.Utf8;
 with Books.Styles; use Books.Styles;
+with Guikit.Fonts;
 with Fixtures;
 
 procedure Test_Documents is
@@ -32,7 +34,7 @@ procedure Test_Documents is
      & "<p data-x='y' id='d'>two<br/>line</p><p class='small'>small</p></section>"
      & "<aside id='note' e:type='footnote' dir='rtl'>note</aside>"
      & "<script>bad()</script><object>bad</object><i hidden=''>secret</i>"
-     & "<pre>  a  b</pre><p><img src='http://bad' alt='map'/><a href='javascript:x'>!</a></p>"
+     & "<pre id='pre'>  a  b</pre><p><img src='http://bad' alt='map'/><a href='javascript:x'>!</a></p>"
      & "<table><tr><th>head</th><td>data</td></tr></table><ul><li>one<ul><li>nested</li></ul></li></ul>"
      & "<div id='dup'/><span id='dup'/></body></html>";
 
@@ -65,6 +67,41 @@ begin
            and then Item ("b").Style.Size = 80.0, "scaled cascade");
    Load (Book, P, 1, Stop, Doc, Status, (Base_Size => 16, others => <>));
    Assert (Item ("d").Style.Align = Center and then Item ("d").Style.Italic, "selectors");
+   --  The reader's line spacing, paragraph spacing, alignment and font over
+   --  the book's: paragraphs only get the spacing, centred text stays so.
+   declare
+      Book_Note : constant Edges := Item ("note").Style.Margin;
+      Host_Font : constant String := Guikit.Fonts.Default_Font_Path;
+      Reading : constant Preferences :=
+        (Base_Size => 16, Spacing => 150, Paragraphs => 5, Align => Justified,
+         Font => (Name => To_Unbounded_String ("Reader"), Regular => To_Unbounded_String (Host_Font), others => <>),
+         others => <>);
+   begin
+      Load (Book, P, 1, Stop, Doc, Status, Reading, Load_Images => True);
+      Assert (Status = OK and then Item ("a").Style.Leading = 1.5 and then Item ("a").Style.Align = Justify
+              and then Item ("a").Style.Margin.Top = 0.0 and then Item ("a").Style.Margin.Bottom = 10.0
+              and then Item ("a").Style.Margin.Left = 2.0, "reader's spacing and alignment");
+      Assert (Item ("d").Style.Align = Center and then Item ("b").Style.Leading = 1.5,
+              "centred text stays centred, and every element takes the line spacing");
+      Assert (Item ("note").Style.Margin = Book_Note, "a block other than a paragraph keeps its margins");
+      Assert (Item ("a").Style.Family = Reader_Family and then Item ("pre").Style.Family /= Reader_Family,
+              "the reader's font, but not for monospaced text");
+      if Host_Font /= "" then
+         --  Faces are chosen for text: the paragraph's first text node.
+         Assert (Doc.Info (Anchor (Doc, "a") + 1).Kind = Text_Node and then Doc.Info (Anchor (Doc, "a") + 1).Face /= 0
+                 and then Doc.Fonts.Items.Contains
+                            (Books.Embedded.Key (Doc.Info (Anchor (Doc, "a") + 1).Face, Character'Pos ('A'))),
+                 "the reader's font is loaded from the host, and draws the text");
+      end if;
+      Load (Book, P, 1, Stop, Doc, Status, (Reading with delta Align => Start_Alignment));
+      Assert (Item ("a").Style.Align = Start, "ragged text");
+      --  With none chosen, the book's own.
+      Load (Book, P, 1, Stop, Doc, Status, (Reading with delta Spacing => Book_Line_Spacing,
+                                            Paragraphs => Book_Paragraph_Spacing, Align => Book_Alignment,
+                                            Font => (others => <>)));
+      Assert (Item ("a").Style.Leading /= 1.5 and then Item ("a").Style.Align /= Justify
+              and then Item ("a").Style.Family /= Reader_Family, "none chosen: the book's");
+   end;
    --  Parsed chapters share one budget across every tab: a chapter is
    --  charged while any copy of it is kept, and refused when others hold the
    --  rest of the budget.

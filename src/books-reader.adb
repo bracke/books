@@ -1,4 +1,6 @@
 with Ada.Calendar.Formatting;
+with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
 with Books.CFI;
 with Books.Files;
 with Books.Limits;
@@ -663,6 +665,53 @@ package body Books.Reader is
          return S.Doc.Info (S.Flow.Items (G).Node).Link_Node /= 0;
       end if;
    end Link_At;
+
+   function Note_At (S : Session; X, Y : Float; Page : Natural := 0) return String is
+      use type Documents.Role;
+      Blank : constant Ada.Strings.Maps.Character_Set :=
+        Ada.Strings.Maps.To_Set (' ' & ASCII.LF & ASCII.CR & ASCII.HT);
+      G : constant Natural :=
+        (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
+      N : Natural;
+   begin
+      if G = 0 or else S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
+         return "";
+      end if;
+      N := S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
+      if N = 0 then
+         return "";
+      end if;
+      declare
+         Link : Documents.Node renames S.Doc.Info (N);
+         Target : constant Natural :=
+           (if Link.Reference.Valid and then Link.Reference.Path = S.Doc.Path
+              and then Length (Link.Reference.Fragment) > 0
+            then Documents.Anchor (S.Doc, To_String (Link.Reference.Fragment)) else 0);
+      begin
+         if Target = 0 or else Target = N
+           or else not (Link.Kind = Documents.Note_Reference or else S.Doc.Info (Target).Kind = Documents.Footnote)
+         then
+            return "";
+         end if;
+         declare
+            Note : constant String :=
+              Ada.Strings.Fixed.Trim
+                (To_String (Documents.Own_Text (S.Doc, S.Doc.Info (Target).First, S.Doc.Info (Target).Limit)),
+                 Blank, Blank);
+            Last : Natural := Note'Last;
+         begin
+            if Note'Length <= Max_Note then
+               return Note;
+            end if;
+            Last := Note'First + Max_Note - 1;
+            --  Not inside a UTF-8 character: back off its continuation bytes.
+            while Last > Note'First and then Character'Pos (Note (Last + 1)) in 16#80# .. 16#BF# loop
+               Last := Last - 1;
+            end loop;
+            return Note (Note'First .. Last) & Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#);
+         end;
+      end;
+   end Note_At;
 
    procedure Activate (S : in out Session; Font : in out Textrender.Renderer; X, Y : Float; Page : Natural;
                        Web_Address : out Unbounded_String; Defer : Boolean := False) is

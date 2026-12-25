@@ -233,6 +233,13 @@ package Books.Reader is
    --  The link (an element's, or one a drawing draws) at X, Y on the page
    --  (the current one for 0), as Activate would follow it.
    function Link_At (S : Session; X, Y : Float; Page : Natural := 0) return Boolean;
+   --  The text of the note the link at X, Y leads to, for showing it without
+   --  leaving the page: where the link is a note reference (epub:type
+   --  noteref) or leads to a footnote or endnote, in this chapter, and the
+   --  note has text. "" otherwise, and Activate follows the link as any.
+   --  At most Max_Note bytes, cut at a character and marked with an ellipsis.
+   Max_Note : constant := 4_000;
+   function Note_At (S : Session; X, Y : Float; Page : Natural := 0) return String;
    --  A drawing's link at X, Y over glyph G (a picture): its index in the
    --  picture's links, the last drawn there, 0 for none.
    function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural;

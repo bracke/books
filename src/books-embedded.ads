@@ -23,6 +23,9 @@ package Books.Embedded is
       Range_Count : Natural := 0;
       --  An italic Books makes from an upright face, for a family without one.
       Synthetic : Boolean := False;
+      --  A face of the font the reader chose (Styles.Reader_Font): Path is
+      --  then a file of the host, not of the book.
+      Reader : Boolean := False;
    end record;
    --  How far a synthesized italic slants, as textrender slants its own.
    Slant : constant := 0.21;

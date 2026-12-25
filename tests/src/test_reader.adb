@@ -10,6 +10,9 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Books.Reader; use Books.Reader;
 with Books.Chooser;
 with Books.Colors;
+with Books.Looks;
+with Books.Localization;
+with Books.Settings;
 with Books.Rendering; use Books.Rendering;
 with Books.Errors; use Books.Errors;
 with Books.Navigation;
@@ -2562,6 +2565,100 @@ begin
       Resize (S, Font, 1200, 100);
       Assert (S.Pub.Rendition = 1 and then S.Notice = OK and then S.Options.Width = 1200,
               "a missing rendition: the first stays, laid out anew");
+      Ada.Directories.Delete_File (File);
+   end;
+   --  A note shown in place: where a note reference, or a link to a
+   --  footnote or endnote, leads to a note in this chapter.
+   declare
+      Long : constant String := [1 .. 2_500 => 'x'];
+      Accented : Unbounded_String;
+      --  Where the glyph at Text's first byte is, on its page.
+      function Note_On (Text : String) return String is
+         Offset : constant Natural := Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), Text) - 1;
+      begin
+         Go_To_Page (S, Font, Books.Layout.Page_At (S.Flow, Offset));
+         for R of S.Flow.Rows loop
+            for G in R.Start_Glyph .. R.End_Glyph loop
+               if S.Flow.Items (G).First = Offset then
+                  return Note_At (S, R.X + S.Flow.Items (G).X + 1.0, R.Y + 1.0, R.Page);
+               end if;
+            end loop;
+         end loop;
+         return "(no glyph)";
+      end Note_On;
+   begin
+      for I in 1 .. 2_500 loop
+         Append (Accented, Character'Val (16#C3#) & Character'Val (16#A9#));
+      end loop;
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'><body>"
+        & "<p>Text<a href='#n1' e:type='noteref'>A</a> plain<a href='#n2'>B</a> other<a href='#p3'>C</a>"
+        & " far<a href='other.xhtml#n1' e:type='noteref'>D</a> long<a href='#n5' e:type='noteref'>E</a>"
+        & " self<a id='n6' href='#n6' e:type='noteref'>F</a></p>"
+        & "<aside id='n1' e:type='footnote'><p>  The first note. </p></aside>"
+        & "<aside id='n2' e:type='endnote'>Second note</aside><p id='p3'>Not a note</p>"
+        & "<aside id='n5' e:type='footnote'>x" & To_String (Accented) & Long & "</aside></body></html>"));
+      Open (S, File, Font, 600, 2_000);
+      Assert (S.Status = OK, "the notes book opens");
+      Assert (Note_On ("A plain") = "The first note.", "a note reference shows its note, trimmed");
+      Assert (Note_On ("B other") = "Second note", "a link to an endnote shows it");
+      Assert (Note_On ("C far") = "" and then Note_On ("Text") = "", "other links and text show none");
+      Assert (Note_On ("D long") = "", "nor a note in another chapter");
+      Assert (Note_On ("F") = "", "nor a link to itself");
+      declare
+         Shown : constant String := Note_On ("E");
+      begin
+         --  Byte Max_Note starts a two-byte character, which is left out whole.
+         Assert (Shown'Length = Max_Note + 2 and then Shown (Shown'Last - 2 .. Shown'Last)
+                   = Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#),
+                 "a long note is cut, with an ellipsis" & Shown'Length'Image);
+         Assert (Character'Pos (Shown (Shown'Last - 3)) = 16#A9#, "at a character's end");
+      end;
+      Ada.Directories.Delete_File (File);
+   end;
+   --  The appearance: sepia draws the light theme in its own colors until
+   --  another is chosen; the host's is light or dark.
+   declare
+      use type Guikit.Draw.Theme_Kind, Guikit.Draw.Palette_Color;
+      Own : constant Guikit.Draw.Palette_Color :=
+        Guikit.Draw.Color_For (Guikit.Draw.Main_Color, Guikit.Draw.Theme_Light);
+   begin
+      Assert (Books.Looks.Apply (Books.Settings.Sepia_Look) = Guikit.Draw.Theme_Light
+              and then Guikit.Draw.Color_For (Guikit.Draw.Main_Color, Guikit.Draw.Theme_Light)
+                       = Books.Looks.Sepia (Guikit.Draw.Main_Color)
+              and then Books.Looks.Sepia (Guikit.Draw.Main_Color) /= Own
+              and then Books.Looks.Sepia (Guikit.Draw.Accent_Blue_Color)
+                       = Guikit.Draw.Color_For (Guikit.Draw.Accent_Blue_Color, Guikit.Draw.Theme_Light),
+              "sepia: the light theme, warmed");
+      Assert (Guikit.Draw.Color_For (Guikit.Draw.Main_Color, Guikit.Draw.Theme_Light)
+                = Books.Looks.Sepia (Guikit.Draw.Main_Color), "and asking for the sepia colors keeps them");
+      Assert (Books.Looks.Apply (Books.Settings.Dark_Look) = Guikit.Draw.Theme_Dark
+              and then Guikit.Draw.Color_For (Guikit.Draw.Main_Color, Guikit.Draw.Theme_Light) = Own,
+              "another appearance gives light its own colors back");
+      Assert (Books.Looks.Apply (Books.Settings.Contrast_Look) = Guikit.Draw.Theme_High_Contrast
+              and then Books.Looks.Apply (Books.Settings.Light_Look) = Guikit.Draw.Theme_Light
+              and then Books.Looks.Apply (Books.Settings.System_Look) in Guikit.Draw.Theme_Light
+                                                                        | Guikit.Draw.Theme_Dark,
+              "the other appearances");
+   end;
+   --  What the text settings panel shows for each row.
+   declare
+      Shown : View;
+   begin
+      Fixtures.Write (File, Fixtures.Build);
+      Open (S, File, Font, 600, 400);
+      Assert (Typeset_Value (Shown, S, Font_Row) = Books.Localization.Text ("typeset.book")
+              and then Typeset_Value (Shown, S, Spacing_Row) = Books.Localization.Text ("typeset.book")
+              and then Typeset_Value (Shown, S, Size_Row) = "18 px", "as the book has it");
+      Shown.Preferences.Font.Name := To_Unbounded_String ("Reading Sans");
+      Shown.Preferences.Font.Regular := To_Unbounded_String ("/fonts/r.ttf");
+      Shown.Preferences.Spacing := 150;
+      Shown.Preferences.Paragraphs := 5;
+      Shown.Preferences.Look := Books.Settings.Sepia_Look;
+      Assert (Typeset_Value (Shown, S, Font_Row) = "Reading Sans" and then Typeset_Value (Shown, S, Spacing_Row) = "1.5"
+              and then Typeset_Value (Shown, S, Paragraph_Row) = "0.5 em"
+              and then Typeset_Value (Shown, S, Look_Row) = Books.Localization.Text ("typeset.SEPIA_LOOK"),
+              "as chosen");
       Ada.Directories.Delete_File (File);
    end;
    Test_Endurance (Font);

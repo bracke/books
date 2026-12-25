@@ -49,7 +49,38 @@ package body Books.Settings is
       end if;
       Value.Width := Positive (D.As_Integer (D.Find ("width")));
       Value.Height := Positive (D.As_Integer (D.Find ("height")));
-      Value.Theme := Guikit.Draw.Theme_Kind'Value (D.As_String (D.Find ("theme")));
+      if D.Find ("appearance") /= No_Node then
+         Value.Look := Appearance'Value (D.As_String (D.Find ("appearance")));
+      else
+         --  Saved before there was a choice of appearance: the theme it had.
+         Value.Look :=
+           (case Guikit.Draw.Theme_Kind'Value (D.As_String (D.Find ("theme"))) is
+               when Guikit.Draw.Theme_Dark => Dark_Look, when Guikit.Draw.Theme_Light => Light_Look,
+               when Guikit.Draw.Theme_High_Contrast => Contrast_Look);
+      end if;
+      if D.Find ("font") /= No_Node then
+         declare
+            function Field (Name : String) return Unbounded_String is
+              (if D.Find ("font." & Name) = No_Node then Null_Unbounded_String
+               else To_Unbounded_String (D.As_String (D.Find ("font." & Name))));
+         begin
+            Value.Font := (Name => Field ("name"), Regular => Field ("regular"), Bold => Field ("bold"),
+                           Italic => Field ("italic"), Bold_Italic => Field ("bold_italic"));
+            if (for some C of To_String (Value.Font.Regular) => C = ASCII.NUL) or else Length (Value.Font.Regular) = 0
+            then
+               return False;
+            end if;
+         end;
+      end if;
+      if D.Find ("line_spacing") /= No_Node then
+         Value.Spacing := Books.Styles.Line_Spacing (D.As_Integer (D.Find ("line_spacing")));
+      end if;
+      if D.Find ("paragraph_spacing") /= No_Node then
+         Value.Paragraphs := Books.Styles.Paragraph_Spacing (D.As_Integer (D.Find ("paragraph_spacing")));
+      end if;
+      if D.Find ("alignment") /= No_Node then
+         Value.Align := Books.Styles.Text_Alignment'Value (D.As_String (D.Find ("alignment")));
+      end if;
       if D.Find ("mode") /= No_Node then
          Value.Mode := Natural (D.As_Integer (D.Find ("mode")));
          Value.Margin := Natural (D.As_Integer (D.Find ("margin")));
@@ -127,7 +158,30 @@ package body Books.Settings is
       D.Set (Root, "schema", D.New_Integer (1));
       D.Set (Root, "width", D.New_Integer (Long_Long_Integer (Value.Width)));
       D.Set (Root, "height", D.New_Integer (Long_Long_Integer (Value.Height)));
-      D.Set (Root, "theme", D.New_String (Value.Theme'Image));
+      --  The theme too, for a Books from before the choice of appearance.
+      D.Set (Root, "theme", D.New_String (Theme_For (Value.Look, False)'Image));
+      D.Set (Root, "appearance", D.New_String (Value.Look'Image));
+      if Length (Value.Font.Regular) > 0 then
+         declare
+            Font : constant Node := D.New_Table;
+            procedure Field (Name : String; Text : Unbounded_String) is
+            begin
+               if Length (Text) > 0 then
+                  D.Set (Font, Name, D.New_String (To_String (Text)));
+               end if;
+            end Field;
+         begin
+            Field ("name", Value.Font.Name);
+            Field ("regular", Value.Font.Regular);
+            Field ("bold", Value.Font.Bold);
+            Field ("italic", Value.Font.Italic);
+            Field ("bold_italic", Value.Font.Bold_Italic);
+            D.Set (Root, "font", Font);
+         end;
+      end if;
+      D.Set (Root, "line_spacing", D.New_Integer (Long_Long_Integer (Value.Spacing)));
+      D.Set (Root, "paragraph_spacing", D.New_Integer (Long_Long_Integer (Value.Paragraphs)));
+      D.Set (Root, "alignment", D.New_String (Value.Align'Image));
       D.Set (Root, "locale", D.New_String (Value.Locale'Image));
       for Item of Value.Bindings loop
          D.Append (Keys, D.New_String (Item'Image));
