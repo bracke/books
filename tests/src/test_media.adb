@@ -51,6 +51,18 @@ procedure Test_Media is
          Assert (S.Flow.Rows (2).Width = 2.0 and then S.Flow.Rows (2).Height = 1.0, "native small image");
       elsif Valid then
          Assert (S.Flow.Rows (2).Width = 80.0 and then S.Flow.Rows (2).Height = 40.0, "aspect");
+         --  For a screen reader: an image named by its alternative text,
+         --  and no text node holding the mark that stands in for it.
+         declare
+            use type Guikit.Draw.Accessibility_Role;
+            Mark : constant String := Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#);
+         begin
+            Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Image and then N.Name = "map"
+                       and then N.Width = 80 and then N.Height = 40),
+                    "an image is named by its alternative text " & Mime);
+            Assert ((for all D of V.Access_Details => Index (D.Content, Mark) = 0),
+                    "no text node holds a picture's mark");
+         end;
          V.Display := Continuous;
          V.Scroll := Natural (S.Flow.Rows (2).Y) + 20;
          Draw (S'Access, V, Font, Frame);
@@ -123,6 +135,41 @@ begin
            and then Font.Atlas_Width * (Font.Atlas_Height + Books.Embedded.Height) <= Guikit.Draw.Max_Atlas_Bytes,
            "combined atlas within the upload limit");
    Check (PNG, "image/png", True);
+   --  An image without alternative text, inside a paragraph: for a screen
+   --  reader it is an image with no name, and the paragraph's text runs on
+   --  around it without the mark that stands in for it.
+   declare
+      use type Guikit.Draw.Accessibility_Role;
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='image/png'/>");
+      Mark : constant String := Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#);
+      Para : Natural := 0;
+   begin
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Picture => PNG, Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before <img src='image'/> after</p></body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 320);
+      Assert (S.Status = OK and then Index (S.Doc.Visible, Mark) > 0, "a picture without alt text has its mark");
+      Draw (S'Access, V, Font, Frame);
+      Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Image and then Length (N.Name) = 0),
+              "an image without alternative text has no name");
+      for I in V.Access_Details.First_Index .. V.Access_Details.Last_Index loop
+         if Index (V.Access_Details (I).Content, "before") > 0 then
+            Para := I;
+         end if;
+      end loop;
+      Assert (Para > 0 and then Index (V.Access_Details (Para).Content, Mark) = 0
+              and then Index (V.Access_Details (Para).Content, "after") > 0,
+              "a paragraph's text leaves out a picture's mark");
+      --  Its characters are counted without the mark too.
+      declare
+         Text : constant String := To_String (V.Access_Details (Para).Content);
+         At_After : constant Natural := Index (V.Access_Details (Para).Content, "after") - 1;
+         Byte : constant Natural := Books.Rendering.Byte_At (S.Doc.Visible, V.Access_Spans (Para), At_After);
+      begin
+         Assert (Text'Length > 0 and then Slice (S.Doc.Visible, Byte + 1, Byte + 5) = "after",
+                 "a character offset skips a picture's mark");
+      end;
+   end;
    --  Two images cut by the same scroll, side by side in columns: each
    --  one's rows are charged, together.
    declare
@@ -289,7 +336,8 @@ begin
             end;
          else
             Assert (S.Doc.Unsupported > 0 and then V.Combined.Is_Empty
-                    and then Books.Limits."=" (Books.Budgets.Used (Books.Budgets.Display), 0), "font fallback, no atlas charged");
+                    and then Books.Limits."=" (Books.Budgets.Used (Books.Budgets.Display), 0),
+                    "font fallback, no atlas charged");
          end if;
       end Typeface;
    begin
@@ -915,8 +963,8 @@ begin
          declare
             use type Guikit.Draw.Accessibility_Role;
          begin
-         Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button and then N.Name = "Far away")
-                 and then (for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button
+         Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link and then N.Name = "Far away")
+                 and then (for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link
                            and then N.Name = "https://example.org/drawn"),
                  "a drawing's links for a screen reader");
          end;

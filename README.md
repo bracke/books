@@ -90,5 +90,7 @@ across a rename. Exports contain book metadata, quotes and notes. See [storage](
 Local illustrations have alt-text fallback. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
-book's own fonts included, Korean among them. Platform accessibility remains incomplete.
+book's own fonts included, Korean among them. A screen reader reads each page as a document
+of headings, paragraphs, links and images, by word, sentence or line, and hears page turns and
+search results; that text is served on Linux so far, through AT-SPI.
 See [release checks](docs/RELEASE.md) for staging and known blockers.

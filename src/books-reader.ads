@@ -135,6 +135,9 @@ package Books.Reader is
    procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
                             Forward : Boolean; Whole : Boolean := False; Defer : Boolean := False);
    procedure Clear_Selection (S : in out Session);
+   --  Select the bytes [First, Last) of the chapter's Visible, clamped to
+   --  it: as a screen reader asks to. An empty run clears the selection.
+   procedure Select_Bytes (S : in out Session; First, Last : Natural);
    type Drag_Origin is record
       Spine : Types.Occurrence_ID := 1;
       First, Limit : Natural := 0;

@@ -3,7 +3,6 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Media;
-with Books.Documents;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
@@ -25,6 +24,42 @@ package body Books.Rendering is
    use type Textrender.Status_Code;
    package Integer_Vectors is new Ada.Containers.Vectors (Positive, Integer);
    package Integer_Sorting is new Integer_Vectors.Generic_Sorting;
+   function Byte_At
+     (Visible : Unbounded_String;
+      Span    : Documents.Text_Span;
+      Offset  : Natural)
+      return Natural
+   is
+      B     : Natural := Span.First;
+      Count : Natural := 0;
+   begin
+      while B < Natural'Min (Span.Limit, Length (Visible)) loop
+         declare
+            Lead : constant Natural := Character'Pos (Element (Visible, B + 1));
+            Size : constant Positive :=
+              (if Lead < 16#C0# then 1 elsif Lead < 16#E0# then 2 elsif Lead < 16#F0# then 3 else 4);
+            Mark : constant Boolean :=
+              Size = 3 and then B + 3 <= Length (Visible)
+              and then Slice (Visible, B + 1, B + 3) = Character'Val (16#EF#) & Character'Val (16#BF#)
+                                                       & Character'Val (16#BC#);
+         begin
+            if not Mark then
+               if Count = Offset then
+                  return B;
+               end if;
+               Count := Count + 1;
+            end if;
+            B := B + Size;
+         end;
+      end loop;
+      return Span.Limit;
+   end Byte_At;
+
+   function Position_Of (S : Reader.Session) return String is
+     ((if Reader.Book_Page (S) = 0 then
+          Text ("chapter") & S.Doc.Occurrence'Image & "    " & Text ("page") & S.Page'Image & " /" & S.Flow.Pages'Image
+       else Text ("book_page") & Reader.Book_Page (S)'Image & " /" & S.Page_Totals.Last_Element'Image));
+
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String is
       function Image (N : Integer) return String is
         (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
@@ -307,11 +342,14 @@ package body Books.Rendering is
       end Label;
 
       procedure Describe (Role : Accessibility_Role; Name : String; X, Y, W, H : Natural;
-                          Focused : Boolean := False; Selected : Boolean := False) is
+                          Focused : Boolean := False; Selected : Boolean := False;
+                          More : Accessibility_Detail := (others => <>)) is
       begin
          V.Access_Tree.Append (Accessibility_Node'
            (Role => Role, Name => To_Unbounded_String (Name), X => X, Y => Y, Width => W, Height => H,
             Focused => Focused, Selected => Selected, others => <>));
+         V.Access_Details.Append (More);
+         V.Access_Spans.Append (Documents.Text_Span'(First => 0, Limit => 0));
       end Describe;
 
       --  How wide Value is drawn by Label at Size.
@@ -742,6 +780,80 @@ package body Books.Rendering is
          --  Whether the page's layers are levels of the overlay: where it
          --  has more than the flow's.
          Leveled : Boolean := False;
+
+         --  A screen reader reads a block's rows on this page as one node,
+         --  in the place its first row takes: its text, with the selection
+         --  in it, and a heading's level.
+         Group_Block : Natural := 0;
+         Group_Slot  : Natural := 0;
+         Group_Role  : Accessibility_Role := Role_Static_Text;
+         Group_Level : Natural := 0;
+         Group_First, Group_Limit : Natural := 0;
+         GX0, GY0, GX1, GY1 : Integer := 0;
+
+         --  A heading's level, from its element's name (h1 .. h6).
+         function Heading_Level (Node : Positive) return Natural is
+            Name : constant String := To_String (Doc.Tree (Node).Name);
+         begin
+            return (if Name'Length = 2 and then Name (Name'First) in 'h' | 'H'
+                      and then Name (Name'Last) in '1' .. '6'
+                    then Character'Pos (Name (Name'Last)) - Character'Pos ('0') else 0);
+         end Heading_Level;
+
+         --  Text less the marks that stand in for pictures (U+FFFC).
+         function Without_Marks (Item : String) return String is
+            Mark : constant String := Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#);
+            At_Mark : constant Natural := Ada.Strings.Fixed.Index (Item, Mark);
+         begin
+            return (if At_Mark = 0 then Item
+                    else Item (Item'First .. At_Mark - 1) & Without_Marks (Item (At_Mark + 3 .. Item'Last)));
+         end Without_Marks;
+
+         procedure Flush is
+            Content : Unbounded_String;
+            Before_Start, Before_End : Natural := 0;
+            Low  : constant Natural := S.Selection_Start;
+            High : constant Natural := S.Selection_End;
+            Have : constant Boolean :=
+              Own and then High > Low and then Low < Group_Limit and then High > Group_First;
+            B : Natural := Group_First;
+         begin
+            if Group_Block = 0 then
+               return;
+            end if;
+            --  The block's characters, less the marks that stand in for
+            --  pictures (U+FFFC); the selection counted in them.
+            while B < Group_Limit loop
+               declare
+                  Lead : constant Natural := Character'Pos (Element (Doc.Visible, B + 1));
+                  Stop : constant Natural := Natural'Min
+                    (Group_Limit, B + (if Lead < 16#C0# then 1 elsif Lead < 16#E0# then 2
+                                       elsif Lead < 16#F0# then 3 else 4));
+                  Piece : constant String := Slice (Doc.Visible, B + 1, Stop);
+               begin
+                  if Piece /= Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#) then
+                     Append (Content, Piece);
+                     Before_Start := Before_Start + Boolean'Pos (B < Low);
+                     Before_End := Before_End + Boolean'Pos (B < High);
+                  end if;
+                  B := Stop;
+               end;
+            end loop;
+            V.Access_Tree (Group_Slot) :=
+              (Role => Group_Role, Name => Content, X => Natural'Max (0, GX0), Y => Natural'Max (0, GY0),
+               Width => Natural'Max (1, GX1 - GX0), Height => Natural'Max (1, GY1 - GY0),
+               Selected => Have, others => <>);
+            V.Access_Details (Group_Slot) :=
+              (Has_Content => True, Content => Content, Caret => -1,
+               Selection_First => (if Have then Before_Start else 0),
+               Selection_Last  => (if Have then Before_End else 0),
+               Level => Group_Level, others => <>);
+            if Own then
+               V.Access_Spans (Group_Slot) := (First => Group_First, Limit => Group_Limit);
+            end if;
+            Group_Block := 0;
+         end Flush;
+
          procedure Paint_Layer (Layer : Integer) is
          begin
             Over := Leveled;
@@ -761,21 +873,48 @@ package body Books.Rendering is
                then
                   declare
                      Role : Accessibility_Role := Role_Static_Text;
+                     Level : Natural := 0;
+                     Block : Natural := 0;
                      Node : Natural := (if Row.Start_Glyph <= Row.End_Glyph then
                                            Flow.Items (Row.Start_Glyph).Node else 0);
+                     X0 : constant Integer := Natural'Max (0, L + Integer (Row.X));
+                     Y0 : constant Integer := Integer'Max (Top (V), Base + Integer (Row.Y));
+                     X1 : constant Integer := X0 + Integer'Max (1, Integer (Row.Width));
+                     Y1 : constant Integer := Y0 + Integer'Max (1, Integer (Row.Height));
                   begin
                      while Node /= 0 loop
                         Decorate (Row, Node);
-                        if Doc.Info (Node).Kind = Documents.Heading then
+                        if Block = 0 and then Doc.Info (Node).Style.Display = Styles.Block_Box then
+                           Block := Node;
+                        end if;
+                        if Doc.Info (Node).Kind = Documents.Heading and then Role /= Role_Heading then
                            Role := Role_Heading;
+                           Level := Heading_Level (Node);
                         end if;
                         Node := Doc.Tree (Node).Parent;
                      end loop;
-                     Describe (Role, Slice (Doc.Visible, Row.First + 1, Row.Limit),
-                               Natural'Max (0, L + Integer (Row.X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
-                               Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)),
-                               Selected => Own and then Row.First < S.Selection_End
-                                             and then Row.Limit > S.Selection_Start);
+                     if Row.Limit > Row.First then
+                        if Block /= 0 and then Block = Group_Block and then Row.First >= Group_Limit then
+                           Group_Limit := Row.Limit;
+                           GX0 := Integer'Min (GX0, X0);
+                           GY0 := Integer'Min (GY0, Y0);
+                           GX1 := Integer'Max (GX1, X1);
+                           GY1 := Integer'Max (GY1, Y1);
+                        else
+                           Flush;
+                           Describe (Role, "", X0, Y0, X1 - X0, Y1 - Y0);
+                           Group_Slot := Natural (V.Access_Tree.Length);
+                           Group_Block := (if Block = 0 then Natural'Last else Block);
+                           Group_Role := Role;
+                           Group_Level := Level;
+                           Group_First := Row.First;
+                           Group_Limit := Row.Limit;
+                           GX0 := X0;
+                           GY0 := Y0;
+                           GX1 := X1;
+                           GY1 := Y1;
+                        end if;
+                     end if;
                   end;
                   for I in Row.Start_Glyph .. Row.End_Glyph loop
                      declare
@@ -802,7 +941,13 @@ package body Books.Rendering is
                         if Doc.Pictures.Contains (G.Node) then
                            Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                     Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
-                           --  A drawing's links, each a button for a screen
+                           --  The picture, named by its alternative text.
+                           Describe (Role_Image,
+                                     Without_Marks (Slice (Doc.Visible, Doc.Info (G.Node).First + 1,
+                                                           Doc.Info (G.Node).Limit)),
+                                     Natural'Max (0, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
+                                     Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
+                           --  A drawing's links, each a link for a screen
                            --  reader: its name, else its href, where it is.
                            declare
                               P : Media.Picture renames Doc.Pictures.Constant_Reference (G.Node);
@@ -810,7 +955,7 @@ package body Books.Rendering is
                               SY : constant Float := Row.Height / Float (Integer'Max (1, P.Height));
                            begin
                               for Area of P.Links loop
-                                 Describe (Role_Button,
+                                 Describe (Role_Link,
                                            (if Length (Area.Name) > 0 then To_String (Area.Name)
                                             else To_String (Area.Href)),
                                            Integer'Max (L, Integer (X + Area.X0 * SX)),
@@ -823,7 +968,7 @@ package body Books.Rendering is
                            if Link > 0 and then (I = Row.Start_Glyph or else
                              Doc.Info (Flow.Items (I - 1).Node).Link_Node /= Link)
                            then
-                              Describe (Role_Button,
+                              Describe (Role_Link,
                                         Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
                                         Integer'Max (L, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
                                         Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
@@ -864,6 +1009,7 @@ package body Books.Rendering is
                   end loop;
                end if;
             end loop;
+            Flush;
             --  Each layer drawn whole over the one before: its backgrounds
             --  over the text and images below.
             if Over then
@@ -897,6 +1043,9 @@ package body Books.Rendering is
          end loop;
          Integer_Sorting.Sort (Layers);
          Leveled := Layered and then Natural (Layers.Length) > 1;
+         --  The page, holding what is read on it, named by where it is.
+         Describe (Role_Document, (if Own then Position_Of (S.all) else ""), L, Natural'Max (0, Top (V)), Slot,
+                   Height (V));
          for Layer of Layers loop
             Paint_Layer (Layer);
          end loop;
@@ -908,6 +1057,8 @@ package body Books.Rendering is
       --  The last frame's batch has been presented: its rows are given back.
       Budgets.Release (V.Frame_Charge);
       V.Access_Tree.Clear;
+      V.Access_Details.Clear;
+      V.Access_Spans.Clear;
       Describe (Role_Window, Text ("title"), 0, 0, V.Width, V.Height);
       Box (0, 0, V.Width, V.Height, Main_Color);
       if not V.Focus_Mode then
@@ -1124,7 +1275,9 @@ package body Books.Rendering is
                           Text ("typeset." & Row'Image) & ":  " & Typeset_Value (V, S.all, Row);
                      begin
                         Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28),
-                                  Selected => Typeset_Row'Pos (Row) + 1 = V.Selected);
+                                  Selected => Typeset_Row'Pos (Row) + 1 = V.Selected,
+                                  More     => (Value => To_Unbounded_String (Typeset_Value (V, S.all, Row)),
+                                               others => <>));
                         Label (Caption, P (12), Y, Sidebar (V) - P (6));
                      end;
                      Y := Y + P (28);
@@ -1217,12 +1370,20 @@ package body Books.Rendering is
             elsif S.Flow.Items.Is_Empty then
                Label (Text ("empty"), Left (V), P (130), V.Width);
             end if;
-            Label ((if Reader.Mark_At_Page (S.all) > 0 then "* " else "") &
-                   (if Reader.Book_Page (S.all) = 0 then
-                       Text ("chapter") & S.Doc.Occurrence'Image & "    " & Text ("page") & S.Page'Image
-                       & " /" & S.Flow.Pages'Image
-                    else Text ("book_page") & Reader.Book_Page (S.all)'Image & " /" & S.Page_Totals.Last_Element'Image),
+            Label ((if Reader.Mark_At_Page (S.all) > 0 then "* " else "") & Position_Of (S.all),
                    Integer'Max (0, V.Width - P (255)), V.Height - P (14), V.Width);
+            --  A page or chapter turned: the screen reader hears where to.
+            --  Keyed by chapter and page: page totals arriving are no turn.
+            declare
+               Turned : constant String := S.Doc.Occurrence'Image & S.Page'Image;
+            begin
+               if Turned /= To_String (V.Spoken) then
+                  if Length (V.Spoken) > 0 then
+                     V.Announcement := To_Unbounded_String (Position_Of (S.all));
+                  end if;
+                  V.Spoken := To_Unbounded_String (Turned);
+               end if;
+            end;
             if V.Input = Reading and then Length (V.Note) > 0 then
                Note_Box;
             end if;

@@ -3,6 +3,7 @@ with Books.Budgets;
 with Books.Reader;
 with Books.Embedded;
 with Books.Chooser;
+with Books.Documents;
 with Books.Navigation;
 with Books.Settings;
 with Guikit.Draw;
@@ -51,6 +52,15 @@ package Books.Rendering is
       Column : Positive range 320 .. 1400 := 820;
       Focus_Mode : Boolean := False;
       Access_Tree : Guikit.Draw.Accessibility_Node_Vectors.Vector;
+      --  What a screen reader reads of each node beyond its name: node N's
+      --  is Access_Details (N).
+      Access_Details : Guikit.Draw.Accessibility_Detail_Vectors.Vector;
+      --  The chapter and page last shown, and what to announce: a page or
+      --  chapter turn, or search results, spoken once the frame is published.
+      Spoken, Announcement : Ada.Strings.Unbounded.Unbounded_String;
+      --  Where node N's text starts in its chapter's Visible, and ends: a
+      --  screen reader's caret or selection in it is taken back from them.
+      Access_Spans : Documents.Spans.Vector;
       Preferences : Settings.Config;
       Notes, Export_MD, Save_Failed : Boolean := False;
       Ink : Reader.Tint := Reader.Gold;
@@ -77,6 +87,15 @@ package Books.Rendering is
    --  book's text size, the line and paragraph spacing, the alignment,
    --  hyphenation, or the appearance, each "as the book has it" where none
    --  is chosen.
+   --  The byte of Visible where the Offset-th character of a text node's
+   --  content starts, the node's text being Span less the marks standing
+   --  in for pictures; Span's Limit past its last character.
+   function Byte_At
+     (Visible : Ada.Strings.Unbounded.Unbounded_String;
+      Span    : Documents.Text_Span;
+      Offset  : Natural)
+      return Natural;
+
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String;
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;

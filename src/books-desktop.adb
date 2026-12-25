@@ -26,6 +26,7 @@ with Ada.Directories;
 with Ada.Text_IO;
 with I18N.Segmentation;
 with Books.Types;
+with Books.Documents;
 with Books.Layout;
 with Books.Rendering; use Books.Rendering;
 with Glfw.Input.Keys;
@@ -187,6 +188,8 @@ package body Books.Desktop is
       Drag_Tab : Natural := 0;
       --  A drag held past the top or bottom of the text turns a page when Edge_Due comes.
       Edge_Armed : Boolean := False;
+      --  Whether finished search results were announced: the smoke asks.
+      Results_Announced : Boolean := False;
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
@@ -410,6 +413,10 @@ package body Books.Desktop is
                               V.Selected := 1;
                               V.Input := Results_List;
                               V.Buffer := Tabs (I).Query;
+                              V.Announcement := To_Unbounded_String
+                                (Text (if Tabs (I).Truncated then "partial" else "results") & ":"
+                                 & Tabs (I).Matches.Length'Image);
+                              Results_Announced := True;
                            end if;
                            if Win /= null then
                               Win.Dirty := True;
@@ -1570,6 +1577,7 @@ package body Books.Desktop is
       procedure Service_Accessibility is
          Window_ID : Guikit.Accessibility.Window_Id;
          Item : A11y.Hosts.Request;
+         Text_Item : A11y.Hosts.Text_Request;
       begin
          AT_Session.Service;
          AT_Session.Set_Active (1);
@@ -1581,6 +1589,29 @@ package body Books.Desktop is
                begin
                   Enqueue (Win, (Click => True, Framebuffer => True, X => X, Start_X => X, Y => Y,
                                  Start_Y => Y, others => <>));
+               end;
+            end if;
+         end loop;
+         while AT_Session.Next_Text_Request (Window_ID, Text_Item) loop
+            if Active /= null and then not Active.Loading
+              and then Text_Item.Node in V.Access_Spans.First_Index .. V.Access_Spans.Last_Index
+              and then V.Access_Spans (Text_Item.Node).Limit > V.Access_Spans (Text_Item.Node).First
+            then
+               --  A screen reader selects in a paragraph's text, counted in
+               --  its characters: the selection is that run of the chapter.
+               --  Books has no caret of its own; moving one clears it.
+               declare
+                  Span : constant Books.Documents.Text_Span := V.Access_Spans (Text_Item.Node);
+               begin
+                  if A11y.Hosts."=" (Text_Item.Kind, A11y.Hosts.Set_Caret_Request) then
+                     Reader.Clear_Selection (Active.all);
+                  else
+                     Reader.Select_Bytes
+                       (Active.all,
+                        Rendering.Byte_At (Active.Doc.Visible, Span, Text_Item.First),
+                        Rendering.Byte_At (Active.Doc.Visible, Span, Text_Item.Last));
+                  end if;
+                  Win.Dirty := True;
                end;
             end if;
          end loop;
@@ -1705,6 +1736,12 @@ package body Books.Desktop is
          Drain;
          if not V.Typeset or else V.Selected /= 3 or else V.Preferences.Spacing /= 110
            or else Active.Options.Spacing /= 110
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  Each setting's row tells a screen reader its value.
+         if not (for some D of V.Access_Details =>
+                   To_String (D.Value) = Rendering.Typeset_Value (V, Active.all, Rendering.Spacing_Row))
          then
             return Failed (GNAT.Source_Info.Line);
          end if;
@@ -1932,6 +1969,9 @@ package body Books.Desktop is
          Press (K.Enter, True);
          Drain;
          if V.Input = Results_List then
+            if not Results_Announced then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
             Press (K.Down);
             Press (K.Up);
             Press (K.Enter);
@@ -2195,7 +2235,11 @@ package body Books.Desktop is
             end if;
             Reflow_If_Needed;
             Render;
-            AT_Session.Publish (1, V.Access_Tree);
+            AT_Session.Publish (1, V.Access_Tree, V.Access_Details);
+            if Length (V.Announcement) > 0 then
+               AT_Session.Announce (To_String (V.Announcement));
+               V.Announcement := Null_Unbounded_String;
+            end if;
             GPU.Ensure_Ready (Device, Native, V.Width, V.Height);
             Result := GPU.Present_Frame (Device, Batch, V.Width, V.Height);
             Win.Dirty := Result = GPU.Vulkan_Present_Skipped;

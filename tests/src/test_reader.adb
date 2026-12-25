@@ -115,8 +115,124 @@ begin
    V.Display := Spread;
    Draw (S'Access, V, Font, Batch);
    Assert (Two (V) and then V.Access_Tree.Last_Index > 12, "second column");
-   Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Button and then N.Name = "go"),
+   Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link and then N.Name = "go"),
            "accessible link");
+   --  What a screen reader reads of a page: the page, as a document named by
+   --  where it is; each paragraph whole, as one text node, however many lines
+   --  it takes; a heading with its level; the selection in characters.
+   declare
+      Book : constant String := "obj/screen-reader.epub";
+      Long : constant String := "Words run on " & Guikit.Utf8.Encode (16#E9#) & "nough to fill several lines of"
+        & " the narrow column, and then some more, and then the end.";
+      R : aliased Session;
+      Saved : constant Display_Mode := V.Display;
+      function Count (Role : Guikit.Draw.Accessibility_Role) return Natural is
+         Result : Natural := 0;
+      begin
+         for N of V.Access_Tree loop
+            Result := Result + Boolean'Pos (N.Role = Role);
+         end loop;
+         return Result;
+      end Count;
+      function Index_Of (Name : String) return Natural is
+      begin
+         for I in V.Access_Tree.First_Index .. V.Access_Tree.Last_Index loop
+            if To_String (V.Access_Tree (I).Name) = Name then
+               return I;
+            end if;
+         end loop;
+         return 0;
+      end Index_Of;
+   begin
+      Fixtures.Write (Book, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>Two</h2><p>" & Long & "</p></body></html>"));
+      Open (R, Book, Font, 200, 400);
+      Assert (R.Status = OK and then R.Flow.Pages = 1, "a book for the screen reader" & R.Flow.Pages'Image);
+      V.Display := Single;
+      V.Spoken := Null_Unbounded_String;
+      V.Announcement := Null_Unbounded_String;
+      Draw (R'Access, V, Font, Batch);
+      Assert (Count (Guikit.Draw.Role_Document) = 1, "one document for the page");
+      Assert ((for some I in V.Access_Tree.First_Index .. V.Access_Tree.Last_Index =>
+                 V.Access_Tree (I).Role = Guikit.Draw.Role_Document
+                 and then Index (V.Access_Tree (I).Name, "1") > 0),
+              "the page is named by where it is");
+      Assert (Natural (V.Access_Details.Length) = Natural (V.Access_Tree.Length)
+              and then Natural (V.Access_Spans.Length) = Natural (V.Access_Tree.Length),
+              "each node has its details and its span");
+      declare
+         Heading : constant Natural := Index_Of ("Two" & ASCII.LF);
+         Para    : constant Natural := Index_Of (Long);
+      begin
+         Assert (Heading > 0 and then V.Access_Tree (Heading).Role = Guikit.Draw.Role_Heading
+                 and then V.Access_Details (Heading).Level = 2, "a heading with its level");
+         Assert (Para > 0 and then V.Access_Tree (Para).Role = Guikit.Draw.Role_Static_Text
+                 and then V.Access_Details (Para).Has_Content
+                 and then To_String (V.Access_Details (Para).Content) = Long,
+                 "a paragraph is one text node, whole");
+         Assert ((for some Row of R.Flow.Rows => Row.First > V.Access_Spans (Para).First
+                    and then Row.Limit <= V.Access_Spans (Para).Limit),
+                 "the paragraph takes several lines");
+         Assert (V.Access_Tree (Para).Height > 2 * Natural (R.Flow.Rows (R.Flow.Rows.Last_Index).Height) - 2,
+                 "its node covers its lines");
+         --  A selection of "nough" (characters 14 .. 19, the é one), shown in characters.
+         Select_Bytes (R, Byte_At (R.Doc.Visible, V.Access_Spans (Para), 14),
+                       Byte_At (R.Doc.Visible, V.Access_Spans (Para), 19));
+         Assert (Selected_Text (R) = "nough", "a screen reader's selection selects its run");
+         Draw (R'Access, V, Font, Batch);
+         Assert (V.Access_Tree (Para).Selected and then V.Access_Details (Para).Selection_First = 14
+                 and then V.Access_Details (Para).Selection_Last = 19, "the selection in characters");
+         Assert (Byte_At (R.Doc.Visible, V.Access_Spans (Para), 13) + 2
+                   = Byte_At (R.Doc.Visible, V.Access_Spans (Para), 14),
+                 "a character of two bytes counts as one");
+         Assert (Byte_At (R.Doc.Visible, V.Access_Spans (Para), 10_000) = V.Access_Spans (Para).Limit,
+                 "an offset past the text is its end");
+         Select_Bytes (R, 5, 5);
+         Assert (R.Selection_End = 0, "an empty run clears the selection");
+         Select_Bytes (R, 2, Natural'Last);
+         Assert (R.Selection_End = Length (R.Doc.Visible), "a run past the chapter is clamped");
+         Clear_Selection (R);
+      end;
+      --  The text settings panel's rows, each with its value.
+      declare
+         Was_Panel : constant Boolean := V.Panel;
+         Was_Typeset : constant Boolean := V.Typeset;
+      begin
+         V.Panel := True;
+         V.Typeset := True;
+         Draw (R'Access, V, Font, Batch);
+         for Row in Typeset_Row loop
+            Assert ((for some D of V.Access_Details => To_String (D.Value) = Typeset_Value (V, R, Row)
+                       and then Length (D.Value) > 0),
+                    "a settings row carries its value: " & Row'Image);
+         end loop;
+         V.Panel := Was_Panel;
+         V.Typeset := Was_Typeset;
+         V.Announcement := Null_Unbounded_String;
+      end;
+      Assert (Length (V.Announcement) = 0, "the first page shown is not announced");
+      --  Turning a page of a longer book: where to is announced, once.
+      declare
+         Page : constant Positive := S.Page;
+      begin
+         V.Spoken := Null_Unbounded_String;
+         Draw (S'Access, V, Font, Batch);
+         Assert (Length (V.Announcement) = 0, "a book's first frame is not announced");
+         Execute (S, Font, Next);
+         Draw (S'Access, V, Font, Batch);
+         Assert (S.Page = Page + 1 and then Index (V.Announcement, S.Page'Image) > 0
+                 and then Index (V.Announcement, S.Flow.Pages'Image) > 0,
+                 "a turned page is announced: " & To_String (V.Announcement));
+         V.Announcement := Null_Unbounded_String;
+         Draw (S'Access, V, Font, Batch);
+         Assert (Length (V.Announcement) = 0, "a page shown again is not announced again");
+         Execute (S, Font, Previous);
+         Draw (S'Access, V, Font, Batch);
+         Assert (S.Page = Page and then Length (V.Announcement) > 0, "turning back is announced too");
+         V.Announcement := Null_Unbounded_String;
+      end;
+      V.Display := Saved;
+   end;
    declare
       Tree : constant A11y.Hosts.Tree := Guikit.Accessibility.Tree_Of (V.Access_Tree);
       pragma Unreferenced (Tree);

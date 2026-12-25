@@ -796,6 +796,16 @@ package body Books.Reader is
       S.Completed.Clear;
    end Clear_Selection;
 
+   procedure Select_Bytes (S : in out Session; First, Last : Natural) is
+      Size : constant Natural := Length (S.Doc.Visible);
+   begin
+      Clear_Selection (S);
+      if Natural'Min (Last, Size) > First then
+         S.Selection_Start := First;
+         S.Selection_End := Natural'Min (Last, Size);
+      end if;
+   end Select_Bytes;
+
    procedure Extend_Selection (S : in out Session; Forward : Boolean) is
       Anchor : Natural := (if S.Extending_Left then S.Selection_End else S.Selection_Start);
       Cursor : Natural := (if S.Extending_Left then S.Selection_Start else S.Selection_End);
