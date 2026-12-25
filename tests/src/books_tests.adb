@@ -281,11 +281,11 @@ procedure Books_Tests is
          Apple_Silicon : constant Boolean :=
            Hostkit.Host."=" (Hostkit.Host.Current, Hostkit.Host.MacOS) and then Hostkit.Host.Machine_Name = "arm64";
 
-         --  Write Outside bytes C took, so the host really gives them.
-         procedure Take is
+         --  Write Bytes C took, so the host really gives them.
+         procedure Take (Bytes : H.Size_T := Outside) is
          begin
-            C_Block := C_Malloc (Outside);
-            Assert (C_Block /= System.Null_Address and then C_Memset (C_Block, 1, Outside) = C_Block,
+            C_Block := C_Malloc (Bytes);
+            Assert (C_Block /= System.Null_Address and then C_Memset (C_Block, 1, Bytes) = C_Block,
                     "C took no memory");
          end Take;
       begin
@@ -312,7 +312,9 @@ procedure Books_Tests is
          --  Small blocks read the footprint every Sample_Every allocations;
          --  the refusals above left this task a few blocks of grace past it.
          H.Set_Ceiling (Kept);
-         Take;
+         --  Twice as much: Apple silicon's allocator would hand back the block
+         --  freed above, which its footprint still counts, so no more shows.
+         Take (2 * Outside);
          H.Set_Ceiling (H.Used + H.Others_Held + 64 * MiB_1);
          declare
             Taken : array (1 .. 2 * H.Sample_Every) of System.Address := [others => System.Null_Address];
