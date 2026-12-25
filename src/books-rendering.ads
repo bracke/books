@@ -14,7 +14,7 @@ with Textrender;
 package Books.Rendering is
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web);
+                 Confirm_Web, Viewing);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -38,6 +38,11 @@ package Books.Rendering is
       Note : Ada.Strings.Unbounded.Unbounded_String;
       Note_X, Note_Y : Float := 0.0;
       Note_Page : Natural := 0;
+      --  The picture viewer (Viewing): Zoom times the size that fits the
+      --  window, and how far the picture's middle is moved from the
+      --  window's, in pixels; Live_X and Live_Y, a drag under way, added.
+      Zoom : Float := 1.0;
+      Pan_X, Pan_Y, Live_X, Live_Y : Float := 0.0;
       Theme : Guikit.Draw.Theme_Kind := Guikit.Draw.Theme_Light;
       Panel : Boolean := False;
       Section : Navigation.Section := Navigation.Contents;
@@ -97,6 +102,10 @@ package Books.Rendering is
       return Natural;
 
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String;
+   --  The viewer's zoom: from 1 (the picture fits the window) to Max_Zoom.
+   Max_Zoom : constant := 16.0;
+   --  Where the viewer draws the picture, and the rectangle it is shown in.
+   procedure Viewer_Area (V : View; X, Y : out Integer; W, H : out Natural);
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;
    function Button_Width (V : View) return Positive;

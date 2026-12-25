@@ -8,7 +8,8 @@ package Books.Settings is
    type Action is (Unassigned, Open_Book, Recent_Books, Close_Tab, Next_Tab, Export_JSON, Export_MD,
                    Copy_Text, Find, Previous_Hit, Next_Hit, Bookmark, Highlight, Add_Note, Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,
-                   Reset_Size, Styles, Defaults, Layout, Colors, Typeset, Focus, Fullscreen, Locale, Reset_Book, Quit);
+                   Reset_Size, Styles, Defaults, Layout, Colors, Typeset, View_Picture, Focus, Fullscreen, Locale,
+                   Reset_Book, Quit);
    subtype Menu_Item is Action range Open_Book .. Quit;
    type Shortcuts is array (1 .. 9) of Action;
    package Paths is new Ada.Containers.Indefinite_Vectors (Positive, String);

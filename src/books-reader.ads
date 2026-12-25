@@ -7,6 +7,7 @@ with Books.Errors;
 with Books.Jobs;
 with Books.Layout;
 with Books.Locations;
+with Books.Media;
 with Books.Search;
 with Books.Navigation;
 with Books.Publications;
@@ -44,7 +45,8 @@ package Books.Reader is
    end record;
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
    --  Look_Around lays out the chapter at Destination as a neighbouring Part.
-   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note);
+   type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note,
+                      Look_Picture);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -132,6 +134,13 @@ package Books.Reader is
       Notes_Path : Ada.Strings.Unbounded.Unbounded_String;
       --  The file Look_Note loads notes from.
       Notes_Wanted : Ada.Strings.Unbounded.Unbounded_String;
+      --  The picture in the viewer: its node in chapter Viewed_Chapter's
+      --  Doc, 0 for none; Large, decoded again at Viewer_Side once
+      --  Look_Picture has (Width 0 till then), from the file Large_Wanted.
+      Viewed : Natural := 0;
+      Viewed_Chapter : Natural := 0;
+      Large : Media.Picture;
+      Large_Wanted : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    type Command is (Next, Previous, Next_Chapter, Previous_Chapter, First, Last, Back, Forward,
                     Larger, Smaller, Reset, Toggle_Styles, Bookmark, Next_Mark);
@@ -266,6 +275,31 @@ package Books.Reader is
    --  False, and nothing pending, while another operation is pending or a
    --  chapter loads, or where Prepare_Note would load none.
    function Ask_Note (S : in out Session; X, Y : Float; Page : Natural := 0) return Boolean;
+
+   --  The longest side a picture is decoded at for the viewer.
+   Viewer_Side : constant := 2048;
+   --  The picture under X, Y on Page (0: the session's) where nothing there
+   --  is a link, the picture's own or one drawn in it: its node, else 0.
+   function Picture_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural;
+   --  The first picture on Page (0: the session's), for the keyboard: its
+   --  node, else 0.
+   function First_Picture (S : Session; Page : Natural := 0) return Natural;
+   --  Show picture Node of the chapter shown in the viewer: at once at the
+   --  size the page has it, and where it is a file of the book, decoded
+   --  again at Viewer_Side in the background. True when that is pending
+   --  (Look_Picture), for the caller to run as any operation; False while
+   --  another operation is pending or a chapter loads, or for a drawing in
+   --  the chapter itself, which keeps the page's size.
+   function View_Picture (S : in out Session; Node : Positive) return Boolean;
+   procedure Close_Picture (S : in out Session);
+   --  Whether a picture of the chapter shown is in the viewer.
+   function Viewing (S : Session) return Boolean;
+   --  The picture in the viewer: Large once decoded, else the page's.
+   function Viewed_Picture (S : Session) return Media.Picture
+     with Pre => Viewing (S);
+   --  Its alternative text, "" for none.
+   function Picture_Name (S : Session) return String
+     with Pre => Viewing (S);
    --  A drawing's link at X, Y over glyph G (a picture): its index in the
    --  picture's links, the last drawn there, 0 for none.
    function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural;

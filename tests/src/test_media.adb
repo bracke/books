@@ -96,8 +96,8 @@ procedure Test_Media is
          V.Scroll := 0;
       end if;
    end Check;
-   function PNG return String is
-      Image : Imagelib.Image := Imagelib.Blank (160, 80);
+   function PNG (Width : Positive := 160) return String is
+      Image : Imagelib.Image := Imagelib.Blank (Width, Width / 2);
    begin
       Image.Pixels.Replace_Element (3, 255);
       declare
@@ -191,6 +191,111 @@ begin
                  and then Lines.Last_Element.First = Index (V.Access_Details (Para).Content, "after") - 1,
                  "a picture on a row of its own keeps the lines in order" & Lines.Length'Image);
       end;
+   end;
+   --  The picture viewer: a picture with no link opens there from the
+   --  page, is decoded again larger in the background, and is drawn as an
+   --  image over the window, fitted, zoomed and moved; a linked one does
+   --  not open, and opening another book closes it.
+   declare
+      use type Guikit.Draw.Accessibility_Role;
+      use type Guikit.Vulkan.Image_Status;
+      use type Books.Reader.Operation;
+      OPF : constant String := Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+        "<item id='pic' href='image' media-type='image/png'/>");
+      Worker : Books.Reader.Session;
+      Node : Natural := 0;
+      --  Where layout put the picture of Node, and the linked one's; text
+      --  before them fills the first page.
+      Plain_X, Plain_Y, Linked_X, Linked_Y : Float := 0.0;
+      Page, Linked_Page : Positive := 1;
+      Before : constant String := Ada.Strings.Fixed."*" (300, "word ");
+   begin
+      --  Larger than the page decodes it, so that the viewer's copy is not the page's.
+      Fixtures.Write (File, Fixtures.Build (Package_XML => OPF, Picture => PNG (1_600), Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>text</p><p>" & Before
+        & "</p><img src='image' alt='a map'/>"
+        & "<p><a href='#x'><img src='image' alt='linked'/></a></p><p id='x'>end</p></body></html>"));
+      Books.Reader.Open (S, File, Font, 400, 600);
+      Assert (S.Status = OK and then Natural (S.Doc.Pictures.Length) = 2, "two pictures");
+      for Row of S.Flow.Rows loop
+         for I in Row.Start_Glyph .. Row.End_Glyph loop
+            if S.Doc.Pictures.Contains (S.Flow.Items (I).Node) then
+               if Node = 0 then
+                  Node := S.Flow.Items (I).Node;
+                  Plain_X := Row.X + S.Flow.Items (I).X + 2.0;
+                  Plain_Y := Row.Y + 2.0;
+                  Page := Row.Page;
+               else
+                  Linked_X := Row.X + S.Flow.Items (I).X + 2.0;
+                  Linked_Y := Row.Y + 2.0;
+                  Linked_Page := Row.Page;
+               end if;
+            end if;
+         end loop;
+      end loop;
+      Assert (Books.Reader.Picture_At (S, Plain_X, Plain_Y, Page) = Node, "a click on a picture opens it");
+      Assert (Books.Reader.Picture_At (S, Linked_X, Linked_Y, Linked_Page) = 0, "but not one that is a link");
+      Assert (Books.Reader.Picture_At (S, 1.0, 1.0, 1) = 0, "nor on text");
+      Assert (Page > 1 and then Books.Reader.First_Picture (S, Page) = Node
+              and then Books.Reader.First_Picture (S, 1) = 0,
+              "the keyboard opens the first on the page, none on a page with none");
+      S.Pending := Books.Reader.Count_Pages;
+      Assert (not Books.Reader.View_Picture (S, Node) and then Books.Reader.Viewing (S)
+              and then S.Pending = Books.Reader.Count_Pages,
+              "while another operation is pending, it shows at the page's size");
+      S.Pending := Books.Reader.Idle;
+      Assert (Books.Reader.View_Picture (S, Node) and then S.Pending = Books.Reader.Look_Picture
+              and then Books.Reader.Picture_Name (S) = "a map",
+              "a picture of the book is decoded again in the background");
+      Assert (Books.Reader.Viewed_Picture (S).Width = S.Doc.Pictures (Node).Width
+              and then S.Doc.Pictures (Node).Width = 768,
+              "until then the page's is shown");
+      Books.Reader.Start_Work (S, Worker);
+      Books.Reader.Process (Worker, Font);
+      Books.Reader.Collect (S, Worker);
+      Assert (S.Pending = Books.Reader.Idle and then Worker.Large.Width = 0
+              and then Books.Reader.Viewed_Picture (S).Width = 1_600,
+              "collected, the larger picture is kept and shown");
+      --  Drawn in the viewer, over the window.
+      V.Input := Viewing;
+      V.Zoom := 1.0;
+      V.Pan_X := 5_000.0;
+      V.Pan_Y := 0.0;
+      Draw (S'Access, V, Font, Frame);
+      Assert (Frame.Images = Guikit.Vulkan.Image_Ready, "the picture is an image of the frame");
+      Assert (V.Pan_X = 0.0, "fitted, it cannot be moved");
+      Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Image and then N.Name = "a map"),
+              "a screen reader finds it by its alternative text");
+      Assert (not (for some N of V.Access_Tree => To_String (N.Name) = "text"), "the page is not drawn under it");
+      V.Zoom := 4.0;
+      V.Pan_X := 5_000.0;
+      Draw (S'Access, V, Font, Frame);
+      Assert (V.Pan_X > 0.0 and then V.Pan_X < 5_000.0, "zoomed, it moves as far as keeps it in view");
+      --  Pixels that do not match the picture's size are not drawn.
+      declare
+         Kept : constant Books.Media.Picture := S.Large;
+      begin
+         S.Large.Width := 1_599;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Images = Guikit.Vulkan.No_Images, "a damaged picture is not drawn");
+         S.Large := Kept;
+      end;
+      --  Another chapter's picture is not this one's.
+      S.Viewed_Chapter := S.Viewed_Chapter + 1;
+      Assert (not Books.Reader.Viewing (S), "only the chapter shown's picture is in the viewer");
+      S.Viewed_Chapter := S.Viewed_Chapter - 1;
+      --  A decode another view replaced is not kept.
+      Assert (Books.Reader.View_Picture (S, Node), "asked again");
+      Books.Reader.Start_Work (S, Worker);
+      Books.Reader.Process (Worker, Font);
+      S.Large_Wanted := To_Unbounded_String ("elsewhere");
+      Books.Reader.Collect (S, Worker);
+      Assert (S.Large.Width = 0, "a decode no longer wanted is dropped");
+      Books.Reader.Open (S, File, Font, 400, 2_000);
+      Assert (not Books.Reader.Viewing (S), "opening a book closes the viewer");
+      V.Input := Reading;
+      V.Zoom := 1.0;
+      V.Pan_X := 0.0;
    end;
    --  Two images cut by the same scroll, side by side in columns: each
    --  one's rows are charged, together.

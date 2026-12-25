@@ -395,7 +395,12 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if I = V.Current and then Finished.Pending = Reader.Look_Note then
+                        if Finished.Pending = Reader.Look_Picture then
+                           --  The picture in the viewer, sharper; nothing else moves.
+                           if Win /= null then
+                              Win.Dirty := True;
+                           end if;
+                        elsif I = V.Current and then Finished.Pending = Reader.Look_Note then
                            --  The note asked for, or else its link followed;
                            --  nothing where another operation replaced it.
                            if Finished.Stop.Requested or else Tabs (I).Pending /= Reader.Idle then
@@ -724,6 +729,20 @@ package body Books.Desktop is
             V.Tab_Names (I) := (if Tabs (I).Loading or else Tabs (I).Status /= OK then Tabs (I).Path
                                else Tabs (I).Pub.Title);
          end loop;
+         --  A drag under way in the viewer moves the picture as it goes.
+         V.Live_X := 0.0;
+         V.Live_Y := 0.0;
+         if V.Input = Viewing and then Win /= null and then Win.Pressed and then not Headless then
+            declare
+               X, Y : Glfw.Size;
+            begin
+               Win.Get_Size (X, Y);
+               if X > 0 and then Y > 0 then
+                  V.Live_X := (Win.X - Win.Start_X) * Float (V.Width) / Float (X);
+                  V.Live_Y := (Win.Y - Win.Start_Y) * Float (V.Height) / Float (Y);
+               end if;
+            end;
+         end if;
          Draw (Active, V, Font, Batch);
       end Render;
 
@@ -745,6 +764,7 @@ package body Books.Desktop is
                Settings.Enlarge => K.Equal,
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Typeset => K.Y,
+               Settings.View_Picture => K.Z,
                Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
@@ -944,6 +964,94 @@ package body Books.Desktop is
             end loop;
             return Length (V.Buffer);
          end Edge;
+         --  Picture Node of the chapter shown in the viewer, at the size
+         --  that fits, and decoded again larger in the background.
+         procedure Open_Viewer (Node : Positive) is
+         begin
+            Reader.Clear_Selection (S.all);
+            V.Note := Null_Unbounded_String;
+            V.Zoom := 1.0;
+            V.Pan_X := 0.0;
+            V.Pan_Y := 0.0;
+            if Reader.View_Picture (S.all, Node) then
+               Queue_Operation (Reader.Look_Picture);
+            end if;
+            if Reader.Viewing (S.all) then
+               V.Input := Viewing;
+               V.Announcement := To_Unbounded_String
+                 (Text ("viewer") & (if Reader.Picture_Name (S.all) = "" then ""
+                                      else ": " & Reader.Picture_Name (S.all)));
+            end if;
+         end Open_Viewer;
+
+         procedure Close_Viewer is
+         begin
+            if S.Pending = Reader.Look_Picture then
+               Queue_Operation (Reader.Idle);
+            end if;
+            Reader.Close_Picture (S.all);
+         end Close_Viewer;
+
+         --  The viewer's keys and mouse: the wheel, + and - zoom, about
+         --  the middle; 0 fits the picture again; the arrows and a drag move
+         --  it; a click closes the viewer.
+         procedure Viewer_Input (E : Event) is
+            AX, AY : Integer;
+            AW, AH : Natural;
+            procedure Zoom_By (Factor : Float) is
+               Before : constant Float := V.Zoom;
+            begin
+               V.Zoom := Float'Max (1.0, Float'Min (Max_Zoom, V.Zoom * Factor));
+               V.Pan_X := V.Pan_X * V.Zoom / Before;
+               V.Pan_Y := V.Pan_Y * V.Zoom / Before;
+               V.Announcement := To_Unbounded_String (Integer'Image (Integer (V.Zoom * 100.0)) & "%");
+            end Zoom_By;
+         begin
+            Viewer_Area (V, AX, AY, AW, AH);
+            if S = null or else not Reader.Viewing (S.all) then
+               V.Input := Reading;
+            elsif E.Wheel /= 0.0 then
+               Zoom_By (1.25 ** Integer (Float'Max (-4.0, Float'Min (4.0, Float'Rounding (E.Wheel)))));
+            elsif E.Click and then E.Dragging then
+               declare
+                  X, Y : Glfw.Size;
+               begin
+                  if Headless or else E.Framebuffer then
+                     X := Glfw.Size (V.Width);
+                     Y := Glfw.Size (V.Height);
+                  else
+                     Win.Get_Size (X, Y);
+                  end if;
+                  if X > 0 and then Y > 0 then
+                     V.Pan_X := V.Pan_X + (E.X - E.Start_X) * Float (V.Width) / Float (X);
+                     V.Pan_Y := V.Pan_Y + (E.Y - E.Start_Y) * Float (V.Height) / Float (Y);
+                  end if;
+               end;
+            elsif E.Click then
+               Close_Viewer;
+               V.Input := Reading;
+            --  By the character typed, as the keyboard's layout has it,
+            --  and the same from the number pad.
+            elsif E.Scalar in Character'Pos ('+') | Character'Pos ('=') then
+               Zoom_By (1.25);
+            elsif E.Scalar = Character'Pos ('-') then
+               Zoom_By (1.0 / 1.25);
+            elsif E.Scalar = Character'Pos ('0') then
+               V.Zoom := 1.0;
+               V.Pan_X := 0.0;
+               V.Pan_Y := 0.0;
+               V.Announcement := To_Unbounded_String (Text ("viewer.fit"));
+            elsif Key = K.Left then
+               V.Pan_X := V.Pan_X + Float (AW) / 10.0;
+            elsif Key = K.Right then
+               V.Pan_X := V.Pan_X - Float (AW) / 10.0;
+            elsif Key = K.Up then
+               V.Pan_Y := V.Pan_Y + Float (AH) / 10.0;
+            elsif Key = K.Down then
+               V.Pan_Y := V.Pan_Y - Float (AH) / 10.0;
+            end if;
+         end Viewer_Input;
+
          procedure Insert (Value : String) is
             A : constant Natural := Natural'Min (V.Caret, V.Origin);
             B : constant Natural := Natural'Max (V.Caret, V.Origin);
@@ -967,7 +1075,12 @@ package body Books.Desktop is
       begin
          if V.Input /= Reading then
             if Key = K.Escape then
+               if V.Input = Viewing and then S /= null then
+                  Close_Viewer;
+               end if;
                V.Input := Reading;
+            elsif V.Input = Viewing then
+               Viewer_Input (E);
             elsif V.Input = Confirm_Web then
                if Key = K.Enter and then E.Primary and then not E.Repeated and then V.Web_Shown then
                   V.Input := Reading;
@@ -1370,6 +1483,10 @@ package body Books.Desktop is
                         V.Note_X := BX;
                         V.Note_Y := BY;
                         V.Note_Page := B;
+                     elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
+                       and then Reader.Picture_At (S.all, BX, BY, B) /= 0
+                     then
+                        Open_Viewer (Reader.Picture_At (S.all, BX, BY, B));
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
                         Reader.Clear_Selection (S.all);
                         Reader.Activate (S.all, Font, BX, BY, B, Address, Defer => True);
@@ -1388,6 +1505,11 @@ package body Books.Desktop is
             end;
          elsif S = null or else S.Loading or else S.Status /= OK then
             return;
+         elsif Key = K.Z and then not E.Primary then
+            --  The first picture on the page, in the viewer.
+            if Reader.First_Picture (S.all) /= 0 then
+               Open_Viewer (Reader.First_Picture (S.all));
+            end if;
          elsif E.Primary and then Key = K.G then
             if S.Page_Totals.Is_Empty then
                Queue_Operation (Reader.Count_Pages);
@@ -1754,6 +1876,41 @@ package body Books.Desktop is
          Drain;
          if V.Preferences.Locale /= German then
             return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The picture viewer: Z opens the page's first picture, + zooms,
+         --  a drag moves it, 0 fits it again and Esc closes it; with no
+         --  picture on the page, Z does nothing.
+         Press (K.Z);
+         Drain;
+         if Reader.First_Picture (Active.all) = 0 then
+            if V.Input /= Reading then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+         else
+            if V.Input /= Viewing or else not Reader.Viewing (Active.all)
+              or else not GPU."=" (Batch.Images, GPU.Image_Ready)
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Character_Entered (Win, '+');
+            Drain;
+            Enqueue (Win, (Click => True, Dragging => True, X => 0.0, Start_X => 400.0, Y => 0.0, Start_Y => 300.0,
+                           Framebuffer => True, others => <>));
+            Drain;
+            --  Zoomed past the window one way at least, it moves that way.
+            if V.Zoom <= 1.0 or else (V.Pan_X >= 0.0 and then V.Pan_Y >= 0.0) or else V.Input /= Viewing then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Character_Entered (Win, '0');
+            Drain;
+            if V.Zoom /= 1.0 or else V.Pan_X /= 0.0 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            if V.Input /= Reading or else Reader.Viewing (Active.all) then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
          end if;
          --  The text settings: line spacing a step past 100 %, the sepia
          --  appearance, both back as they were, and the panel closed.

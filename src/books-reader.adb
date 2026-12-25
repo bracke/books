@@ -4,7 +4,6 @@ with Ada.Strings.Maps;
 with Books.CFI;
 with Books.Files;
 with Books.Limits;
-with Books.Media;
 with Books.URIs;
 with Guikit.Utf8;
 package body Books.Reader is
@@ -317,6 +316,7 @@ package body Books.Reader is
       S.Notes := (others => <>);
       S.Notes_Path := Null_Unbounded_String;
       S.Caret_Chapter := 0;
+      Close_Picture (S);
       S.Pub := (others => <>);
       S.Guide := (others => <>);
       S.Page := 1;
@@ -442,6 +442,7 @@ package body Books.Reader is
          S.Notes := (others => <>);
          S.Notes_Path := Null_Unbounded_String;
          S.Caret_Chapter := 0;
+         Close_Picture (S);
          Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, Status);
          if Status /= OK then
             S.Pub := Old_Pub;
@@ -773,6 +774,79 @@ package body Books.Reader is
       S.Pending := Look_Note;
       return True;
    end Ask_Note;
+
+   function Picture_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural is
+      G : constant Natural :=
+        (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
+   begin
+      if G = 0 or else not S.Doc.Pictures.Contains (S.Flow.Items (G).Node)
+        or else S.Doc.Info (S.Flow.Items (G).Node).Link_Node /= 0 or else Drawn_Link (S, G, X, Y) /= 0
+      then
+         return 0;
+      end if;
+      return S.Flow.Items (G).Node;
+   end Picture_At;
+
+   function First_Picture (S : Session; Page : Natural := 0) return Natural is
+      On : constant Positive := (if Page = 0 then S.Page else Page);
+   begin
+      for Row of S.Flow.Rows loop
+         if Row.Page = On then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               if S.Doc.Pictures.Contains (S.Flow.Items (I).Node) then
+                  return S.Flow.Items (I).Node;
+               end if;
+            end loop;
+         end if;
+      end loop;
+      return 0;
+   end First_Picture;
+
+   function View_Picture (S : in out Session; Node : Positive) return Boolean is
+   begin
+      Close_Picture (S);
+      if not S.Doc.Pictures.Contains (Node) then
+         return False;
+      end if;
+      S.Viewed := Node;
+      S.Viewed_Chapter := Natural (S.Doc.Occurrence);
+      if not S.Doc.Info (Node).Reference.Valid or else S.Loading or else S.Pending /= Idle then
+         return False;
+      end if;
+      S.Large_Wanted := S.Doc.Info (Node).Reference.Path;
+      S.Pending := Look_Picture;
+      return True;
+   end View_Picture;
+
+   procedure Close_Picture (S : in out Session) is
+   begin
+      S.Viewed := 0;
+      S.Viewed_Chapter := 0;
+      S.Large := (others => <>);
+      S.Large_Wanted := Null_Unbounded_String;
+   end Close_Picture;
+
+   function Viewing (S : Session) return Boolean is
+     (S.Viewed /= 0 and then S.Viewed_Chapter = Natural (S.Doc.Occurrence)
+      and then S.Doc.Pictures.Contains (S.Viewed));
+
+   function Viewed_Picture (S : Session) return Media.Picture is
+     (if S.Large.Width > 0 then S.Large else S.Doc.Pictures (S.Viewed));
+
+   function Picture_Name (S : Session) return String is
+      Mark : constant String := Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#);
+      --  Item without the marks that stand in for pictures.
+      function Without_Marks (Item : String) return String is
+         At_Mark : constant Natural := Ada.Strings.Fixed.Index (Item, Mark);
+      begin
+         return (if At_Mark = 0 then Item
+                 else Item (Item'First .. At_Mark - 1) & Without_Marks (Item (At_Mark + 3 .. Item'Last)));
+      end Without_Marks;
+   begin
+      return Ada.Strings.Fixed.Trim
+        (Without_Marks (Slice (S.Doc.Visible, S.Doc.Info (S.Viewed).First + 1, S.Doc.Info (S.Viewed).Limit)),
+         Ada.Strings.Both);
+   end Picture_Name;
 
    --  The note at Target, trimmed, cut to Max_Note at a character.
    function Note_Text (Doc : Documents.Chapter; Target : Positive) return String is
@@ -1558,6 +1632,7 @@ package body Books.Reader is
       Candidate.Match := S.Match;
       Candidate.Match_End := S.Match_End;
       Candidate.Notes_Wanted := S.Notes_Wanted;
+      Candidate.Large_Wanted := S.Large_Wanted;
       Containers.Move (S.Book, Candidate.Book);
    end Start_Work;
 
@@ -1579,6 +1654,16 @@ package body Books.Reader is
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Count_Pages => Measure_Book (Candidate, Font);
          when Look_Note => Load_Notes (Candidate, Candidate.Notes_Wanted);
+         when Look_Picture =>
+            declare
+               Code : Errors.Code;
+            begin
+               Media.Decode (Candidate.Book, To_String (Candidate.Large_Wanted), Candidate.Stop, Candidate.Large, Code,
+                             Viewer_Side);
+               if Code /= OK then
+                  Candidate.Large := (others => <>);
+               end if;
+            end;
          when List_Matches => Gather (Candidate);
          when Look_Up =>
             Found := Find (Candidate, Font, To_String (Candidate.Query), Candidate.Backwards);
@@ -1602,7 +1687,14 @@ package body Books.Reader is
          return;
       end if;
       S.Pending := Idle;
-      if Candidate.Pending = Look_Note then
+      if Candidate.Pending = Look_Picture then
+         --  A picture that cannot be decoded again keeps the page's size.
+         if S.Large_Wanted = Candidate.Large_Wanted and then Candidate.Large.Width > 0 then
+            S.Large := Candidate.Large;
+         end if;
+         Candidate.Large := (others => <>);
+         return;
+      elsif Candidate.Pending = Look_Note then
          --  Notes that cannot be built are not shown; the link is followed.
          S.Notes := Candidate.Notes;
          S.Notes_Path := Candidate.Notes_Path;

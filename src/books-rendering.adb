@@ -190,6 +190,7 @@ package body Books.Rendering is
    is
       Background, Overlay : Rectangle_Command_Vectors.Vector;
       Icons : Icon_Command_Vectors.Vector;
+      Images : Image_Quad_Vectors.Vector;
       Run : Text_Render_Result;
       --  Drawing into guikit's overlay layer, over the whole main layer: a
       --  page's stacking layers, each a level of it (Page).
@@ -1128,7 +1129,7 @@ package body Books.Rendering is
                          when Commands => "commands",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
-                         when Confirm_Clear => "reset", when others => "recent")
+                         when Confirm_Clear => "reset", when Viewing => "viewer.keys", when others => "recent")
               & (if V.Input = Page_Number and then S /= null and then not S.Page_Totals.Is_Empty then
                    " (1 -" & S.Page_Totals.Last_Element'Image & ")"
                  elsif V.Input = Searching and then S /= null then
@@ -1138,9 +1139,14 @@ package body Books.Rendering is
                  else "")
               & "  " & To_String (V.Buffer);
          begin
-            Describe (Role_Text_Input, Prompt, P (12), 0, V.Width, P (58), True);
+            Describe ((if V.Input = Viewing then Role_Static_Text else Role_Text_Input), Prompt, P (12), 0, V.Width,
+                      P (58), V.Input /= Viewing);
             if V.Input = Confirm_Web then
                Label (Text ("web"), P (20), P (35), V.Width - P (12));
+            elsif V.Input = Viewing then
+               --  Zoom in percent of the size that fits, then the keys.
+               Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
+                      P (20), P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
               | Commands
             then
@@ -1250,6 +1256,46 @@ package body Books.Rendering is
             end if;
             Label (V.Preferences.Recent (I), P (24), P (72) + P (28) * I, V.Width - P (16));
          end loop;
+      elsif V.Input = Viewing and then S /= null and then Reader.Viewing (S.all) then
+         --  The picture over the window, fitted and then zoomed, moved as
+         --  dragged, its alternative text below.
+         declare
+            Shown : constant Media.Picture := Reader.Viewed_Picture (S.all);
+            Name : constant String := Reader.Picture_Name (S.all);
+            AX, AY : Integer;
+            AW, AH : Natural;
+            Fit : Float;
+            DW, DH : Natural;
+            Room_X, Room_Y : Float;
+         begin
+            Viewer_Area (V, AX, AY, AW, AH);
+            Fit := Float'Min (Float (AW) / Float (Integer'Max (1, Shown.Width)),
+                              Float (AH) / Float (Integer'Max (1, Shown.Height)));
+            DW := Integer'Max (1, Integer (Float (Shown.Width) * Fit * V.Zoom));
+            DH := Integer'Max (1, Integer (Float (Shown.Height) * Fit * V.Zoom));
+            --  Moved no further than keeps the picture over the middle.
+            Room_X := Float'Max (0.0, Float (DW - AW) / 2.0);
+            Room_Y := Float'Max (0.0, Float (DH - AH) / 2.0);
+            V.Pan_X := Float'Max (-Room_X, Float'Min (Room_X, V.Pan_X));
+            V.Pan_Y := Float'Max (-Room_Y, Float'Min (Room_Y, V.Pan_Y));
+            declare
+               PX : constant Float := Float'Max (-Room_X, Float'Min (Room_X, V.Pan_X + V.Live_X));
+               PY : constant Float := Float'Max (-Room_Y, Float'Min (Room_Y, V.Pan_Y + V.Live_Y));
+               X0 : constant Integer := AX + AW / 2 + Integer (PX) - DW / 2;
+               Y0 : constant Integer := AY + AH / 2 + Integer (PY) - DH / 2;
+            begin
+               if Shown.Width in 1 .. Reader.Viewer_Side and then Shown.Height in 1 .. Reader.Viewer_Side
+                 and then Guikit.Shared_Bytes.Length (Shown.Pixels) = 4 * Shown.Width * Shown.Height
+               then
+                  Images.Append (Image_Quad'
+                    (Pixels => Shown.Pixels, Width => Shown.Width, Height => Shown.Height,
+                     Destination => (X0, Y0, DW, DH), Clip => (AX, AY, AW, AH)));
+               end if;
+               Describe (Role_Image, Name, Natural'Max (0, Integer'Max (AX, X0)), Natural'Max (0, Integer'Max (AY, Y0)),
+                         Natural'Min (AW, DW), Natural'Min (AH, DH));
+            end;
+            Label (Name, P (20), V.Height - P (14), V.Width - P (12), Muted_Text_Color, 13.0);
+         end;
       elsif S = null then
          Label (Text ("title"), P (42), P (138), V.Width, Text_Color, 28.0);
          Label (Text ("welcome"), P (42), P (184), V.Width);
@@ -1443,8 +1489,16 @@ package body Books.Rendering is
         (Background, Triangle_Command_Vectors.Empty_Vector, Icons,
          Overlay,
          (Width => V.Width, Height => V.Height, Main_Width => Width (V), Main_Height => Height (V), others => <>),
-         V.Theme, Run);
+         V.Theme, Run, Images);
    end Draw_Once;
+
+   procedure Viewer_Area (V : View; X, Y : out Integer; W, H : out Natural) is
+   begin
+      X := 0;
+      Y := Px (V, 58);
+      W := V.Width;
+      H := Natural'Max (1, V.Height - Px (V, 58) - Px (V, 38));
+   end Viewer_Area;
 
    procedure Draw
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;

@@ -87,7 +87,10 @@ The normal desktop stores preferences, up to 20 recent paths and reading state u
 Hostkit user configuration directory in books. Marks and position follow identical file bytes
 across a rename. Exports contain book metadata, quotes and notes. See [storage](docs/STORAGE.md).
 
-Local illustrations have alt-text fallback. The renderer uses DejaVu Sans with pair kerning,
+Local illustrations have alt-text fallback. Clicking a picture that is not a link, or
+pressing Z for the page's first one, opens it over the window: fitted at first and sharper
+once decoded again at up to 2048 pixels, zoomed with the wheel, + and -, moved by dragging or
+the arrow keys, fitted again with 0 and closed with Esc or a click. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
 book's own fonts included, Korean among them. A screen reader reads each page as a document
