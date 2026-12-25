@@ -92,5 +92,6 @@ and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
 book's own fonts included, Korean among them. A screen reader reads each page as a document
 of headings, paragraphs, links and images, by word, sentence or line, and hears page turns and
-search results; that text is served on Linux so far, through AT-SPI.
+search results: through AT-SPI on Linux, UI Automation's TextPattern on Windows and the
+NSAccessibility text attributes on macOS.
 See [release checks](docs/RELEASE.md) for staging and known blockers.
