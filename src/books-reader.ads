@@ -121,6 +121,10 @@ package Books.Reader is
       Selection_Start, Selection_End : Natural := 0;
       Extending_Left : Boolean := False;
       Completed : Segments.Vector;
+      --  The other chapter whose notes were last shown (Notes_Path, "" for
+      --  none), kept so that its notes show without loading it again.
+      Notes : Documents.Chapter;
+      Notes_Path : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    type Command is (Next, Previous, Next_Chapter, Previous_Chapter, First, Last, Back, Forward,
                     Larger, Smaller, Reset, Toggle_Styles, Bookmark, Next_Mark);
@@ -238,11 +242,17 @@ package Books.Reader is
    function Link_At (S : Session; X, Y : Float; Page : Natural := 0) return Boolean;
    --  The text of the note the link at X, Y leads to, for showing it without
    --  leaving the page: where the link is a note reference (epub:type
-   --  noteref) or leads to a footnote or endnote, in this chapter, and the
-   --  note has text. "" otherwise, and Activate follows the link as any.
-   --  At most Max_Note bytes, cut at a character and marked with an ellipsis.
+   --  noteref) or leads to a footnote or endnote, and the note has text --
+   --  in this chapter, or in the other chapter Prepare_Note last loaded.
+   --  "" otherwise, and Activate follows the link as any. At most Max_Note
+   --  bytes, cut at a character and marked with an ellipsis.
    Max_Note : constant := 4_000;
    function Note_At (S : Session; X, Y : Float; Page : Natural := 0) return String;
+   --  Where the link at X, Y leads into another chapter of the reading order,
+   --  load that chapter, unless it is the one loaded last, so that Note_At
+   --  can show a note there. Nothing while a chapter loads in the
+   --  background, or when that chapter cannot be loaded.
+   procedure Prepare_Note (S : in out Session; X, Y : Float; Page : Natural := 0);
    --  A drawing's link at X, Y over glyph G (a picture): its index in the
    --  picture's links, the last drawn there, 0 for none.
    function Drawn_Link (S : Session; G : Positive; X, Y : Float) return Natural;

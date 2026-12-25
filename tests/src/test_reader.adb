@@ -2658,8 +2658,10 @@ begin
       Open (S, File, Font, 600, 100);
       Assert (S.Pub.Mapping.Is_Empty, "no mapping");
       S.Page := Page_Of ("Third");
+      S.Notes_Path := To_Unbounded_String ("one.xhtml");
       Resize (S, Font, 1200, 100);
       Assert (S.Pub.Rendition = 2 and then S.Page = 1, "without a mapping, the start" & S.Page'Image);
+      Assert (Length (S.Notes_Path) = 0, "another rendition forgets the notes of the last");
       --  The language.
       Fixtures.Write (File, Fixtures.Renditions (Selection => "rendition:language=""de"""));
       S.Language := To_Unbounded_String ("en");
@@ -2686,24 +2688,58 @@ begin
       Ada.Directories.Delete_File (File);
    end;
    --  A note shown in place: where a note reference, or a link to a
-   --  footnote or endnote, leads to a note in this chapter.
+   --  footnote or endnote, leads to a note in this chapter, or in another
+   --  chapter once Prepare_Note has loaded it.
    declare
       Long : constant String := [1 .. 2_500 => 'x'];
       Accented : Unbounded_String;
+      Notes_OPF : constant String :=
+        "<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='id'>"
+        & "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Fixture</dc:title>"
+        & "<dc:identifier id='id'>urn:example:books</dc:identifier><dc:language>en</dc:language>"
+        & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta></metadata><manifest>"
+        & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
+        & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='o' href='other.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='x' href='outside.xhtml' media-type='application/xhtml+xml'/>"
+        & "</manifest><spine><itemref idref='c'/><itemref idref='o' linear='no'/></spine></package>";
+      Other : constant String :=
+        "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'><body>"
+        & "<aside id='n1' e:type='footnote'><p>Far away.</p></aside>"
+        & "<aside id='n2' e:type='endnote'>Far endnote</aside><p id='p3'>Far text</p></body></html>";
       --  Where the glyph at Text's first byte is, on its page.
-      function Note_On (Text : String) return String is
+      procedure Point_On (Text : String; X, Y : out Float; Page : out Natural) is
          Offset : constant Natural := Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), Text) - 1;
       begin
          Go_To_Page (S, Font, Books.Layout.Page_At (S.Flow, Offset));
          for R of S.Flow.Rows loop
             for G in R.Start_Glyph .. R.End_Glyph loop
                if S.Flow.Items (G).First = Offset then
-                  return Note_At (S, R.X + S.Flow.Items (G).X + 1.0, R.Y + 1.0, R.Page);
+                  X := R.X + S.Flow.Items (G).X + 1.0;
+                  Y := R.Y + 1.0;
+                  Page := R.Page;
+                  return;
                end if;
             end loop;
          end loop;
-         return "(no glyph)";
+         X := -1.0;
+         Y := -1.0;
+         Page := 0;
+      end Point_On;
+      function Note_On (Text : String) return String is
+         X, Y : Float;
+         Page : Natural;
+      begin
+         Point_On (Text, X, Y, Page);
+         return (if Page = 0 then "(no glyph)" else Note_At (S, X, Y, Page));
       end Note_On;
+      procedure Prepare_On (Text : String) is
+         X, Y : Float;
+         Page : Natural;
+      begin
+         Point_On (Text, X, Y, Page);
+         Prepare_Note (S, X, Y, Page);
+      end Prepare_On;
    begin
       for I in 1 .. 2_500 loop
          Append (Accented, Character'Val (16#C3#) & Character'Val (16#A9#));
@@ -2712,16 +2748,35 @@ begin
         "<html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'><body>"
         & "<p>Text<a href='#n1' e:type='noteref'>A</a> plain<a href='#n2'>B</a> other<a href='#p3'>C</a>"
         & " far<a href='other.xhtml#n1' e:type='noteref'>D</a> long<a href='#n5' e:type='noteref'>E</a>"
-        & " self<a id='n6' href='#n6' e:type='noteref'>F</a></p>"
+        & " self<a id='n6' href='#n6' e:type='noteref'>F</a> end<a href='other.xhtml#n2'>G</a>"
+        & " text<a href='other.xhtml#p3'>H</a> out<a href='outside.xhtml#n1' e:type='noteref'>I</a></p>"
         & "<aside id='n1' e:type='footnote'><p>  The first note. </p></aside>"
         & "<aside id='n2' e:type='endnote'>Second note</aside><p id='p3'>Not a note</p>"
-        & "<aside id='n5' e:type='footnote'>x" & To_String (Accented) & Long & "</aside></body></html>"));
+        & "<aside id='n5' e:type='footnote'>x" & To_String (Accented) & Long & "</aside></body></html>",
+        Package_XML => Notes_OPF,
+        Extra => Fixtures.File ("other.xhtml", Other)
+                 & Fixtures.File ("outside.xhtml", Other)));
       Open (S, File, Font, 600, 2_000);
       Assert (S.Status = OK, "the notes book opens");
       Assert (Note_On ("A plain") = "The first note.", "a note reference shows its note, trimmed");
       Assert (Note_On ("B other") = "Second note", "a link to an endnote shows it");
       Assert (Note_On ("C far") = "" and then Note_On ("Text") = "", "other links and text show none");
-      Assert (Note_On ("D long") = "", "nor a note in another chapter");
+      Assert (Note_On ("D long") = "", "nor a note in another chapter, before it is loaded");
+      S.Loading := True;
+      Prepare_On ("D long");
+      S.Loading := False;
+      Assert (Note_On ("D long") = "", "a chapter is not loaded for a note while another loads");
+      Prepare_On ("A plain");
+      Assert (Length (S.Notes_Path) = 0, "a note in this chapter loads none");
+      Prepare_On ("D long");
+      Assert (Note_On ("D long") = "Far away.", "a note in another chapter shows once that is loaded");
+      Assert (Note_On ("G text") = "Far endnote", "and a link to an endnote there");
+      Assert (Note_On ("H out") = "", "but not a link to its text");
+      Prepare_On ("I");
+      Assert (Note_On ("I") = "" and then Note_On ("D long") = "Far away.",
+              "a file outside the reading order is not loaded, and the loaded chapter stays");
+      Prepare_On ("C far");
+      Assert (Note_On ("D long") = "Far away.", "a link inside this chapter keeps it too");
       Assert (Note_On ("F") = "", "nor a link to itself");
       declare
          Shown : constant String := Note_On ("E");
@@ -2732,6 +2787,9 @@ begin
                  "a long note is cut, with an ellipsis" & Shown'Length'Image);
          Assert (Character'Pos (Shown (Shown'Last - 3)) = 16#A9#, "at a character's end");
       end;
+      Open (S, File, Font, 600, 2_000);
+      Assert (Length (S.Notes_Path) = 0 and then Note_On ("D long") = "",
+              "opening a book forgets the other chapter's notes");
       Ada.Directories.Delete_File (File);
    end;
    --  The appearance: sepia draws the light theme in its own colors until

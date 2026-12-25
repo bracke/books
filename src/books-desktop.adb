@@ -1328,6 +1328,11 @@ package body Books.Desktop is
                      Face (V, S.all, AX);
                      Locate (V, S.all, AX, AY, A);
                      Locate (V, S.all, BX, BY, B);
+                     --  A note in another chapter: that chapter is loaded
+                     --  for it, once.
+                     if Length (V.Note) = 0 and then abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
+                        Reader.Prepare_Note (S.all, BX, BY, B);
+                     end if;
                      if Length (V.Note) > 0 then
                         --  A click closes the note shown.
                         V.Note := Null_Unbounded_String;

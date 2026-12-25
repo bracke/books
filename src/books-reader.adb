@@ -314,6 +314,8 @@ package body Books.Reader is
       Clear_Selection (S);
       S.Doc := (others => <>);
       S.Flow := (others => <>);
+      S.Notes := (others => <>);
+      S.Notes_Path := Null_Unbounded_String;
       S.Pub := (others => <>);
       S.Guide := (others => <>);
       S.Page := 1;
@@ -435,6 +437,9 @@ package body Books.Reader is
             return;
          end if;
          S.Pub := New_Pub;
+         --  Another rendition's chapters: its notes are not these.
+         S.Notes := (others => <>);
+         S.Notes_Path := Null_Unbounded_String;
          Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, Status);
          if Status /= OK then
             S.Pub := Old_Pub;
@@ -666,37 +671,57 @@ package body Books.Reader is
       end if;
    end Link_At;
 
-   function Note_At (S : Session; X, Y : Float; Page : Natural := 0) return String is
-      use type Documents.Role;
-      Blank : constant Ada.Strings.Maps.Character_Set :=
-        Ada.Strings.Maps.To_Set (' ' & ASCII.LF & ASCII.CR & ASCII.HT);
+   --  The link node at X, Y on the page, 0 for none or a drawing.
+   function Link_Node_At (S : Session; X, Y : Float; Page : Natural) return Natural is
       G : constant Natural :=
         (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
-      N : Natural;
    begin
       if G = 0 or else S.Doc.Pictures.Contains (S.Flow.Items (G).Node) then
-         return "";
+         return 0;
       end if;
-      N := S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
-      if N = 0 then
-         return "";
+      return S.Doc.Info (S.Flow.Items (G).Node).Link_Node;
+   end Link_Node_At;
+
+   procedure Prepare_Note (S : in out Session; X, Y : Float; Page : Natural := 0) is
+      N : constant Natural := Link_Node_At (S, X, Y, Page);
+      Status : Errors.Code;
+   begin
+      if N = 0 or else S.Loading then
+         return;
       end if;
       declare
-         Link : Documents.Node renames S.Doc.Info (N);
-         Target : constant Natural :=
-           (if Link.Reference.Valid and then Link.Reference.Path = S.Doc.Path
-              and then Length (Link.Reference.Fragment) > 0
-            then Documents.Anchor (S.Doc, To_String (Link.Reference.Fragment)) else 0);
+         Reference : constant URIs.Target := S.Doc.Info (N).Reference;
       begin
-         if Target = 0 or else Target = N
-           or else not (Link.Kind = Documents.Note_Reference or else S.Doc.Info (Target).Kind = Documents.Footnote)
+         if not Reference.Valid or else Length (Reference.Fragment) = 0 or else Reference.Path = S.Doc.Path
+           or else Reference.Path = S.Notes_Path
          then
-            return "";
+            return;
          end if;
+         for C of S.Pub.Spine loop
+            if S.Pub.Manifest (C.Reference).Path = Reference.Path then
+               Documents.Load (S.Book, S.Pub, C.ID, S.Stop, S.Notes, Status, S.Options,
+                               Locked_Text => To_String (S.Locked_Text));
+               if Status = OK then
+                  S.Notes_Path := Reference.Path;
+               else
+                  S.Notes := (others => <>);
+                  S.Notes_Path := Null_Unbounded_String;
+               end if;
+               return;
+            end if;
+         end loop;
+      end;
+   end Prepare_Note;
+
+   --  The note at Target, trimmed, cut to Max_Note at a character.
+   function Note_Text (Doc : Documents.Chapter; Target : Positive) return String is
+      Blank : constant Ada.Strings.Maps.Character_Set :=
+        Ada.Strings.Maps.To_Set (' ' & ASCII.LF & ASCII.CR & ASCII.HT);
+   begin
          declare
             Note : constant String :=
               Ada.Strings.Fixed.Trim
-                (To_String (Documents.Own_Text (S.Doc, S.Doc.Info (Target).First, S.Doc.Info (Target).Limit)),
+                (To_String (Documents.Own_Text (Doc, Doc.Info (Target).First, Doc.Info (Target).Limit)),
                  Blank, Blank);
             Last : Natural := Note'Last;
          begin
@@ -709,6 +734,37 @@ package body Books.Reader is
                Last := Last - 1;
             end loop;
             return Note (Note'First .. Last) & Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#);
+         end;
+   end Note_Text;
+
+   function Note_At (S : Session; X, Y : Float; Page : Natural := 0) return String is
+      use type Documents.Role;
+      N : constant Natural := Link_Node_At (S, X, Y, Page);
+   begin
+      if N = 0 then
+         return "";
+      end if;
+      declare
+         Link : Documents.Node renames S.Doc.Info (N);
+         Here : constant Boolean := Link.Reference.Valid and then Link.Reference.Path = S.Doc.Path;
+         There : constant Boolean :=
+           not Here and then Link.Reference.Valid and then Length (S.Notes_Path) > 0
+           and then Link.Reference.Path = S.Notes_Path;
+         Target : constant Natural :=
+           (if (Here or else There) and then Length (Link.Reference.Fragment) > 0
+            then (if Here then Documents.Anchor (S.Doc, To_String (Link.Reference.Fragment))
+                  else Documents.Anchor (S.Notes, To_String (Link.Reference.Fragment)))
+            else 0);
+      begin
+         if Target = 0 or else (Here and then Target = N) then
+            return "";
+         end if;
+         declare
+            function Answer (Doc : Documents.Chapter) return String is
+              (if Link.Kind = Documents.Note_Reference or else Doc.Info (Target).Kind = Documents.Footnote
+               then Note_Text (Doc, Target) else "");
+         begin
+            return (if Here then Answer (S.Doc) else Answer (S.Notes));
          end;
       end;
    end Note_At;
