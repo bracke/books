@@ -83,13 +83,17 @@ ceiling: it will not lower the data-size limit. There Books.Heap counts the rest
 process against the same 6 GiB instead: the host's physical footprint
 (Hostkit.Memory_Footprint, which on Apple silicon takes in GPU memory too) less its own
 count, read again every 1,024 allocations and before each one of 1 MiB or more, and
-before a refusal after the allocator gives back the freed blocks it keeps cached. C's
-allocations are asked about too: every malloc zone registered at start has its allocating
-functions wrapped (Hostkit.Foreign_Allocations), so malloc, calloc, valloc, realloc growth,
-memalign and their typed variants are refused as out of memory past the ceiling, with what
-the last read showed; frees are left alone, so no count drifts. What a C library takes
-outside malloc (its own mappings, IOSurfaces) is seen at the next read, and a zone created
-later is not wrapped. GPU memory the renderers allocate (atlases, vertex, readback and
+before a refusal after the allocator gives back the freed blocks it keeps cached. On Apple
+silicon that footprint keeps counting what C freed (CI), so freed C memory stays counted
+there. C's large allocations are asked about too: every malloc zone registered at start,
+and the default zone where needed, has its allocating functions wrapped
+(Hostkit.Foreign_Allocations), so malloc, calloc, valloc, realloc growth, memalign and
+their typed variants are refused as out of memory past the ceiling, with what the last
+read showed; frees are left alone, so no count drifts. Small blocks on Intel take a fast
+path past the zone tables and are seen at the next read. What a C library takes outside
+malloc (its own mappings, IOSurfaces) is seen at the next read, and a zone created later
+is not wrapped.
+GPU memory the renderers allocate (atlases, vertex, readback and
 multisample buffers) is counted across all windows (Guikit.Device_Memory) and kept within
 512 MiB (Limits.Device_Memory); past it an allocation fails as out of device memory and
 the frame is not drawn. Swapchain images are counted at four bytes a pixel, and where the
