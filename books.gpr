@@ -18,6 +18,7 @@ with "zlib";
 with "cryptolib";
 with "messages";
 with "i18n";
+with "httpclient";
 project Books is
    package Documentation is
       for Excluded_Project_Files use
@@ -30,6 +31,7 @@ project Books is
          a11ykit'Project_Dir & "a11ykit.gpr", OpenGL'Project_Dir & "opengl.gpr",
          OpenGL.Glfw'Project_Dir & "opengl-glfw.gpr", Df_Vulkan'Project_Dir & "df_vulkan.gpr",
          i18n'Project_Dir & "i18n.gpr",
+         httpclient'Project_Dir & "httpclient.gpr",
          messages'Project_Dir & "messages.gpr",
          zlib'Project_Dir & "zlib.gpr",
          humanize'Project_Dir & "humanize.gpr",

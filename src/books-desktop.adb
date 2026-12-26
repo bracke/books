@@ -14,6 +14,8 @@ with Books.Reader;
 with Books.Files;
 with Books.Pace;
 with Books.Statistics;
+with Books.Dictionaries;
+with Books.Lookups;
 with Books.Settings;
 with Books.Styles;
 with Books.Looks;
@@ -67,6 +69,7 @@ package body Books.Desktop is
       end loop;
    end Receive;
    use type K.Action, K.Key, Glfw.Input.Mouse.Button, Glfw.Input.Button_State, Hostkit.Host.Kind;
+   use type Books.Lookups.State;
    type Event is record
       Key : K.Key := K.Unknown;
       Primary, Shift, Alt, Click : Boolean := False;
@@ -816,6 +819,32 @@ package body Books.Desktop is
          end if;
       end Drain_Drops;
 
+      --  The answer to the word looked up, once it has come.
+      procedure Take_Lookup is
+         Got : Lookups.Answer;
+      begin
+         if Lookups.Take (Got) and then V.Lookup.Status /= Lookups.Idle and then Got.Word = V.Lookup.Word then
+            case Got.Status is
+               when Lookups.Missing_Local =>
+                  Got.Text := To_Unbounded_String
+                    (if Got.Dictionaries = 0 then Text ("lookup.none", "folder", Dictionaries.Folder)
+                     else Text ("lookup.missing"));
+               when Lookups.Missing_Web =>
+                  Got.Text := To_Unbounded_String (Text ("lookup.web_missing"));
+               when Lookups.Failed_Web =>
+                  Got.Text := To_Unbounded_String (Text ("lookup.web_failed"));
+               when others =>
+                  null;
+            end case;
+            V.Lookup := Got;
+            V.Announcement := Got.Word & ": "
+              & Head (Got.Text, Natural'Min (Length (Got.Text), 400));
+            if Win /= null then
+               Win.Dirty := True;
+            end if;
+         end if;
+      end Take_Lookup;
+
       --  A turn to another page slides where the setting and the system allow it.
       procedure Follow_Turn is
          S : constant Tab := Active;
@@ -869,7 +898,7 @@ package body Books.Desktop is
                Settings.Enlarge => K.Equal,
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Typeset => K.Y,
-               Settings.View_Picture => K.Z,
+               Settings.View_Picture => K.Z, Settings.Look_Up => K.K,
                Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
@@ -1396,6 +1425,18 @@ package body Books.Desktop is
             elsif E.Scalar >= 32 then
                Insert (Guikit.Utf8.Encode (E.Scalar));
             end if;
+         elsif Lookups."/=" (V.Lookup.Status, Lookups.Idle) then
+            --  A word looked up is shown: Enter asks the web, a key closes it.
+            if Key = K.Enter and then Length (V.Lookup.Word) > 0 and then S /= null
+              and then V.Lookup.Status in Lookups.Found_Local | Lookups.Missing_Local
+            then
+               Lookups.Ask (To_String (V.Lookup.Word), To_String (S.Pub.Language), Lookups.Web);
+               V.Lookup.Status := Lookups.Looking;
+               V.Lookup.Text := To_Unbounded_String (Text ("lookup.looking_web"));
+               V.Announcement := V.Lookup.Text;
+            elsif Key not in K.Unknown | K.Left_Shift .. K.Right_Super then
+               V.Lookup.Status := Lookups.Idle;
+            end if;
          elsif Length (V.Note) > 0 then
             --  A note is shown: Enter follows its link, any other key closes it.
             if Key = K.Enter and then S /= null and then not S.Loading and then S.Status = OK then
@@ -1573,7 +1614,10 @@ package body Books.Desktop is
                      Face (V, S.all, AX);
                      Locate (V, S.all, AX, AY, A);
                      Locate (V, S.all, BX, BY, B);
-                     if Length (V.Note) > 0 then
+                     if Lookups."/=" (V.Lookup.Status, Lookups.Idle) then
+                        --  A click closes the word looked up.
+                        V.Lookup.Status := Lookups.Idle;
+                     elsif Length (V.Note) > 0 then
                         --  A click closes the note shown.
                         V.Note := Null_Unbounded_String;
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
@@ -1616,6 +1660,21 @@ package body Books.Desktop is
             end;
          elsif S = null or else S.Loading or else S.Status /= OK then
             return;
+         elsif Key = K.K and then not E.Primary then
+            --  The selected word, in the local dictionaries.
+            declare
+               Word : constant String := Dictionaries.Word_Of (Reader.Selected_Text (S.all));
+            begin
+               if Word = "" then
+                  V.Lookup := (Status => Lookups.Missing_Local, Text => To_Unbounded_String (Text ("lookup.select")),
+                               others => <>);
+               else
+                  V.Lookup := (Word => To_Unbounded_String (Word), Status => Lookups.Looking,
+                               Text => To_Unbounded_String (Text ("lookup.looking")), others => <>);
+                  Lookups.Ask (Word, To_String (S.Pub.Language), Lookups.Local);
+               end if;
+               V.Announcement := V.Lookup.Text;
+            end;
          elsif Key = K.Z and then not E.Primary then
             --  The first picture on the page, in the viewer.
             if Reader.First_Picture (S.all) /= 0 then
@@ -2024,6 +2083,41 @@ package body Books.Desktop is
                return Failed (GNAT.Source_Info.Line);
             end if;
          end if;
+         --  Looking a word up: with nothing selected, K says to select one;
+         --  with a word selected, the dictionaries (none here) are asked
+         --  away from the window; a key closes the box.
+         Lookups.Use_Folders (Dictionaries.Folder_Lists.Empty_Vector);
+         Reader.Clear_Selection (Active.all);
+         Press (K.K);
+         Drain;
+         if V.Lookup.Status /= Lookups.Missing_Local or else V.Lookup.Text /= Text ("lookup.select") then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
+         Drain;
+         Reader.Select_Bytes (Active.all, 1, 4);
+         Press (K.K);
+         Drain;
+         if Reader.Selected_Text (Active.all) /= "" and then V.Lookup.Status /= Lookups.Looking then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         for Tries in 1 .. 1_000 loop
+            exit when not Lookups.Busy and then V.Lookup.Status /= Lookups.Looking;
+            delay 0.01;
+            Take_Lookup;
+         end loop;
+         Drain;
+         if Reader.Selected_Text (Active.all) /= ""
+           and then (V.Lookup.Status /= Lookups.Missing_Local or else Length (V.Lookup.Word) = 0)
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
+         Drain;
+         if V.Lookup.Status /= Lookups.Idle then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Reader.Clear_Selection (Active.all);
          --  The text settings: line spacing a step past 100 %, the sepia
          --  appearance, both back as they were, and the panel closed.
          Press (K.Y);
@@ -2539,6 +2633,7 @@ package body Books.Desktop is
          Win.Count := 0;
          Prefetch;
          Count_Words;
+         Take_Lookup;
          W.Get_Framebuffer_Size (Native, FW, FH);
          if not Headless and then FW > 0 then
             declare

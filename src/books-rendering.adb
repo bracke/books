@@ -18,6 +18,7 @@ with Ada.Directories;
 with Books.Limits;
 with Books.Last_Resort;
 
+with Books.Online;
 package body Books.Rendering is
    use type Settings.Action;
    use type Limits.Size;
@@ -432,10 +433,9 @@ package body Books.Rendering is
          return Width;
       end Measure;
 
-      --  The note over the lower part of the page, its text wrapped at
-      --  spaces, and how to follow or close it below.
-      procedure Note_Box is
-         Note : constant String := To_String (V.Note);
+      --  A box over the lower part of the page: Note wrapped at spaces (and
+      --  at line breaks when Breaks), and Hint below it.
+      procedure Text_Box (Note, Hint : String; Breaks : Boolean) is
          X : constant Natural := Sidebar (V) + P (24);
          Right : constant Integer := Integer'Max (X + P (40), V.Width - P (24));
          Height : constant Natural := Integer'Max (P (90), (V.Height - P (96)) * 2 / 5);
@@ -450,7 +450,11 @@ package body Books.Rendering is
          Box (X + P (1), Top_Edge + P (1), Right - X - P (2), Height - P (2), Pane_Color);
          Describe (Role_Static_Text, Note, X, Top_Edge, Right - X, Height);
          while I <= Note'Last and then Y <= Bottom loop
-            if Note (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR then
+            if Breaks and then Note (I) = ASCII.LF then
+               Y := Y + P (22);
+               Pos := Float (X + P (12));
+               I := I + 1;
+            elsif Note (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR then
                I := I + 1;
             else
                declare
@@ -477,9 +481,29 @@ package body Books.Rendering is
          end loop;
          --  An ellipsis before the hint says more of the note did not fit.
          Label ((if I <= Note'Last then Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#) & "   "
-                 else "") & Text ("note_preview"),
+                 else "") & Hint,
                 X + P (12), Top_Edge + Height - P (10), Right - P (12), Muted_Text_Color, 13.0);
+      end Text_Box;
+
+      procedure Note_Box is
+      begin
+         Text_Box (To_String (V.Note), Text ("note_preview"), False);
       end Note_Box;
+
+      --  The word looked up, what was found, and what Enter and Esc do.
+      procedure Lookup_Box is
+         use type Lookups.State;
+         A : Lookups.Answer renames V.Lookup;
+         Word : constant String := To_String (A.Word);
+      begin
+         Text_Box ((if Word = "" then "" else Word & ASCII.LF) & To_String (A.Text),
+                   (if Word /= "" and then A.Status in Lookups.Found_Local | Lookups.Missing_Local
+                    then Text ("lookup.local_hint")
+                    elsif A.Status = Lookups.Found_Web then
+                      Text (if Online."=" (A.Site, Online.Wikipedia) then "lookup.from_wikipedia"
+                            else "lookup.from_wiktionary")
+                    else Text ("lookup.close")), True);
+      end Lookup_Box;
 
       --  Draw page Number of Flow in the first or second slot. Own is False
       --  for a neighbouring chapter shown ahead: the session's marks,
@@ -1623,6 +1647,8 @@ package body Books.Rendering is
             end;
             if V.Input = Reading and then Length (V.Note) > 0 then
                Note_Box;
+            elsif V.Input = Reading and then Lookups."/=" (V.Lookup.Status, Lookups.Idle) then
+               Lookup_Box;
             end if;
          end if;
       end if;

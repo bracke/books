@@ -9,6 +9,7 @@ with Books.Documents;
 with Books.Navigation;
 with Books.Settings;
 with Books.Statistics;
+with Books.Lookups;
 with Guikit.Draw;
 with Guikit.Fonts;
 with Guikit.Vulkan;
@@ -41,6 +42,8 @@ package Books.Rendering is
       Note : Ada.Strings.Unbounded.Unbounded_String;
       Note_X, Note_Y : Float := 0.0;
       Note_Page : Natural := 0;
+      --  A word looked up, shown over the page while its Status is not Idle.
+      Lookup : Lookups.Answer;
       --  The picture viewer (Viewing): Zoom times the size that fits the
       --  window, and how far the picture's middle is moved from the
       --  window's, in pixels; Live_X and Live_Y, a drag under way, added.

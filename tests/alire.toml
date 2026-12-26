@@ -21,6 +21,7 @@ zlib = "*"
 cryptolib = "*"
 messages = "*"
 i18n = "*"
+httpclient = "*"
 
 [[pins]]
 jpeglib = { path = "../../jpeglib" }
@@ -39,6 +40,9 @@ zlib = { path = "../../zlib" }
 cryptolib = { path = "../../cryptolib" }
 messages = { path = "../../messages" }
 i18n = { path = "../../i18n" }
+httpclient = { path = "../../httpclient" }
+ssllib = { path = "../../ssllib" }
+truststores = { path = "../../truststores" }
 
 [build-profiles]
 "*" = "development"

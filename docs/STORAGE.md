@@ -20,6 +20,11 @@ headless frame rendering leave user settings alone.
   page is shown after a minute of reading it. It is written once a minute while it changes and
   on quitting, the file before it kept as .bak; a damaged file is set aside as .broken- and the
   backup taken. One that cannot be read disables writing it. Books does not send it anywhere.
+- dictionaries/ is read, never written: StarDict dictionaries (.ifo with .idx or .idx.gz and
+  .dict or .dict.dz) put there, in it or one folder down, are used for looking words up, as are
+  those in ~/.stardict/dic and /usr/share/stardict/dic. Books keeps none of what it looks up.
+  Only Enter in the lookup box sends the word, to en.wiktionary.org and then to the book
+  language's wikipedia.org, over HTTPS through httpclient.
 - The lowercase SHA-256 of the entire EPUB names a schema 1 JSON file. Its contents include
   the digest, last location, text preferences and at most 256 annotations. UUID-style IDs
   use 16 random bytes. Each mark has timestamps, color, a bookmark flag, two anchors,

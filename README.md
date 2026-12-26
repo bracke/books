@@ -80,6 +80,7 @@ one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
 | Layout | F6 cycles single, spread and continuous. F7 and F8 adjust margin and column width. Hold Shift to decrease |
 | Text settings | Y opens them beside the page: font, size, line spacing, paragraph spacing, alignment, hyphenation, theme and page turns. Up and Down pick one, Left and Right change it, or click the left or right half of a row |
 | Page turns | A turn within a chapter slides for a quarter of a second: the next page in over the last one, or the last page away from over the one before, mirrored for books read right to left. "As the system" leaves it out when the system asks for reduced motion; "Slide" and "At once" choose for it |
+| Look up | Select a word and press K: Books looks it up in the StarDict dictionaries installed and shows the entries over the page. Enter then asks Wiktionary, and Wikipedia when Wiktionary has no entry; Escape, another key or a click closes it |
 | Footnotes | Click a note reference to read the note over the page. Enter goes to it, Escape or a click closes it |
 | Theme, focus mode and fullscreen | D cycles the system's, light, sepia, dark and high-contrast themes. F10 and F11 |
 
