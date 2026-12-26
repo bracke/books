@@ -79,7 +79,9 @@ package body Books.Rendering is
    end Duration_Text;
 
    function Time_Left (V : View; S : Reader.Session) return String is
-      Rate : constant Pace.Speed := V.Preferences.Reading_Speed;
+      --  This book's speed once learned, the reader's until then.
+      Rate : constant Pace.Speed :=
+        (if S.Reading_Speed in Pace.Speed then S.Reading_Speed else V.Preferences.Reading_Speed);
       --  Under a minute's reading shows as none left only at the very end.
       function Left (Words : Natural) return String is
         (Duration_Text (if Words < Rate / 2 then 0 else Pace.Minutes (Words, Rate)));
@@ -141,9 +143,30 @@ package body Books.Rendering is
    function Area_Origin (V : View; RTL, Second : Boolean) return Natural is
      (Sidebar (V) + (V.Width - Sidebar (V) - (if Two (V) then 2 * Area_Width (V) + 32 else Area_Width (V))) / 2
       + (if Two (V) and then (RTL xor Second) then Area_Width (V) + 32 else 0));
+   --  Whether the whole spread of chapter Index is laid out.
+   function Spread_Held (V : View; S : Reader.Session; Index : Natural) return Boolean is
+      Pair : constant Reader.Spread_Pages := Reader.Spread_Of (S, Index, Landscape (V));
+   begin
+      return Index /= 0 and then (Pair.First = 0 or else Reader.Holds (S, Pair.First))
+        and then (Pair.Second = 0 or else Reader.Holds (S, Pair.Second))
+        and then (Pair.First /= 0 or else Pair.Second /= 0);
+   end Spread_Held;
+
    function Sliding (V : View; S : Reader.Session) return Boolean is
-     (V.Display /= Continuous and then V.Turn_Progress < 1.0 and then V.Turn_From in 1 .. S.Flow.Pages
-      and then V.Turn_From /= S.Page
+     (if V.Turn_Spread then
+        V.Display /= Continuous and then V.Turn_Progress < 1.0 and then Two (V)
+        and then Reader.In_Spreads (S, Natural (S.Doc.Occurrence), Landscape (V))
+        and then V.Turn_From in 1 .. S.Pub.Spine.Last_Index
+        and then Reader.In_Spreads (S, V.Turn_From, Landscape (V))
+        and then Spread_Held (V, S, V.Turn_From)
+        and then not Reader."=" (Reader.Spread_Of (S, V.Turn_From, Landscape (V)),
+                                  Reader.Spread_Of (S, Natural (S.Doc.Occurrence), Landscape (V)))
+      else
+      V.Display /= Continuous and then V.Turn_Progress < 1.0
+      and then (case V.Turn_Part is
+                   when 0 => V.Turn_From in 1 .. S.Flow.Pages and then V.Turn_From /= S.Page,
+                   when -1 => Reader.Ready (S, False) and then V.Turn_From in 1 .. S.Behind.Flow.Pages,
+                   when 1 => Reader.Ready (S, True) and then V.Turn_From in 1 .. S.Ahead.Flow.Pages)
       and then not (Two (V) and then Reader.In_Spreads (S, Natural (S.Doc.Occurrence), Landscape (V))));
    procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
                           Slides : Boolean; Now : Ada.Calendar.Time) is
@@ -153,12 +176,49 @@ package body Books.Rendering is
          W.Of_Session := System.Null_Address;
          V.Turn_From := 0;
       else
-         if S.all'Address /= W.Of_Session or else Natural (S.Doc.Occurrence) /= W.Chapter
-           or else S.Flow.Pages /= W.Pages
-         then
+         if S.all'Address /= W.Of_Session then
+            V.Turn_From := 0;
+         elsif Natural (S.Doc.Occurrence) /= W.Chapter then
+            --  Into the next chapter from the last page of the one before, or
+            --  back into the one before from the first page of the next; or
+            --  from one spread of fixed pages to another.
+            V.Turn_From := 0;
+            V.Turn_Spread := False;
+            if Slides and then Two (V) and then W.Chapter in 1 .. S.Pub.Spine.Last_Index
+              and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V))
+              and then Reader.In_Spreads (S.all, W.Chapter, Landscape (V))
+            then
+               V.Turn_Spread := True;
+               V.Turn_From := W.Chapter;
+               V.Turn_Forward := Natural (S.Doc.Occurrence) > W.Chapter;
+               W.Start := Now;
+               V.Turn_Progress := 0.0;
+               if not Sliding (V, S.all) then
+                  V.Turn_From := 0;
+               end if;
+            elsif Slides and then W.Chapter /= 0 and then W.Page + (if Two (V) then 1 else 0) >= W.Pages
+              and then Reader.Neighbour (S.all, False) = W.Chapter and then Reader.Ready (S.all, False)
+              and then S.Behind.Flow.Pages = W.Pages and then S.Page = 1
+            then
+               V.Turn_From := W.Page;
+               V.Turn_Part := -1;
+               V.Turn_Forward := True;
+               W.Start := Now;
+            elsif Slides and then W.Chapter /= 0 and then W.Page = 1
+              and then Reader.Neighbour (S.all, True) = W.Chapter and then Reader.Ready (S.all, True)
+              and then S.Ahead.Flow.Pages = W.Pages and then S.Page + (if Two (V) then 1 else 0) >= S.Flow.Pages
+            then
+               V.Turn_From := 1;
+               V.Turn_Part := 1;
+               V.Turn_Forward := False;
+               W.Start := Now;
+            end if;
+         elsif S.Flow.Pages /= W.Pages then
             V.Turn_From := 0;
          elsif S.Page /= W.Page and then Slides then
             V.Turn_From := W.Page;
+            V.Turn_Spread := False;
+            V.Turn_Part := 0;
             V.Turn_Forward := S.Page > W.Page;
             W.Start := Now;
          end if;
@@ -169,6 +229,10 @@ package body Books.Rendering is
          else Float'Max (0.0, Float'Min (1.0, Float (Now - W.Start) / Float (Turn_Time))));
       if V.Turn_Progress >= 1.0 then
          V.Turn_From := 0;
+      end if;
+      if V.Turn_From = 0 then
+         V.Turn_Part := 0;
+         V.Turn_Spread := False;
       end if;
    end Follow_Turn;
 
@@ -442,16 +506,19 @@ package body Books.Rendering is
          Top_Edge : constant Natural := Integer'Max (P (58), V.Height - P (46) - Height);
          Bottom : constant Integer := Top_Edge + Height - P (34);
          Space : constant Float := Measure (" ");
-         Y : Integer := Top_Edge + P (28);
+         --  Lines before Skip are laid out, not drawn.
+         Skip : constant Natural := V.Box_Scroll;
+         Row : Natural := 0;
+         function Y return Integer is (Top_Edge + P (28) + (Row - Skip) * P (22));
          Pos : Float := Float (X + P (12));
          I : Positive := Note'First;
       begin
          Box (X, Top_Edge, Right - X, Height, Border_Color);
          Box (X + P (1), Top_Edge + P (1), Right - X - P (2), Height - P (2), Pane_Color);
          Describe (Role_Static_Text, Note, X, Top_Edge, Right - X, Height);
-         while I <= Note'Last and then Y <= Bottom loop
+         while I <= Note'Last and then (Row < Skip or else Y <= Bottom) loop
             if Breaks and then Note (I) = ASCII.LF then
-               Y := Y + P (22);
+               Row := Row + 1;
                Pos := Float (X + P (12));
                I := I + 1;
             elsif Note (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR then
@@ -468,20 +535,23 @@ package body Books.Rendering is
                      Wide : constant Float := Measure (Word);
                   begin
                      if Pos > Float (X + P (12)) and then Pos + Wide > Float (Right - P (12)) then
-                        Y := Y + P (22);
+                        Row := Row + 1;
                         Pos := Float (X + P (12));
                      end if;
-                     exit when Y > Bottom;
-                     Label (Word, Integer (Pos), Y, Right - P (12));
+                     exit when Row >= Skip and then Y > Bottom;
+                     if Row >= Skip then
+                        Label (Word, Integer (Pos), Y, Right - P (12));
+                     end if;
                      Pos := Pos + Wide + Space;
                   end;
                   I := Last + 1;
                end;
             end if;
          end loop;
-         --  An ellipsis before the hint says more of the note did not fit.
-         Label ((if I <= Note'Last then Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#) & "   "
-                 else "") & Hint,
+         --  An ellipsis before the hint says more of the note did not fit,
+         --  arrows that it scrolls.
+         V.Box_More := I <= Note'Last;
+         Label (Box_Hint (V.Box_More, Skip > 0, Hint),
                 X + P (12), Top_Edge + Height - P (10), Right - P (12), Muted_Text_Color, 13.0);
       end Text_Box;
 
@@ -1473,6 +1543,72 @@ package body Books.Rendering is
                      Field (Text ("stats.done", "year",
                                   Count (Statistics.Finished_Between (V.Stats, Statistics.Year_Start (Today), Today)),
                                   "total", Count (Statistics.Finished_Between (V.Stats, 0, Today))));
+                     --  The last 30 days as bars, the tallest the day read most.
+                     declare
+                        Most, Most_Day, Days_Read : Natural := 0;
+                        Left : constant Natural := P (12);
+                        Wide : constant Natural := Natural'Max (1, (Sidebar (V) - P (24)) / 30);
+                        Tall : constant Natural := P (48);
+                     begin
+                        for D in Today - 29 .. Today loop
+                           if D >= 0 and then Statistics.Between (V.Stats, D, D) > 0 then
+                              Days_Read := Days_Read + 1;
+                              if Statistics.Between (V.Stats, D, D) > Most then
+                                 Most := Statistics.Between (V.Stats, D, D);
+                                 Most_Day := D;
+                              end if;
+                           end if;
+                        end loop;
+                        Y := Y + P (14);
+                        Field (Text ("stats.history"));
+                        if Y + Tall <= V.Height - P (40) then
+                           Box (Left, Y - P (14) + Tall, 30 * Wide, 1, Border_Color);
+                           for D in Today - 29 .. Today loop
+                              if D >= 0 and then Most > 0 and then Statistics.Between (V.Stats, D, D) > 0 then
+                                 declare
+                                    H : constant Positive := Natural'Max
+                                      (1, Natural (Long_Long_Integer (Tall) * Long_Long_Integer
+                                         (Statistics.Between (V.Stats, D, D)) / Long_Long_Integer (Most)));
+                                 begin
+                                    Box (Left + (D - Today + 29) * Wide, Y - P (14) + Tall - H,
+                                         Natural'Max (1, Wide - 1), H, Muted_Text_Color);
+                                 end;
+                              end if;
+                           end loop;
+                           Describe (Role_Static_Text,
+                                     (if Most = 0 then Text ("stats.history_none")
+                                      else Text ("stats.history_summary", "days", Count (Days_Read), "time",
+                                                 Spent (Most)) & " " & Statistics.Image (Most_Day)),
+                                     Left, Y - P (14), 30 * Wide, Tall);
+                           Y := Y + Tall + P (8);
+                        end if;
+                     end;
+                     --  The months read, the latest first, at most twelve.
+                     declare
+                        Shown : Natural := 0;
+                        D : Integer := Today;
+                     begin
+                        while D >= Natural'Max (0, Today - 399) and then Shown < 12 loop
+                           declare
+                              Month : constant String := Statistics.Image (D) (1 .. 7);
+                              First : Integer := D;
+                              Sum : Natural := 0;
+                           begin
+                              while First - 1 >= 0 and then Statistics.Image (First - 1) (1 .. 7) = Month loop
+                                 First := First - 1;
+                              end loop;
+                              Sum := Statistics.Between (V.Stats, First, D);
+                              if Sum > 0 then
+                                 if Shown = 0 then
+                                    Field (Text ("stats.months"));
+                                 end if;
+                                 Field (Text ("stats.month_line", "month", Month, "time", Spent (Sum)));
+                                 Shown := Shown + 1;
+                              end if;
+                              D := First - 1;
+                           end;
+                        end loop;
+                     end;
                   end;
                end;
             elsif V.Panel and then V.Typeset then
@@ -1555,11 +1691,54 @@ package body Books.Rendering is
                   Span : constant Natural := V.Width - Sidebar (V);
                   Shift : constant Natural :=
                     Natural'Min (Span, Natural (Float (Span) * (if Cover then 1.0 - E else E)));
-                  procedure Spread (Number : Positive; Moved : Natural) is
+                  --  The pages shown at Number of this chapter, or Old, the
+                  --  page turned from, in its own chapter.
+                  --  Chapter I, a fixed page, on Side, from wherever the
+                  --  session keeps it.
+                  procedure Held (Side : Boolean; I : Natural; Moved : Natural) is
+                     function Fits (P : Reader.Part) return Boolean is
+                       (Natural (P.Doc.Occurrence) = I and then not P.Flow.Rows.Is_Empty
+                        and then Styles."=" (P.Options, S.Options));
                   begin
-                     Page (False, S.Doc, S.Flow, Number, Shift => Moved);
-                     if Two (V) then
-                        Page (True, S.Doc, S.Flow, Number + 1, Shift => Moved);
+                     if I = 0 then
+                        null;
+                     elsif I = Natural (S.Doc.Occurrence) then
+                        Page (Side, S.Doc, S.Flow, S.Page, Shift => Moved);
+                     elsif Fits (S.Ahead) then
+                        Page (Side, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False, Shift => Moved);
+                     elsif Fits (S.Behind) then
+                        Page (Side, S.Behind.Doc, S.Behind.Flow, 1, Own => False, Shift => Moved);
+                     elsif Fits (S.Farther) then
+                        Page (Side, S.Farther.Doc, S.Farther.Flow, 1, Own => False, Shift => Moved);
+                     end if;
+                  end Held;
+                  procedure Fixed_Spread (Index : Natural; Moved : Natural) is
+                     Pair : constant Reader.Spread_Pages := Reader.Spread_Of (S.all, Index, Landscape (V));
+                  begin
+                     Held (False, Pair.First, Moved);
+                     Held (True, Pair.Second, Moved);
+                  end Fixed_Spread;
+                  procedure Spread (Number : Positive; Moved : Natural; Old : Boolean := False) is
+                     Part : constant Integer := (if Old then V.Turn_Part else 0);
+                     procedure Neighbouring (P : Reader.Part) is
+                     begin
+                        Page (False, P.Doc, P.Flow, Number, Own => False, Shift => Moved);
+                        if Two (V) and then Number < P.Flow.Pages then
+                           Page (True, P.Doc, P.Flow, Number + 1, Own => False, Shift => Moved);
+                        end if;
+                     end Neighbouring;
+                  begin
+                     if V.Turn_Spread then
+                        Fixed_Spread ((if Old then V.Turn_From else Natural (S.Doc.Occurrence)), Moved);
+                     elsif Part = 0 then
+                        Page (False, S.Doc, S.Flow, Number, Shift => Moved);
+                        if Two (V) then
+                           Page (True, S.Doc, S.Flow, Number + 1, Shift => Moved);
+                        end if;
+                     elsif Part < 0 then
+                        Neighbouring (S.Behind);
+                     else
+                        Neighbouring (S.Ahead);
                      end if;
                   end Spread;
                   --  The page turned from is drawn but not described: a
@@ -1572,7 +1751,7 @@ package body Books.Rendering is
                   end Forget;
                   Kept : Ada.Containers.Count_Type := V.Access_Tree.Length;
                begin
-                  Spread ((if Cover then V.Turn_From else S.Page), 0);
+                  Spread ((if Cover then V.Turn_From else S.Page), 0, Old => Cover);
                   if Cover then
                      Forget (Kept);
                   end if;
@@ -1580,7 +1759,7 @@ package body Books.Rendering is
                   Box (Sidebar (V) + Shift, Top (V), Span - Shift, Height (V) + Px (V, 20), Main_Color);
                   Box (Sidebar (V) + Shift, Top (V), Integer'Max (1, Px (V, 1)), Height (V) + Px (V, 20),
                        Border_Color);
-                  Spread ((if Cover then S.Page else V.Turn_From), Shift);
+                  Spread ((if Cover then S.Page else V.Turn_From), Shift, Old => not Cover);
                   if not Cover then
                      Forget (Kept);
                   end if;

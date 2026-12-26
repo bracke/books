@@ -318,6 +318,7 @@ package body Books.Reader is
       S.Aside.Clear;
       S.Current_Mark := 0;
       S.Writable := True;
+      S.Reading_Speed := 0;
       S.Dirty := False;
       S.Reset_Pending := False;
       S.Save_Error_Pending := False;
@@ -563,6 +564,10 @@ package body Books.Reader is
                S.Page := S.Page + 1;
             elsif Action = Previous and then S.Page > 1 then
                S.Page := S.Page - 1;
+            elsif Action in Next | Previous and then Ready (S, Action = Next) then
+               --  The chapter next to this one is laid out already: take it
+               --  at once, keeping this one beside it.
+               Adopt (S, Action = Next);
             else
                loop
                   Index := Index + (if Action in Next | Next_Chapter then 1 else -1);
@@ -606,6 +611,7 @@ package body Books.Reader is
    procedure Start_Over (S : in out Session; Font : in out Textrender.Renderer; Defer : Boolean := False) is
    begin
       S.Marks.Clear;
+      S.Reading_Speed := 0;
       S.Aside.Clear;
       S.Current_Mark := 0;
       S.Past.Clear;
@@ -1641,6 +1647,15 @@ package body Books.Reader is
       return (if Two and then Target /= 0 then Spread_Start (S, Target, Landscape) else Target);
    end Turn_To;
 
+   function Holds (S : Session; Index : Natural) return Boolean is
+      function Fits (P : Part) return Boolean is
+        (Index /= 0 and then Natural (P.Doc.Occurrence) = Index and then not P.Flow.Rows.Is_Empty
+         and then P.Options = S.Options and then P.Height = S.Height);
+   begin
+      return (Index /= 0 and then Natural (S.Doc.Occurrence) = Index and then not S.Flow.Rows.Is_Empty)
+        or else Fits (S.Ahead) or else Fits (S.Behind) or else Fits (S.Farther);
+   end Holds;
+
    function Ready (S : Session; Forward : Boolean) return Boolean is
       N : constant Natural := Neighbour (S, Forward);
       function Fits (P : Part) return Boolean is
@@ -1686,6 +1701,7 @@ package body Books.Reader is
          S.Ahead.Height := Left.Height;
          S.Page := S.Flow.Pages;
       end if;
+      S.Farther := (others => <>);
       S.Match := 0;
       S.Match_End := 0;
       Clear_Selection (S);
@@ -1874,6 +1890,56 @@ package body Books.Reader is
             end if;
             if S.Doc.Visible /= Candidate.Doc.Visible or else S.Doc.Occurrence /= Candidate.Doc.Occurrence then
                Clear_Selection (S);
+            end if;
+            --  A turn into a chapter next to one laid out keeps that one
+            --  beside it, for the page turned from to slide away; between
+            --  spreads of fixed pages, the page facing it in the old spread
+            --  too.
+            if Candidate.Pending = Turn and then not S.Flow.Rows.Is_Empty then
+               declare
+                  Before : constant Natural := Neighbour (Candidate, False);
+                  After : constant Natural := Neighbour (Candidate, True);
+                  Pool : array (1 .. 4) of Part;
+                  Fresh : array (1 .. 4) of Boolean := [others => False];
+                  New_Ahead, New_Behind, New_Farther : Part;
+                  function Fits (P : Part) return Boolean is
+                    (not P.Flow.Rows.Is_Empty and then P.Options = Candidate.Options
+                     and then P.Height = Candidate.Height);
+               begin
+                  Pool (1).Doc := S.Doc;
+                  Move (Pool (1).Flow, S.Flow);
+                  Pool (1).Options := S.Options;
+                  Pool (1).Height := S.Height;
+                  Pool (2) := S.Ahead;
+                  Pool (3) := S.Behind;
+                  Pool (4) := S.Farther;
+                  for I in Pool'Range loop
+                     Fresh (I) := Fits (Pool (I));
+                  end loop;
+                  for I in Pool'Range loop
+                     if Fresh (I) then
+                        declare
+                           At_Index : constant Natural := Natural (Pool (I).Doc.Occurrence);
+                        begin
+                           if At_Index = Before then
+                              New_Behind := Pool (I);
+                           elsif At_Index = After then
+                              New_Ahead := Pool (I);
+                           elsif Pool (I).Doc.Fixed
+                             and then (At_Index = Linear_After (Candidate, Before, False)
+                                       or else At_Index = Linear_After (Candidate, After, True))
+                           then
+                              New_Farther := Pool (I);
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+                  S.Ahead := New_Ahead;
+                  S.Behind := New_Behind;
+                  S.Farther := New_Farther;
+               end;
+            else
+               S.Farther := (others => <>);
             end if;
             S.Doc := Candidate.Doc;
             Resolve_Marks (S);

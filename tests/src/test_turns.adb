@@ -21,6 +21,17 @@ procedure Test_Turns is
    S : aliased Session;
    V : View;
    Frame : Guikit.Vulkan.Submission_Batch;
+   --  Text drawn in the last frame.
+   function Text_Vertices return Natural is
+      Count : Natural := 0;
+   begin
+      for I in 1 .. Frame.Vertices.Last_Index loop
+         if Guikit.Vulkan."=" (Frame.Vertices (I).Texture, Guikit.Vulkan.Texture_Text_Atlas) then
+            Count := Count + 1;
+         end if;
+      end loop;
+      return Count;
+   end Text_Vertices;
    Body_Text : Unbounded_String := To_Unbounded_String ("<html xmlns='http://www.w3.org/1999/xhtml'><body>");
    type Shot is record
       Texts : Unbounded_String;  --  The text nodes' names, one a line.
@@ -181,6 +192,155 @@ begin
       Follow_Turn (W, V, Other'Access, True, Start + 6.0);
       Assert (V.Turn_From = 1, "but the next one is");
       Follow_Turn (W, V, null, True, Start + 6.0);
+   end;
+   --  Across chapters: from the last page into the next chapter, and back.
+   declare
+      OPF : constant String :=
+        "<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='id'>"
+        & "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Fixture</dc:title>"
+        & "<dc:identifier id='id'>urn:example:turns</dc:identifier><dc:language>en</dc:language>"
+        & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta></metadata><manifest>"
+        & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
+        & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='t' href='two.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='h' href='three.xhtml' media-type='application/xhtml+xml'/>"
+        & "</manifest><spine><itemref idref='c'/><itemref idref='t'/><itemref idref='h'/></spine></package>";
+      Second : Unbounded_String := To_Unbounded_String ("<html xmlns='http://www.w3.org/1999/xhtml'><body>");
+      Two_Chapters : aliased Session;
+      W : Turn_Watch;
+      Start : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      use type Ada.Calendar.Time;
+   begin
+      for K in 1 .. 30 loop
+         Append (Second, "<p>Line" & K'Image & " of the second.</p>");
+      end loop;
+      Append (Second, "</body></html>");
+      Fixtures.Write ("obj/turns2.epub", Fixtures.Build
+        (Package_XML => OPF, Chapter_XML => To_String (Body_Text),
+         Extra => Fixtures.File ("two.xhtml", To_String (Second)) & Fixtures.File ("three.xhtml", To_String (Second))));
+      Open (Two_Chapters, "obj/turns2.epub", Font, 400, 300);
+      Assert (Two_Chapters.Status = OK, "two chapters");
+      while Two_Chapters.Page < Two_Chapters.Flow.Pages loop
+         Execute (Two_Chapters, Font, Next);
+      end loop;
+      declare
+         Worker : Session;
+      begin
+         Look_Around (Two_Chapters, True);
+         Start_Work (Two_Chapters, Worker);
+         Process (Worker, Font);
+         Collect (Two_Chapters, Worker);
+      end;
+      Assert (Ready (Two_Chapters, True), "the next chapter laid out");
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start);
+      declare
+         Last : constant Positive := Two_Chapters.Page;
+      begin
+         Execute (Two_Chapters, Font, Next);
+         Assert (Natural (Two_Chapters.Doc.Occurrence) = 3 or else Natural (Two_Chapters.Doc.Occurrence) = 2,
+                 "into the next chapter" & Two_Chapters.Doc.Occurrence'Image);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 0.1);
+         Assert (V.Turn_From = Last and then V.Turn_Part = -1 and then V.Turn_Forward, "the last page slides away");
+         Assert (Sliding (V, Two_Chapters), "sliding into the next chapter");
+         declare
+            Covered : Shot;
+         begin
+            Draw (Two_Chapters'Access, V, Font, Frame);
+            for N of V.Access_Tree loop
+               if N.Role = Guikit.Draw.Role_Static_Text
+                 and then Ada.Strings.Fixed.Index (To_String (N.Name), "Line") > 0
+               then
+                  Append (Covered.Texts, N.Name & ASCII.LF);
+               end if;
+            end loop;
+            Assert (Ada.Strings.Fixed.Index (To_String (Covered.Texts), "second") > 0
+                    and then Ada.Strings.Fixed.Index (To_String (Covered.Texts), "chapter") = 0,
+                    "the screen reader finds the new chapter's page alone");
+         end;
+         declare
+            Sliding_Text : constant Natural := Text_Vertices;
+         begin
+            Follow_Turn (W, V, Two_Chapters'Access, True, Start + 1.0);
+            Assert (V.Turn_From = 0, "done");
+            Draw (Two_Chapters'Access, V, Font, Frame);
+            Assert (Sliding_Text > Text_Vertices, "the page turned from drawn as it slides" & Sliding_Text'Image
+                    & Text_Vertices'Image);
+         end;
+         Execute (Two_Chapters, Font, Previous);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 1.1);
+         Assert (Two_Chapters.Page = Last and then V.Turn_From = 1 and then V.Turn_Part = 1
+                 and then not V.Turn_Forward and then Sliding (V, Two_Chapters), "and back");
+         Draw (Two_Chapters'Access, V, Font, Frame);
+         --  A jump to another chapter from within a page is no turn.
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 2.0);
+         Execute (Two_Chapters, Font, Books.Reader.First);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 2.1);
+         Assert (V.Turn_From = 0 or else V.Turn_Part = 0, "a jump");
+         Execute (Two_Chapters, Font, Previous);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 3.0);
+         Assert (V.Turn_From = 0, "nothing before the first page");
+      end;
+      --  A turn worked out in the background, as the window does it, keeps
+      --  the chapter turned from beside the new one too.
+      Open (Two_Chapters, "obj/turns2.epub", Font, 400, 300);
+      Follow_Turn (W, V, null, True, Start + 4.0);
+      while Two_Chapters.Page < Two_Chapters.Flow.Pages loop
+         Execute (Two_Chapters, Font, Next);
+      end loop;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 4.0);
+      declare
+         Worker : Session;
+         Last : constant Positive := Two_Chapters.Page;
+      begin
+         Two_Chapters.Destination := (Two_Chapters.Pub.Spine (Neighbour (Two_Chapters, True)).ID, 0);
+         Two_Chapters.Pending := Turn;
+         Start_Work (Two_Chapters, Worker);
+         Process (Worker, Font);
+         Collect (Two_Chapters, Worker);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 4.1);
+         Assert (Two_Chapters.Page = 1 and then Ready (Two_Chapters, False) and then V.Turn_From = Last
+                 and then V.Turn_Part = -1, "a turn in the background slides too");
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 5.0);
+         Two_Chapters.Destination := (Two_Chapters.Pub.Spine (Neighbour (Two_Chapters, False)).ID, Natural'Last);
+         Two_Chapters.Pending := Turn;
+         Start_Work (Two_Chapters, Worker);
+         Process (Worker, Font);
+         Collect (Two_Chapters, Worker);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 5.1);
+         Assert (Two_Chapters.Page = Last and then Ready (Two_Chapters, True) and then V.Turn_From = 1
+                 and then V.Turn_Part = 1, "and back");
+      end;
+      --  Into a chapter from one not beside it, or laid out at another
+      --  length, is no turn to slide.
+      Execute (Two_Chapters, Font, Next_Chapter);
+      Execute (Two_Chapters, Font, Next_Chapter);
+      declare
+         Worker : Session;
+      begin
+         Look_Around (Two_Chapters, False);
+         Start_Work (Two_Chapters, Worker);
+         Process (Worker, Font);
+         Collect (Two_Chapters, Worker);
+      end;
+      Assert (Natural (Two_Chapters.Doc.Occurrence) = 3 and then Two_Chapters.Page = 1
+              and then Ready (Two_Chapters, False), "the third chapter, the second laid out before it");
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 7.0);
+      W.Chapter := 1;
+      W.Page := Two_Chapters.Behind.Flow.Pages;
+      W.Pages := Two_Chapters.Behind.Flow.Pages;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 7.1);
+      Assert (V.Turn_From = 0, "from a chapter not beside it");
+      W.Chapter := 2;
+      W.Page := Two_Chapters.Behind.Flow.Pages + 1;
+      W.Pages := Two_Chapters.Behind.Flow.Pages + 1;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 7.2);
+      Assert (V.Turn_From = 0, "from the chapter beside it laid out otherwise");
+      W.Chapter := 2;
+      W.Page := Two_Chapters.Behind.Flow.Pages;
+      W.Pages := Two_Chapters.Behind.Flow.Pages;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 7.3);
+      Assert (V.Turn_From = W.Pages and then V.Turn_Part = -1, "but from its last page, it is");
+      Follow_Turn (W, V, null, True, Start + 8.0);
    end;
    --  What does not slide.
    Slide (1, True, 1.0);

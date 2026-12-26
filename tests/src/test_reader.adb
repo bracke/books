@@ -2689,7 +2689,9 @@ begin
       Resize (S, Font, 600, 100);
       Assert (S.Marks.Last_Index = 1 and then S.Aside.Is_Empty and then Length (S.Marks (1).Rendition) = 0,
               "and back");
+      S.Reading_Speed := 300;
       Start_Over (S, Font);
+      Assert (S.Reading_Speed = 0, "starting over forgets the book's speed");
       Resize (S, Font, 1200, 100);
       Annotate (S, "", Gold, Is_Bookmark => True);
       Resize (S, Font, 600, 100);
@@ -3183,6 +3185,10 @@ begin
       Draw (S'Access, V, Font, Batch);
       Assert (Time_Left (V, S) = "1 min left in this chapter    2 min left in the book",
               "at the reader's speed, the chapter's and the book's: " & Time_Left (V, S));
+      S.Reading_Speed := 2_000;
+      Assert (Time_Left (V, S) = "Under a minute left in this chapter    1 min left in the book",
+              "at the book's own speed: " & Time_Left (V, S));
+      S.Reading_Speed := 0;
       Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index (To_String (N.Name), "left in the book") > 0),
               "a screen reader hears it with the page");
       --  Under half a minute's reading is under a minute; nothing left, nothing shown.

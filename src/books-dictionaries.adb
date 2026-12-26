@@ -125,7 +125,8 @@ package body Books.Dictionaries is
          declare
             Step : constant Inflating.Stream_Step_Result := Inflating.Finish_Chunks (Stream, Take'Access);
          begin
-            Fine := Step.Status = Archive.Archives.Errors.Ok and then Step.Stream_Ended and then not Step.Output_Limited;
+            Fine := Step.Status = Archive.Archives.Errors.Ok and then Step.Stream_Ended
+              and then not Step.Output_Limited;
          end;
       end if;
       declare
@@ -228,6 +229,7 @@ package body Books.Dictionaries is
       Item.Body_Path := To_Unbounded_String
         (if Exists (Base & ".dict.dz") then Base & ".dict.dz" elsif Exists (Base & ".dict") then Base & ".dict"
          else "");
+      Item.Synonyms_Path := To_Unbounded_String (if Exists (Base & ".syn") then Base & ".syn" else "");
       return Length (Item.Index_Path) > 0 and then Length (Item.Body_Path) > 0;
    end Describe;
 
@@ -280,6 +282,7 @@ package body Books.Dictionaries is
       end Look_In;
    begin
       Into.Items.Clear;
+      Into.Loaded := 0;
       for F of Folders loop
          Look_In (F, 1);
       end loop;
@@ -320,7 +323,8 @@ package body Books.Dictionaries is
          return;
       end if;
       Item.Index := To_Unbounded_String
-        (if Path (Path'Last - 2 .. Path'Last) = ".gz" then Inflate (Read (Path, 0, Size), Inflating.Auto_Wrapped, Max_Index)
+        (if Path (Path'Last - 2 .. Path'Last) = ".gz"
+         then Inflate (Read (Path, 0, Size), Inflating.Auto_Wrapped, Max_Index)
          else Read (Path, 0, Size));
       declare
          Index : constant String := To_String (Item.Index);
@@ -337,6 +341,25 @@ package body Books.Dictionaries is
          end loop;
          Item.Broken := Item.Starts.Is_Empty;
       end;
+      --  Synonyms: each a word and the number of its entry in the word list.
+      if Length (Item.Synonyms_Path) > 0 and then File_Size (To_String (Item.Synonyms_Path)) <= Max_Index then
+         Item.Synonyms := To_Unbounded_String
+           (Read (To_String (Item.Synonyms_Path), 0, File_Size (To_String (Item.Synonyms_Path))));
+         declare
+            List : constant String := To_String (Item.Synonyms);
+            I : Positive := 1;
+         begin
+            while I <= List'Last loop
+               declare
+                  Zero : constant Natural := Ada.Strings.Fixed.Index (List (I .. List'Last), [ASCII.NUL]);
+               begin
+                  exit when Zero = 0 or else Zero = I or else List'Last - Zero < 4;
+                  Item.Synonym_Starts.Append (I);
+                  I := Zero + 5;
+               end;
+            end loop;
+         end;
+      end if;
       declare
          Dict : constant String := To_String (Item.Body_Path);
          Head : constant String := Read (Dict, 0, Natural'Min (File_Size (Dict), 65_536));
@@ -668,45 +691,52 @@ package body Books.Dictionaries is
       --  Item, loaded.
       procedure In_One (Item : in out Dictionary) is
          Index : constant String := To_String (Item.Index);
+         Synonyms : constant String := To_String (Item.Synonyms);
          Width : constant Positive := (if Item.Wide_Offsets then 8 else 4);
-         function Word_At (N : Positive) return String is
-            Start : constant Positive := Item.Starts (N);
-         begin
-            return Index (Start .. Ada.Strings.Fixed.Index (Index (Start .. Index'Last), [ASCII.NUL]) - 1);
-         end Word_At;
-         --  The entries whose word is Wanted, exactly first, then those that
-         --  differ in ASCII case; at most three.
-         function Find (Wanted : String) return String is
+         function Word_In (List : String; Start : Positive) return String is
+           (List (Start .. Ada.Strings.Fixed.Index (List (Start .. List'Last), [ASCII.NUL]) - 1));
+         function Word_At (N : Positive) return String is (Word_In (Index, Item.Starts (N)));
+         --  The first of Starts whose word in List is not before Wanted.
+         function First_At (List : String; Starts : Natural_Vectors.Vector; Wanted : String) return Positive is
             Low : Positive := 1;
-            High : Natural := Natural (Item.Starts.Length);
-            Exact, Near : Unbounded_String;
-            Shown : Natural := 0;
+            High : Natural := Natural (Starts.Length);
          begin
             while Low <= High loop
                declare
                   Mid : constant Positive := Low + (High - Low) / 2;
-                  Order : constant Integer := Compare (Fold (Word_At (Mid)), Fold (Wanted));
                begin
-                  if Order < 0 then
+                  if Compare (Fold (Word_In (List, Starts (Mid))), Fold (Wanted)) < 0 then
                      Low := Mid + 1;
                   else
                      High := Mid - 1;
                   end if;
                end;
             end loop;
-            for N in Low .. Natural (Item.Starts.Length) loop
+            return Low;
+         end First_At;
+         --  The text of entry N of the word list.
+         function Entry_Of (N : Positive) return String is
+            After : constant Positive := Item.Starts (N) + Word_At (N)'Length + 1;
+            Offset : constant Long_Long_Integer := Big_Endian (Index, After, Width);
+            Size : constant Long_Long_Integer := Big_Endian (Index, After + Width, 4);
+         begin
+            return (if Offset > Long_Long_Integer (Natural'Last) or else Size > Long_Long_Integer (Max_Entry) then ""
+                    else Entry_Text (Entry_Bytes (Item, Natural (Offset), Natural (Size)), To_String (Item.Types)));
+         end Entry_Of;
+         --  The entries whose word is Wanted, exactly first, then those that
+         --  differ in ASCII case; else those the synonyms Wanted give; at
+         --  most three.
+         function Find (Wanted : String) return String is
+            Exact, Near : Unbounded_String;
+            Shown : Natural := 0;
+         begin
+            for N in First_At (Index, Item.Starts, Wanted) .. Natural (Item.Starts.Length) loop
                declare
                   Found : constant String := Word_At (N);
                begin
                   exit when Fold (Found) /= Fold (Wanted) or else Shown = 3;
                   declare
-                     After : constant Positive := Item.Starts (N) + Found'Length + 1;
-                     Offset : constant Long_Long_Integer := Big_Endian (Index, After, Width);
-                     Size : constant Long_Long_Integer := Big_Endian (Index, After + Width, 4);
-                     Text : constant String :=
-                       (if Offset > Long_Long_Integer (Natural'Last) or else Size > Long_Long_Integer (Max_Entry)
-                        then ""
-                        else Entry_Text (Entry_Bytes (Item, Natural (Offset), Natural (Size)), To_String (Item.Types)));
+                     Text : constant String := Entry_Of (N);
                   begin
                      if Text /= "" then
                         Shown := Shown + 1;
@@ -719,6 +749,22 @@ package body Books.Dictionaries is
                   end;
                end;
             end loop;
+            if Shown = 0 then
+               for N in First_At (Synonyms, Item.Synonym_Starts, Wanted) .. Natural (Item.Synonym_Starts.Length) loop
+                  declare
+                     Found : constant String := Word_In (Synonyms, Item.Synonym_Starts (N));
+                     Target : constant Long_Long_Integer :=
+                       Big_Endian (Synonyms, Item.Synonym_Starts (N) + Found'Length + 1, 4);
+                  begin
+                     exit when Fold (Found) /= Fold (Wanted) or else Shown = 3;
+                     if Target < Long_Long_Integer (Item.Starts.Length) and then Entry_Of (Natural (Target) + 1) /= ""
+                     then
+                        Shown := Shown + 1;
+                        Append (Near, Word_At (Natural (Target) + 1) & LF & Entry_Of (Natural (Target) + 1) & LF);
+                     end if;
+                  end;
+               end loop;
+            end if;
             return To_String (Exact & Near);
          end Find;
       begin
@@ -745,7 +791,16 @@ package body Books.Dictionaries is
       end if;
       for Item of On.Items loop
          if not Item.Loaded then
-            Load (Item);
+            --  Word lists past what may be kept are left unread.
+            if Long_Long_Integer (On.Loaded) + Long_Long_Integer (File_Size (To_String (Item.Index_Path)))
+              + Long_Long_Integer (File_Size (To_String (Item.Synonyms_Path))) > Max_Loaded
+            then
+               Item.Loaded := True;
+               Item.Broken := True;
+            else
+               Load (Item);
+               On.Loaded := On.Loaded + Length (Item.Index) + Length (Item.Synonyms) + Length (Item.Whole);
+            end if;
          end if;
          if not Item.Broken then
             In_One (Item);

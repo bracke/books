@@ -79,8 +79,8 @@ one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
 | Text and styles | Ctrl+= or Ctrl+-, P toggles publisher CSS, Ctrl+S saves these defaults, Ctrl+0 reapplies them. The text settings' font, spacing, alignment, hyphenation and theme are kept for every book |
 | Layout | F6 cycles single, spread and continuous. F7 and F8 adjust margin and column width. Hold Shift to decrease |
 | Text settings | Y opens them beside the page: font, size, line spacing, paragraph spacing, alignment, hyphenation, theme and page turns. Up and Down pick one, Left and Right change it, or click the left or right half of a row |
-| Page turns | A turn within a chapter slides for a quarter of a second: the next page in over the last one, or the last page away from over the one before, mirrored for books read right to left. "As the system" leaves it out when the system asks for reduced motion; "Slide" and "At once" choose for it |
-| Look up | Select a word and press K: Books looks it up in the StarDict dictionaries installed and shows the entries over the page. Enter then asks Wiktionary, and Wikipedia when Wiktionary has no entry; Escape, another key or a click closes it |
+| Page turns | A turn slides for a quarter of a second: the next page in over the last one, or the last page away from over the one before, mirrored for books read right to left; into the next chapter and between spreads of fixed pages too. "As the system" leaves it out when the system asks for reduced motion; "Slide" and "At once" choose for it |
+| Look up | Select a word and press K: Books looks it up in the StarDict dictionaries installed, their synonyms too, and shows the entries over the page; Up and Down scroll a long one. Enter then asks Wiktionary, and Wikipedia when Wiktionary has no entry; Escape, another key or a click closes it |
 | Footnotes | Click a note reference to read the note over the page. Enter goes to it, Escape or a click closes it |
 | Theme, focus mode and fullscreen | D cycles the system's, light, sepia, dark and high-contrast themes. F10 and F11 |
 
@@ -95,11 +95,13 @@ once decoded again at up to 2048 pixels, zoomed with the wheel, + and -, moved b
 the arrow keys, fitted again with 0 and closed with Esc or a click. Beside the page number,
 Books shows how long the rest of the chapter takes to read, and the rest of the book once it
 has counted the book's words in the background, at a speed learned from the reader's own page
-turns (250 words a minute until then, kept in settings.toml). The information panel (I) also
-shows reading statistics: time read in the book, today, in the last 7 and 30 days, this year
-and in all, the days read in a row and the books finished, kept in statistics.json. MathML formulas are typeset in
-the text: fractions, scripts, roots, limits, tables and stretched fences, with their tokens'
-text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
+turns (250 words a minute until then, kept in settings.toml), and then each book's own. The information panel (I)
+also shows reading statistics: time read in the book, today, in the last 7 and 30 days, this year
+and in all, the days read in a row and the books finished, the last 30 days as bars and the time
+by month, kept in statistics.json. MathML formulas are typeset in
+the text: fractions, scripts and prescripts, roots, limits, tables, stretched fences, enclosures,
+stacked arithmetic and long division, in their own colours and sizes, broken into lines where
+wider than the page, with their tokens' text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
 book's own fonts included, Korean among them. A screen reader reads each page as a document

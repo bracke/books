@@ -2931,6 +2931,30 @@ package body Books.CSS is
          end if;
          C := Defaults (E, Parent);
          if Options.Publisher and then not E.Is_Text then
+            --  MathML's presentation attributes, below any style sheet.
+            if To_String (E.URI) = "http://www.w3.org/1998/Math/MathML" then
+               declare
+                  Hints : Unbounded_String;
+                  Size : constant String := Ada.Strings.Fixed.Trim (XML.Get (E, "mathsize"), Ada.Strings.Both);
+                  function Safe (Value : String) return Boolean is
+                    (for all Ch of Value => Ch not in ';' | '{' | '}' | '!');
+               begin
+                  if XML.Get (E, "mathcolor") /= "" and then Safe (XML.Get (E, "mathcolor")) then
+                     Append (Hints, "color:" & XML.Get (E, "mathcolor") & ";");
+                  end if;
+                  if XML.Get (E, "mathbackground") /= "" and then Safe (XML.Get (E, "mathbackground")) then
+                     Append (Hints, "background-color:" & XML.Get (E, "mathbackground") & ";");
+                  end if;
+                  if Size /= "" and then Safe (Size) then
+                     Append (Hints, "font-size:"
+                             & (if Size = "small" then "0.8em" elsif Size = "normal" then "1em"
+                                elsif Size = "big" then "1.2em" else Size) & ";");
+                  end if;
+                  if Length (Hints) > 0 then
+                     Select_List (Parse_List (To_String (Hints)), 1, Selected, C);
+                  end if;
+               end;
+            end if;
             for R of Selectors loop
                if R.Part = Whole and then Matches (R.Chain, R.Chain.Last_Index, I) then
                   Select_List (Data (R.Block), R.Specificity, Selected, C);

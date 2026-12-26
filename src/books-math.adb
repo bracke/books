@@ -1,3 +1,5 @@
+with Ada.Numerics;
+with Ada.Numerics.Elementary_Functions; use Ada.Numerics.Elementary_Functions;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -130,6 +132,12 @@ package body Books.Math is
             end;
          elsif Name = "mphantom" then
             return "";
+         elsif Name = "mlongdiv" then
+            return Group (Kid (3)) & Guikit.Utf8.Encode (16#F7#) & Group (Kid (1)) & "=" & Group (Kid (2));
+         elsif Name in "mstack" | "msgroup" then
+            return All_Kids ("; ");
+         elsif Name = "msline" then
+            return "";
          else
             return All_Kids;
          end if;
@@ -235,7 +243,7 @@ package body Books.Math is
       return C;
    end First_Of;
 
-   function Typeset (Doc : Documents.Chapter; Root : Positive) return Box is
+   function Typeset (Doc : Documents.Chapter; Root : Positive; Width : Float := 0.0) return Box is
       Em : constant Float := (if Root <= Doc.Info.Last_Index then Doc.Info (Root).Style.Size else 18.0);
       Axis : constant Float := 0.25;  --  The math axis above the baseline, in em.
 
@@ -370,6 +378,11 @@ package body Books.Math is
                               Large := True;
                            end if;
                            Extent (Shown, Up, Down);
+                           --  A token sized apart from the formula (mathsize) reaches as far as its size.
+                           if Doc.Info (J).Style.Size > 0.0 and then Em > 0.0 then
+                              Up := Up * Doc.Info (J).Style.Size / Em;
+                              Down := Down * Doc.Info (J).Style.Size / Em;
+                           end if;
                            Result.Pieces.Append
                              (Piece'(Codepoint => Shown, Node => J, First => At_Byte,
                                Limit => From + (I - Text'First), X => Result.Width, Rise => 0.0,
@@ -440,7 +453,9 @@ package body Books.Math is
 
       --  Boxes side by side, operators spaced by their form, fences grown
       --  to what is between them.
-      function Row (Kids : Index_List; C : Context; Node : Positive) return Box is
+      --  Infix_First: its first operator spaced as between operands (a
+      --  line of a broken formula, starting with the operator it broke at).
+      function Row (Kids : Index_List; C : Context; Node : Positive; Infix_First : Boolean := False) return Box is
          S : constant Float := Scale_Of (C);
          Parts : array (Kids'Range) of Box;
          Fence : array (Kids'Range) of Boolean := [others => False];
@@ -476,7 +491,7 @@ package body Books.Math is
                        (if XML.Get (E, "form") = "prefix" then Prefix
                         elsif XML.Get (E, "form") = "postfix" then Postfix
                         elsif XML.Get (E, "form") = "infix" then Infix
-                        elsif Kids'Length = 1 then Infix
+                        elsif Kids'Length = 1 or else (Infix_First and then I = Kids'First) then Infix
                         elsif I = Kids'First or else After_Operator then Prefix
                         elsif I = Kids'Last then Postfix
                         else Infix);
@@ -789,7 +804,292 @@ package body Books.Math is
          end;
       end Fenced;
 
+      --  A vertical rule: Height high from Bottom above the baseline.
+      function Post (Node : Positive; X, Bottom, Height, Thickness : Float) return Piece is
+        ((Rule (Node, X, Thickness, Bottom + Height / 2.0, Height)));
+
+      --  A line of dots from (X1, R1) to (X2, R2): diagonal strikes and circles.
+      procedure Dots (Into : in out Box; Node : Positive; X1, R1, X2, R2, T : Float) is
+         Long : constant Float := Float'Max (abs (X2 - X1), abs (R2 - R1));
+         Count : constant Positive := Positive (Float'Max (1.0, Float'Min (400.0, Long / Float'Max (0.5, T * 0.6))));
+      begin
+         for K in 0 .. Count loop
+            declare
+               F : constant Float := Float (K) / Float (Count);
+            begin
+               Into.Pieces.Append (Rule (Node, X1 + (X2 - X1) * F - T / 2.0, T, R1 + (R2 - R1) * F, T));
+            end;
+         end loop;
+      end Dots;
+
+      --  A row of nothing: what an element draws when it is empty.
+      Empty : constant Box := (others => <>);
+
+      --  menclose: its content with lines about it, as notation lists.
+      function Enclose (Node : Positive; Inner : Box; C : Context) return Box is
+         E : constant Float := Em * Scale_Of (C);
+         T : constant Float := Float'Max (1.0, E * 0.06);
+         Given : constant String := Ada.Strings.Fixed.Trim (XML.Get (Doc.Tree (Node), "notation"), Ada.Strings.Both);
+         Notation : constant String := " " & (if Given = "" then "longdiv" else Given) & " ";
+         function Has (Word : String) return Boolean is
+           (Ada.Strings.Fixed.Index (Notation, " " & Word & " ") > 0
+            or else Ada.Strings.Fixed.Index (Notation, ASCII.HT & Word & " ") > 0);
+         Frame : constant Boolean := Has ("box") or else Has ("roundedbox");
+         Circle : constant Boolean := Has ("circle");
+         Left : constant Boolean := Frame or else Has ("left");
+         Right : constant Boolean := Frame or else Has ("right") or else Has ("actuarial") or else Has ("madruwb");
+         Top : constant Boolean := Frame or else Has ("top") or else Has ("actuarial") or else Has ("longdiv");
+         Bottom : constant Boolean := Frame or else Has ("bottom") or else Has ("madruwb")
+           or else Has ("phasorangle");
+         Bracket : Box := (if Has ("longdiv") then Drawn (Character'Pos (')'), Node, Scale_Of (C)) else Empty);
+         Pad : constant Float := (if Circle then 0.3 * E else 0.15 * E);
+         Lead : constant Float := (if Has ("longdiv") then 0.0 else Pad) + (if Has ("phasorangle") then 0.6 * E
+                                                                            else 0.0);
+         Up : constant Float := Inner.Height + Pad;
+         Down : constant Float := Inner.Depth + Pad;
+         Result : Box;
+      begin
+         if Has ("radical") then
+            return Radical (Node, Inner, 0, C);
+         end if;
+         if Has ("longdiv") then
+            Stretch (Bracket, Up, Down, Scale_Of (C));
+            Place (Result, Bracket, 0.0, 0.0);
+         end if;
+         declare
+            X0 : constant Float := Bracket.Width;
+            Width : constant Float := Lead + Inner.Width + Pad;
+            X1 : constant Float := X0 + Width;
+         begin
+            Place (Result, Inner, X0 + Lead, 0.0);
+            if Top then
+               Result.Pieces.Append (Rule (Node, X0, Width, Up, T));
+            end if;
+            if Bottom then
+               Result.Pieces.Append (Rule (Node, X0, Width, -Down, T));
+            end if;
+            if Left then
+               Result.Pieces.Append (Post (Node, X0 - T / 2.0, -Down - T / 2.0, Up + Down + T, T));
+            end if;
+            if Right then
+               Result.Pieces.Append (Post (Node, X1 - T / 2.0, -Down - T / 2.0, Up + Down + T, T));
+            end if;
+            if Has ("horizontalstrike") then
+               Result.Pieces.Append (Rule (Node, X0, Width, Axis * E, T));
+            end if;
+            if Has ("verticalstrike") then
+               Result.Pieces.Append (Post (Node, X0 + Width / 2.0 - T / 2.0, -Down, Up + Down, T));
+            end if;
+            if Has ("updiagonalstrike") or else Has ("updiagonalarrow") then
+               Dots (Result, Node, X0, -Down, X1, Up, T);
+            end if;
+            if Has ("downdiagonalstrike") then
+               Dots (Result, Node, X0, Up, X1, -Down, T);
+            end if;
+            if Has ("phasorangle") then
+               Dots (Result, Node, X0, -Down, X0 + 0.6 * E, Up, T);
+            end if;
+            if Circle then
+               declare
+                  CX : constant Float := X0 + Width / 2.0;
+                  CR : constant Float := (Up - Down) / 2.0;
+                  RX : constant Float := Width / 2.0;
+                  RY : constant Float := (Up + Down) / 2.0;
+                  Steps : constant := 96;
+                  function X_At (K : Natural) return Float is
+                    (CX + RX * Cos (Float (K) * 2.0 * Ada.Numerics.Pi / Float (Steps)));
+                  function R_At (K : Natural) return Float is
+                    (CR + RY * Sin (Float (K) * 2.0 * Ada.Numerics.Pi / Float (Steps)));
+               begin
+                  for K in 0 .. Steps - 1 loop
+                     Dots (Result, Node, X_At (K), R_At (K), X_At (K + 1), R_At (K + 1), T);
+                  end loop;
+               end;
+            end if;
+            Result.Width := X1 + (if Right or else Circle then T else 0.0);
+            Result.Height := Float'Max (Bracket.Height, Up + (if Top or else Circle then T else 0.0));
+            Result.Depth := Float'Max (Bracket.Depth, Down + (if Bottom or else Circle then T else 0.0));
+         end;
+         return Result;
+      end Enclose;
+
       Depth_Left : Natural := 64;  --  How deep elements nest before the rest is a row of nothing.
+
+      --  The rows of an mstack or of an mlongdiv after its divisor and
+      --  result, right aligned, the first on the baseline and the rest under
+      --  it: msline a line across, mscarries smaller over the row after it,
+      --  msgroup its rows.
+      function Stack (Rows : Index_List; C : Context) return Box is
+         E : constant Float := Em * Scale_Of (C);
+         T : constant Float := Float'Max (1.0, E * 0.06);
+         Gap : constant Float := 0.12 * E;
+         type Line_Kind is (Text_Line, Rule_Line, Carry_Line);
+         type Line is record
+            Kind : Line_Kind := Text_Line;
+            Set : Box;
+            Node : Positive := 1;
+         end record;
+         package Line_Vectors is new Ada.Containers.Vectors (Positive, Line);
+         Lines : Line_Vectors.Vector;
+         procedure Gather (List : Index_List) is
+         begin
+            for N of List loop
+               exit when Natural (Lines.Length) >= 200;
+               if Named (Doc, N, "msgroup") then
+                  Gather (Children (Doc, N));
+               elsif Named (Doc, N, "msline") then
+                  Lines.Append (Line'(Rule_Line, Empty, N));
+               elsif Named (Doc, N, "mscarries") then
+                  Lines.Append (Line'(Carry_Line, Row (Children (Doc, N), Script (C), N), N));
+               elsif Named (Doc, N, "msrow") then
+                  Lines.Append (Line'(Text_Line, Row (Children (Doc, N), C, N), N));
+               else
+                  Lines.Append (Line'(Text_Line, Lay (N, C), N));
+               end if;
+            end loop;
+         end Gather;
+         Width : Float := 0.0;
+         Result : Box;
+         Baseline : Float := 0.0;
+         Started : Boolean := False;
+         Last_Depth : Float := 0.0;
+      begin
+         Gather (Rows);
+         for L of Lines loop
+            Width := Float'Max (Width, L.Set.Width);
+         end loop;
+         for L of Lines loop
+            case L.Kind is
+               when Rule_Line =>
+                  Baseline := (if Started then Baseline - Last_Depth - Gap else Baseline + Gap);
+                  Result.Pieces.Append (Rule (L.Node, 0.0, Width, Baseline - T / 2.0, T));
+                  Result.Depth := Float'Max (Result.Depth, -Baseline + T);
+                  Result.Height := Float'Max (Result.Height, Baseline + T);
+                  Last_Depth := T;
+                  Started := True;
+               when Text_Line | Carry_Line =>
+                  if Started then
+                     Baseline := Baseline - Last_Depth - Gap - L.Set.Height;
+                  end if;
+                  Place (Result, L.Set, Width - L.Set.Width, Baseline);
+                  Result.Height := Float'Max (Result.Height, Baseline + L.Set.Height);
+                  Result.Depth := Float'Max (Result.Depth, L.Set.Depth - Baseline);
+                  Last_Depth := L.Set.Depth;
+                  Started := True;
+            end case;
+         end loop;
+         Result.Width := Width;
+         return Result;
+      end Stack;
+
+      --  A long division: the divisor, a bracket and the dividend under a
+      --  line with the result over it, the steps under the dividend.
+      function Long_Division (Node : Positive; C : Context) return Box is
+         Kids : constant Index_List := Children (Doc, Node);
+         E : constant Float := Em * Scale_Of (C);
+         T : constant Float := Float'Max (1.0, E * 0.06);
+         Divisor : constant Box := (if Kids'Length >= 1 then Lay (Kids (Kids'First), C) else Empty);
+         Quotient : constant Box := (if Kids'Length >= 2 then Lay (Kids (Kids'First + 1), C) else Empty);
+         Steps : constant Box := (if Kids'Length >= 3 then Stack (Kids (Kids'First + 2 .. Kids'Last), C) else Empty);
+         First_Up : constant Float := Float'Max (0.73 * E, 0.0);
+         Bracket : Box := Drawn (Character'Pos (')'), Node, Scale_Of (C));
+         Over : constant Float := First_Up + 0.15 * E;
+         Result : Box;
+      begin
+         Stretch (Bracket, Over, 0.25 * E, Scale_Of (C));
+         Place (Result, Divisor, 0.0, 0.0);
+         declare
+            X0 : constant Float := Divisor.Width + 0.1 * E;
+            Body_X : constant Float := X0 + Bracket.Width + 0.1 * E;
+            Width : constant Float := Float'Max (Steps.Width, Quotient.Width) + 0.1 * E;
+            Quotient_Rise : constant Float := Over + T + 0.15 * E + Quotient.Depth;
+         begin
+            Place (Result, Bracket, X0, 0.0);
+            Place (Result, Steps, Body_X + Width - Steps.Width - 0.1 * E, 0.0);
+            Place (Result, Quotient, Body_X + Width - Quotient.Width - 0.1 * E, Quotient_Rise);
+            Result.Pieces.Append (Rule (Node, X0 + Bracket.Width * 0.5, Body_X - X0 - Bracket.Width * 0.5 + Width,
+                                        Over + T / 2.0, T));
+            Result.Width := Body_X + Width;
+            Result.Height := Float'Max (Quotient_Rise + Quotient.Height, Bracket.Height);
+            Result.Depth := Float'Max (Float'Max (Steps.Depth, Divisor.Depth), Bracket.Depth);
+         end;
+         return Result;
+      end Long_Division;
+
+      --  mmultiscripts: pairs of a subscript and a superscript after the
+      --  base and, after mprescripts, before it; none for an empty place.
+      function Multiscripts (Node : Positive; C : Context) return Box is
+         Kids : constant Index_List := Children (Doc, Node);
+         E : constant Float := Em * Scale_Of (C);
+         Kern : constant Float := 0.05 * E;
+         Base : constant Box := (if Kids'Length >= 1 then Lay (Kids (Kids'First), C) else Empty);
+         Split : Natural := 0;
+         function Script_At (I : Natural) return Box is
+           (if I = 0 or else I > Kids'Last or else Named (Doc, Kids (I), "none") or else Named (Doc, Kids (I),
+                                                                                                 "mprescripts")
+            then Empty else Lay (Kids (I), Script (C)));
+         U : Float := Float'Max (0.38 * E, Base.Height - 0.3 * E);
+         D : Float := Float'Max (0.2 * E, Base.Depth + 0.05 * E);
+         Result : Box;
+         X : Float := 0.0;
+         --  Place the pairs from From to To on the side Before the base.
+         procedure Pairs (From, To : Natural; Before : Boolean) is
+            I : Natural := From;
+         begin
+            while I + 1 <= To loop
+               declare
+                  Lower : constant Box := Script_At (I);
+                  Upper : constant Box := Script_At (I + 1);
+                  Wide : constant Float := Float'Max (Lower.Width, Upper.Width);
+               begin
+                  if Before then
+                     Place (Result, Upper, X + Wide - Upper.Width, U);
+                     Place (Result, Lower, X + Wide - Lower.Width, -D);
+                  else
+                     Place (Result, Upper, X + Kern, U);
+                     Place (Result, Lower, X, -D);
+                  end if;
+                  Result.Height := Float'Max (Result.Height, U + Upper.Height);
+                  Result.Depth := Float'Max (Result.Depth, D + Lower.Depth);
+                  X := X + Wide + Kern;
+               end;
+               I := I + 2;
+            end loop;
+         end Pairs;
+      begin
+         for I in Kids'First + 1 .. Kids'Last loop
+            if Named (Doc, Kids (I), "mprescripts") then
+               Split := I;
+               exit;
+            end if;
+         end loop;
+         --  As high and deep as the tallest scripts need.
+         for I in Kids'First + 1 .. Kids'Last loop
+            if I /= Split then
+               declare
+                  Part : constant Box := Script_At (I);
+                  Upper : constant Boolean := (I - Kids'First - (if Split /= 0 and then I > Split then 1 else 0))
+                    mod 2 = 0;
+               begin
+                  if Upper then
+                     U := Float'Max (U, Part.Depth + 0.25 * E);
+                  else
+                     D := Float'Max (D, Part.Height - 0.4 * E);
+                  end if;
+               end;
+            end if;
+         end loop;
+         Result.Height := Base.Height;
+         Result.Depth := Base.Depth;
+         if Split /= 0 then
+            Pairs (Split + 1, Kids'Last, True);
+         end if;
+         Place (Result, Base, X, 0.0);
+         X := X + Base.Width;
+         Pairs (Kids'First + 1, (if Split /= 0 then Split - 1 else Kids'Last), False);
+         Result.Width := X + 0.04 * E;
+         return Result;
+      end Multiscripts;
 
       function Lay (Node : Positive; C : Context) return Box is
          Name : constant String := Name_Of (Doc, Node);
@@ -816,10 +1116,23 @@ package body Books.Math is
                                (if Name = "msup" then 0 else Kid (2)),
                                (if Name = "msup" then Kid (2) elsif Name = "msubsup" then Kid (3) else 0), C);
          elsif Name = "mmultiscripts" then
-            --  Its first scripts after the base; the others, and those before it, as a row.
-            Result := Scripts ((if Kid (1) = 0 then (others => <>) else Lay (Kid (1), C)),
-                               (if Kid (2) /= 0 and then not Named (Doc, Kid (2), "none") then Kid (2) else 0),
-                               (if Kid (3) /= 0 and then not Named (Doc, Kid (3), "none") then Kid (3) else 0), C);
+            Result := Multiscripts (Node, C);
+         elsif Name = "menclose" then
+            Result := Enclose (Node, Row (Kids, C, Node), C);
+         elsif Name = "mstack" then
+            Result := Stack (Kids, C);
+            --  Centred on the axis, as a table is.
+            declare
+               Shift : constant Float := Axis * Em * Scale_Of (C) - (Result.Height - Result.Depth) / 2.0;
+            begin
+               for P of Result.Pieces loop
+                  P.Rise := P.Rise + Shift;
+               end loop;
+               Result.Height := Result.Height + Shift;
+               Result.Depth := Result.Depth - Shift;
+            end;
+         elsif Name = "mlongdiv" then
+            Result := Long_Division (Node, C);
          elsif Name in "munder" | "mover" | "munderover" then
             Result := Limits (Node, (if Name = "mover" then 0 else Kid (2)),
                               (if Name = "munder" then 0 elsif Name = "mover" then Kid (2) else Kid (3)), C);
@@ -871,7 +1184,83 @@ package body Books.Math is
         (Level => 0,
          Display => XML.Get (Doc.Tree (Root), "display") = "block"
            or else (Root <= Doc.Info.Last_Index and then Doc.Info (Root).Style.Display = Styles.Block_Box));
+      --  Broken into lines no wider than Width where it can be.
+      function Broken (Whole : Box) return Box is
+         Node : Positive := Root;
+      begin
+         loop
+            declare
+               Kids : constant Index_List := Children (Doc, Node);
+            begin
+               exit when Kids'Length /= 1 or else not Named (Doc, Kids (Kids'First), "mrow");
+               Node := Kids (Kids'First);
+            end;
+         end loop;
+         declare
+            Kids : constant Index_List := Children (Doc, Node);
+            Indent : constant Float := 2.0 * Em;
+            Gap : constant Float := 0.4 * Em;
+            Result : Box;
+            A : Positive := Kids'First;
+            Baseline : Float := 0.0;
+            Last_Depth : Float := 0.0;
+            function Breaks_Before (I : Positive) return Boolean is
+               Left, Right : Natural;
+            begin
+               if I = Kids'First or else not Named (Doc, Kids (I), "mo") then
+                  return False;
+               end if;
+               Spacing (First_Of (Token_Text (Doc, Kids (I))), Infix, Left, Right);
+               return Left > 0 and then XML.Get (Doc.Tree (Kids (I)), "linebreak") /= "nobreak";
+            end Breaks_Before;
+         begin
+            if Kids'Length < 2 or else not (for some I in Kids'Range => Breaks_Before (I)) then
+               return Whole;
+            end if;
+            while A <= Kids'Last loop
+               declare
+                  Room : constant Float := Width - (if A = Kids'First then 0.0 else Indent);
+                  B : Positive := Kids'Last;  --  The line's last element.
+                  First_Break : Natural := 0;
+               begin
+                  --  The last break that fits, else the first there is.
+                  for P in A + 1 .. Kids'Last loop
+                     if Breaks_Before (P) then
+                        if First_Break = 0 then
+                           First_Break := P;
+                        end if;
+                        exit when Row (Kids (A .. P - 1), Top, Node, A /= Kids'First).Width > Room;
+                        B := P - 1;
+                     end if;
+                  end loop;
+                  if Row (Kids (A .. Kids'Last), Top, Node, A /= Kids'First).Width <= Room then
+                     B := Kids'Last;
+                  elsif B = Kids'Last and then First_Break /= 0 then
+                     B := First_Break - 1;
+                  end if;
+                  declare
+                     Line : constant Box := Row (Kids (A .. B), Top, Node, A /= Kids'First);
+                  begin
+                     if A /= Kids'First then
+                        Baseline := Baseline - Last_Depth - Gap - Line.Height;
+                     end if;
+                     Place (Result, Line, (if A = Kids'First then 0.0 else Indent), Baseline);
+                     Result.Width := Float'Max (Result.Width, Line.Width + (if A = Kids'First then 0.0 else Indent));
+                     Result.Height := Float'Max (Result.Height, Baseline + Line.Height);
+                     Result.Depth := Float'Max (Result.Depth, Line.Depth - Baseline);
+                     Last_Depth := Line.Depth;
+                  end;
+                  A := B + 1;
+               end;
+            end loop;
+            return Result;
+         end;
+      end Broken;
+      Whole : constant Box := Lay (Root, Top);
    begin
-      return Lay (Root, Top);
+      if Width <= 0.0 or else Whole.Width <= Width then
+         return Whole;
+      end if;
+      return Broken (Whole);
    end Typeset;
 end Books.Math;

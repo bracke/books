@@ -44,6 +44,10 @@ package Books.Rendering is
       Note_Page : Natural := 0;
       --  A word looked up, shown over the page while its Status is not Idle.
       Lookup : Lookups.Answer;
+      --  How many lines of the note or lookup box are scrolled away, and
+      --  whether more follow below what the box shows (set by Draw).
+      Box_Scroll : Natural := 0;
+      Box_More : Boolean := False;
       --  The picture viewer (Viewing): Zoom times the size that fits the
       --  window, and how far the picture's middle is moved from the
       --  window's, in pixels; Live_X and Live_Y, a drag under way, added.
@@ -79,6 +83,12 @@ package Books.Rendering is
       --  chapter (0 for none), Turn_Forward whether to a later page, and
       --  Turn_Progress from 0.0 at the turn to 1.0 when done.
       Turn_From : Natural := 0;
+      --  Where the page turned from is: this chapter (0), the one before
+      --  (-1, a turn forward into this one) or the one after (1).
+      Turn_Part : Integer range -1 .. 1 := 0;
+      --  Between spreads of fixed pages: Turn_From is then the chapter of
+      --  the spread turned from, its pages kept in the session.
+      Turn_Spread : Boolean := False;
       Turn_Forward : Boolean := True;
       Turn_Progress : Float range 0.0 .. 1.0 := 1.0;
       Notes, Export_MD, Save_Failed : Boolean := False;
@@ -142,6 +152,12 @@ package Books.Rendering is
    --  counted, at the reader's speed; "" where the chapter has no text left
    --  to read. Wants Reader.Update_Pace first.
    function Time_Left (V : View; S : Reader.Session) return String;
+   --  The hint under a note or lookup box: an ellipsis where More of it did
+   --  not fit, arrows where it scrolls (More, or Scrolled already), Hint.
+   function Box_Hint (More, Scrolled : Boolean; Hint : String) return String is
+     ((if More then Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#) & "   " else "")
+      & (if More or else Scrolled then Character'Val (16#E2#) & Character'Val (16#86#) & Character'Val (16#91#)
+         & Character'Val (16#E2#) & Character'Val (16#86#) & Character'Val (16#93#) & "   " else "") & Hint);
    --  The viewer's zoom: from 1 (the picture fits the window) to Max_Zoom.
    Max_Zoom : constant := 16.0;
    --  Where the viewer draws the picture, and the rectangle it is shown in.

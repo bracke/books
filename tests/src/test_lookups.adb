@@ -154,7 +154,8 @@ begin
    Assert (Word_Of ([1 .. 150 => 'a']) = [1 .. 100 => 'a'], "cut at 100 bytes");
    Assert (Word_Of ([1 .. 99 => 'a'] & Ueber) = [1 .. 99 => 'a'], "cut at a whole character");
    Assert (Compare ("Haus", "haus") < 0 and then Compare ("apple", "Banana") < 0 and then Compare ("b", "B") > 0
-           and then Compare ("ab", "a") > 0 and then Compare ("B", "a") > 0 and then Compare ("a", "a") = 0 and then Compare ("z", Ueber) < 0,
+           and then Compare ("ab", "a") > 0 and then Compare ("B", "a") > 0 and then Compare ("a", "a") = 0
+           and then Compare ("z", Ueber) < 0,
            "order");
 
    --  Three dictionaries and three that are not.
@@ -172,6 +173,13 @@ begin
       Put (Root & "/a_plain/plain.idx", To_String (Index));
       Put (Root & "/a_plain/plain.dict", To_String (Dict));
       Put (Root & "/a_plain/plain.txt", Ifo ("Copy", ""));
+      --  Synonyms: dwelling and home stand for haus, the third word; one
+      --  points past the list.
+      --  zz8 the number just past the last word, then haus; after an empty word the
+      --  list is broken, the rest unread.
+      Put (Root & "/a_plain/plain.syn", "dwelling" & NUL & BE (2, 4) & "home" & NUL & BE (2, 4) & "zz8" & NUL
+           & BE (9, 4) & "zz8" & NUL & BE (2, 4) & "zz9" & NUL & BE (99, 4) & NUL & BE (2, 4) & "zzz" & NUL
+           & BE (2, 4));
       --  Dictzip, fields with their own types, 64-bit offsets; the entry
       --  crosses chunks, the second chunk ends without a final block.
       declare
@@ -245,9 +253,24 @@ begin
            & LF & "3", "other cases, at most three: " & Look_Up (Shelf, "zEbRa"));
    Assert (Look_Up (Shelf, Ueber_Capital & U (16#C3#) & U (16#84#)) = "Plain" & LF & "over A",
            "only the first letter in lower case");
+   Assert (Look_Up (Shelf, "Dwelling") = "Plain" & LF & "haus" & LF & "house",
+           "a synonym: " & Look_Up (Shelf, "Dwelling"));
+   Assert (Look_Up (Shelf, "zz9") = "", "a synonym of nothing");
+   Assert (Look_Up (Shelf, "zz8") = "Plain" & LF & "haus" & LF & "house", "one past the list skipped: "
+           & Look_Up (Shelf, "zz8"));
+   Assert (Look_Up (Shelf, "zzz") = "", "a synonym after an empty word");
    Assert (Look_Up (Shelf, "none") = "" and then Look_Up (Shelf, "") = "", "nothing");
    Assert (Look_Up (Shelf, "a") = "" and then Look_Up (Shelf, "zz") = "", "beyond the ends");
    Assert (Default_Folders.First_Element = Books.Dictionaries.Folder and then Folder /= "", "where to look");
+   --  Word lists past what may be kept are left unread; a new scan starts
+   --  counting again.
+   Max_Loaded := Long_Long_Integer (Ada.Directories.Size (Root & "/a_plain/plain.idx"))
+     + Long_Long_Integer (Ada.Directories.Size (Root & "/a_plain/plain.syn"));
+   Scan (Shelf, Folders);
+   Assert (Look_Up (Shelf, "apple") = "Plain" & LF & "A fruit.", "the first alone: " & Look_Up (Shelf, "apple"));
+   Scan (Shelf, Folders);
+   Assert (Look_Up (Shelf, "apple") = "Plain" & LF & "A fruit.", "scanned again: " & Look_Up (Shelf, "apple"));
+   Max_Loaded := Default_Loaded;
    Scan (Shelf, Folder_Lists.Empty_Vector);
    Assert (Count (Shelf) = 0, "forgotten");
 
@@ -413,8 +436,25 @@ begin
       Assert (Has ("Haus" & LF), "from the web");
       V.Lookup.Word := Null_Unbounded_String;
       V.Lookup.Status := Books.Lookups.Missing_Local;
-      V.Lookup.Text := To_Unbounded_String ([1 .. 3_000 => 'x'] & " " & [1 .. 3_000 => 'y']);
-      Assert (Has ("xxxx"), "a long text, cut");
+      V.Lookup.Text := Null_Unbounded_String;
+      for I in 1 .. 600 loop
+         Append (V.Lookup.Text, "xxxx ");
+      end loop;
+      Assert (Has ("xxxx") and then V.Box_More, "a long text, cut");
+      V.Box_Scroll := 10_000;
+      Assert (Has ("xxxx") and then not V.Box_More, "scrolled to its end");
+      V.Box_Scroll := 0;
+      V.Lookup.Text := To_Unbounded_String ("short");
+      Assert (Has ("short") and then not V.Box_More, "all of it shown");
+      declare
+         Arrows : constant String := Character'Val (16#E2#) & Character'Val (16#86#) & Character'Val (16#91#)
+           & Character'Val (16#E2#) & Character'Val (16#86#) & Character'Val (16#93#) & "   ";
+         Ellipsis : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#)
+           & "   ";
+      begin
+         Assert (Box_Hint (False, False, "h") = "h" and then Box_Hint (True, False, "h") = Ellipsis & Arrows & "h"
+                 and then Box_Hint (False, True, "h") = Arrows & "h", "the hint: more, and arrows where it scrolls");
+      end;
       V.Lookup.Status := Books.Lookups.Idle;
       Assert (not Has ("xxxx"), "closed");
    end;

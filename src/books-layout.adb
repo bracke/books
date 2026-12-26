@@ -2772,7 +2772,8 @@ package body Books.Layout is
                         J := J + 1;
                      end loop;
                      if not Formulas.Contains (F) then
-                        Formulas.Insert (F, Set_Formula (Doc, F));
+                        Formulas.Insert (F, Set_Formula (Doc, F, Float'Max (1.0, W - Item.Margin.Left
+                          - Item.Margin.Right - Item.Padding.Left - Item.Padding.Right)));
                      end if;
                      P := (P with delta Limit => Points (J).Limit, Allowed => Points (J).Allowed,
                                         Advance => Formulas (F).Width, Glyph_Index => 0, Tail => 0,

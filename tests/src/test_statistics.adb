@@ -192,6 +192,29 @@ begin
               and then Shown ("Today: 2 h 5 min") and then Shown ("Last 7 days: 2 h 15 min")
               and then Shown ("In all: 2 h 15 min") and then Shown ("2 days in a row")
               and then Shown ("1 book finished this year, 1 in all"), "statistics shown");
+      --  The last 30 days and the months, given room.
+      V.Height := 1400;
+      Draw (S'Access, V, Font, Frame);
+      Assert (Shown ("The last 30 days")
+              and then Shown ("2 days read, the most 2 h 5 min on " & Image (Today)) and then Shown ("By month"),
+              "the history");
+      Assert ((if Image (Today - 1) (1 .. 7) = Image (Today) (1 .. 7)
+               then Shown (Image (Today) (1 .. 7) & ": 2 h 15 min")
+               else Shown (Image (Today) (1 .. 7) & ": 2 h 5 min")
+                 and then Shown (Image (Today - 1) (1 .. 7) & ": 10 min")), "by month");
+      declare
+         Old : constant Log := V.Stats;
+      begin
+         V.Stats := (others => <>);
+         Add (V.Stats, A, Today - 40, 600);
+         Draw (S'Access, V, Font, Frame);
+         Assert (Shown ("Nothing read in the last 30 days.") and then Shown ("By month"), "an older month only");
+         V.Stats := (others => <>);
+         Draw (S'Access, V, Font, Frame);
+         Assert (not Shown ("By month"), "no months");
+         V.Stats := Old;
+      end;
+      V.Height := 900;
       V.Stats := (others => <>);
       Add (V.Stats, A, Today, 30);
       Books.Localization.Select_Language (Books.Localization.German);

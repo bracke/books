@@ -53,7 +53,11 @@ procedure Test_Storage is
       Changed : constant String := Ada.Strings.Fixed.Replace_Slice (Data, I, I + From'Length - 1, Into);
    begin
       Assert (Write (Save_File, Changed, True), "inject malformed value");
-      Assert (Load (Store, Other, Font) = Invalid and then not Other.Writable, "reject " & From);
+      declare
+         Got : constant Outcome := Load (Store, Other, Font);
+      begin
+         Assert (Got = Invalid and then not Other.Writable, "reject " & From & " " & Got'Image & Other.Writable'Image);
+      end;
    end Reject;
 begin
    Assert (Acquire (Store, Root), "lock");
@@ -153,6 +157,7 @@ begin
    Fixtures.Write (Copy, Fixtures.Build);
    Open (S, File, Font, 150, 45);
    Assert (Load (Store, S, Font) = Absent, "fresh");
+   S.Reading_Speed := 321;
    Path := To_Unbounded_String (Folder (Store) & Key (S.Pub.ID) & ".json");
    Annotate (S, "", Gold);
    Assert (S.Notice = No_Selection, "empty selection");
@@ -179,6 +184,7 @@ begin
    end;
    Assert (Save (Store, S) = Saved and then Save (Store, S) = Saved, "atomic save");
    Initial := Read (Save_File);
+   Assert (Index (Initial, """reading_speed"":321") > 0, "the book's speed is saved");
    Open (Other, Copy, Font, 150, 45);
    Reject ("""schema"":1", """schema"":0");
    Reject ("""size"":20", """size"":false");
@@ -217,7 +223,18 @@ begin
    end;
    Assert (Write (Save_File, To_String (Initial), True), "restore clean state");
    Assert (Load (Store, Other, Font) = Saved and then Other.Page = S.Page and then Other.Options.Base_Size = 20
-           and then Other.Marks = S.Marks, "copy same bytes");
+           and then Other.Marks = S.Marks and then Other.Reading_Speed = 321, "copy same bytes");
+   declare
+      Changed : constant String := To_String (Initial);
+      At_Speed : constant Natural := Index (Initial, """reading_speed"":321");
+   begin
+      --  A speed out of range is not this book's.
+      Assert (Write (Save_File, Changed (Changed'First .. At_Speed + 15) & "9"
+                     & Changed (At_Speed + 19 .. Changed'Last),
+                     True), "a speed out of range");
+      Assert (Load (Store, Other, Font) = Saved and then Other.Reading_Speed = 0, "speed out of range ignored");
+      Assert (Write (Save_File, To_String (Initial), True), "restore clean state again");
+   end;
    Other.Marks (2).Limit.Suffix := To_Unbounded_String ("lost");
    Resolve_Marks (Other);
    Assert (not Other.Marks (2).Resolved, "unresolved limit suppresses entire highlight");

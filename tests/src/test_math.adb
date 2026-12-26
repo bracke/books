@@ -287,4 +287,205 @@ begin
    Assert (Find (Character'Pos ('1'), Element ("h")).X > Find (Character'Pos ('a'), Element ("h")).X,
            "a formula reads left to right in a right-to-left line");
    Assert (Find (Character'Pos ('b'), Element ("l")).X > Find (Character'Pos ('a'), Element ("l")).X, "first line");
+   --  menclose: lines about its content as its notations say, a bracket and
+   --  a line over it (a long division) unless they say otherwise.
+   Read ("<p><math" & M & " id='en'><menclose notation='box horizontalstrike'><mi>q</mi></menclose></math> "
+         & "<math" & M & " id='ci'><menclose notation='circle updiagonalstrike'><mi>w</mi></menclose></math> "
+         & "<math" & M & " id='dv'><menclose><mn>5</mn></menclose></math> "
+         & "<math" & M & " id='rd'><menclose notation='radical'><mi>z</mi></menclose></math> "
+         & "<math" & M & " id='ud'><menclose notation='updiagonalstrike'><mi>v</mi></menclose></math></p>");
+   declare
+      Q : constant Books.Layout.Glyph := Find (Character'Pos ('q'), Element ("en"));
+      W : constant Books.Layout.Glyph := Find (Character'Pos ('w'), Element ("ci"));
+      Five : constant Books.Layout.Glyph := Find (Character'Pos ('5'), Element ("dv"));
+      Left, Right, Above, Below, Across : Boolean := False;
+      Dots : Natural := 0;
+   begin
+      for G of S.Flow.Items loop
+         if G.Codepoint = Books.Math.Bar and then S.Doc.Info (G.Node).Formula = Element ("en") then
+            Left := Left or else (G.X + G.Advance <= Q.X and then G.Scale > 5.0);
+            Right := Right or else (G.X >= Q.X + Q.Advance and then G.Scale > 5.0);
+            Above := Above or else (G.Rise > 8.0 and then G.Advance > Q.Advance);
+            Below := Below or else (G.Rise < -2.0 and then G.Advance > Q.Advance);
+            Across := Across or else (G.Rise > 0.0 and then G.Rise < 8.0 and then G.Advance > Q.Advance);
+         elsif G.Codepoint = Books.Math.Bar and then S.Doc.Info (G.Node).Formula = Element ("ci") then
+            Dots := Dots + 1;
+         end if;
+      end loop;
+      Assert (Left and then Right and then Above and then Below and then Across, "a box, struck through");
+      Assert (Dots > 96 and then W.First < W.Limit, "a circle and a diagonal of dots");
+      Assert (Find (Character'Pos (')'), Element ("dv")).X < Five.X
+              and then Find (Character'Pos (')'), Element ("dv")).First
+                       = Find (Character'Pos (')'), Element ("dv")).Limit, "a long division's bracket");
+      Assert (Find (16#221A#, Element ("rd")).X < Find (Character'Pos ('z'), Element ("rd")).X, "radical");
+      declare
+         First, Last : Books.Layout.Glyph := Find (Books.Math.Bar, Element ("ud"));
+         Count : Natural := 0;
+      begin
+         for G of S.Flow.Items loop
+            if G.Codepoint = Books.Math.Bar and then S.Doc.Info (G.Node).Formula = Element ("ud") then
+               Count := Count + 1;
+               Last := G;
+            end if;
+         end loop;
+         First := Find (Books.Math.Bar, Element ("ud"));
+         Assert (Count > 5 and then Last.X > First.X and then Last.Rise > First.Rise, "a strike up and across");
+      end;
+   end;
+   --  mstack: rows right aligned, under each other; msline a line between.
+   Read ("<p><math" & M & " id='st'><mstack><msgroup><mn>123</mn><msrow><mo>+</mo><mn>45</mn></msrow></msgroup>"
+         & "<msline/>"
+         & "<mn>168</mn></mstack></math></p>"
+         & "<p><math" & M & " id='ld'><mlongdiv><mn>7</mn><mn>9</mn><mn>63</mn></mlongdiv></math></p>"
+         & "<p><math" & M & " id='mu'><mmultiscripts><mi>F</mi><mi>a</mi><mi>b</mi><mprescripts/><mi>c</mi>"
+         & "<mi>d</mi></mmultiscripts></math></p>");
+   declare
+      F : constant Positive := Element ("st");
+      Three : constant Books.Layout.Glyph := Find (Character'Pos ('3'), F);
+      Five : constant Books.Layout.Glyph := Find (Character'Pos ('5'), F);
+      Eight : constant Books.Layout.Glyph := Find (Character'Pos ('8'), F);
+      Plus : constant Books.Layout.Glyph := Find (Character'Pos ('+'), F);
+      Line : Boolean := False;
+   begin
+      Assert (abs ((Three.X + Three.Advance) - (Five.X + Five.Advance)) < 0.5
+              and then abs ((Five.X + Five.Advance) - (Eight.X + Eight.Advance)) < 0.5, "right aligned");
+      Assert (Three.Rise > Five.Rise and then Five.Rise > Eight.Rise and then Plus.X < Five.X, "rows under rows");
+      for G of S.Flow.Items loop
+         Line := Line or else (G.Codepoint = Books.Math.Bar and then S.Doc.Info (G.Node).Formula = F
+                               and then G.Rise < Five.Rise and then G.Rise > Eight.Rise);
+      end loop;
+      Assert (Line, "a line between");
+      Assert (Books.Math.Spoken (S.Doc, F) = "123; +45; ; 168", Books.Math.Spoken (S.Doc, F));
+   end;
+   declare
+      F : constant Positive := Element ("ld");
+      Seven : constant Books.Layout.Glyph := Find (Character'Pos ('7'), F);
+      Nine : constant Books.Layout.Glyph := Find (Character'Pos ('9'), F);
+      Six : constant Books.Layout.Glyph := Find (Character'Pos ('6'), F);
+      Bracket : constant Books.Layout.Glyph := Find (Character'Pos (')'), F);
+      Over : Boolean := False;
+   begin
+      Assert (Seven.X < Bracket.X and then Bracket.X < Six.X and then Nine.Rise > Six.Rise, "long division");
+      for G of S.Flow.Items loop
+         Over := Over or else (G.Codepoint = Books.Math.Bar and then S.Doc.Info (G.Node).Formula = F
+                               and then G.Rise > Six.Rise and then G.Rise < Nine.Rise and then G.X < Six.X);
+      end loop;
+      Assert (Over, "a line over the dividend, under the result");
+      Assert (Books.Math.Spoken (S.Doc, F) = "(63)" & Character'Val (16#C3#) & Character'Val (16#B7#) & "7=9",
+              Books.Math.Spoken (S.Doc, F));
+   end;
+   declare
+      F : constant Positive := Element ("mu");
+      Base : constant Books.Layout.Glyph := Find (Character'Pos ('F'), F);
+      A : constant Books.Layout.Glyph := Find (Character'Pos ('a'), F);
+      B : constant Books.Layout.Glyph := Find (Character'Pos ('b'), F);
+      C : constant Books.Layout.Glyph := Find (Character'Pos ('c'), F);
+      D : constant Books.Layout.Glyph := Find (Character'Pos ('d'), F);
+   begin
+      Assert (C.X < Base.X and then D.X < Base.X and then A.X > Base.X and then B.X > Base.X, "prescripts before");
+      Assert (C.Rise < 0.0 and then D.Rise > 0.0 and then A.Rise < 0.0 and then B.Rise > 0.0
+              and then A.Scale < 1.0 and then C.Scale < 1.0, "each a subscript and a superscript");
+   end;
+   --  mathcolor and mathsize, as style sheets may override them.
+   Read ("<p><math" & M & "><mi id='plain'>r</mi><mi id='red' mathcolor='red' mathsize='2em'>r</mi>"
+         & "<mi id='big' mathsize='big'>r</mi><mi id='bad' mathcolor='red;font-size:90px'>r</mi></math></p>"
+         & "<p><math" & M & "><mi id='alone'>l</mi></math></p><p><math" & M & "><mi id='huge' mathsize='3em'>l</mi>"
+         & "</math></p>");
+   Assert (Row_Of (Find (Character'Pos ('l'), S.Doc.Info (Element ("huge")).Formula)).Height
+           > Row_Of (Find (Character'Pos ('l'), S.Doc.Info (Element ("alone")).Formula)).Height + 5.0,
+           "a line as tall as a larger token");
+   declare
+      function Width_Of (C : Natural; Node : Positive) return Float is (if C + Node > 0 then 10.0 else 0.0);
+      function Set is new Books.Math.Typeset (Width_Of);
+   begin
+      Assert (Set (S.Doc, S.Doc.Info (Element ("huge")).Formula).Height
+              > 2.5 * Set (S.Doc, S.Doc.Info (Element ("alone")).Formula).Height, "and reaching as high");
+   end;
+   Assert (To_String (S.Doc.Info (Element ("red")).Style.Foreground) /= To_String
+             (S.Doc.Info (Element ("plain")).Style.Foreground), "mathcolor");
+   Assert (abs (S.Doc.Info (Element ("red")).Style.Size - 2.0 * S.Doc.Info (Element ("plain")).Style.Size) < 0.01
+           and then S.Doc.Info (Element ("big")).Style.Size > S.Doc.Info (Element ("plain")).Style.Size
+           and then S.Doc.Info (Element ("bad")).Style.Size = S.Doc.Info (Element ("plain")).Style.Size,
+           "mathsize" & S.Doc.Info (Element ("red")).Style.Size'Image);
+   declare
+      Larger : Float := 0.0;
+      Smaller : Float := Float'Last;
+   begin
+      for G of S.Flow.Items loop
+         if G.Codepoint = Character'Pos ('r') then
+            Larger := Float'Max (Larger, G.Advance);
+            Smaller := Float'Min (Smaller, G.Advance);
+         end if;
+      end loop;
+      Assert (Larger > 1.8 * Smaller, "drawn larger" & Larger'Image & Smaller'Image);
+   end;
+   --  A formula wider than its line breaks before an operator, the lines
+   --  after the first indented; one with nowhere to break does not.
+   declare
+      Long, Commas : Unbounded_String;
+   begin
+      for K in 1 .. 30 loop
+         Append (Commas, "<mi>q</mi><mo>,</mo>");
+      end loop;
+      Append (Long, "<mi>y</mi><mo>=</mo>");
+      for K in 1 .. 30 loop
+         Append (Long, "<mi>x</mi><mo>+</mo>");
+      end loop;
+      Append (Long, "<mi>z</mi>");
+      Read ("<math" & M & " display='block' id='lb'>" & To_String (Long) & "</math>"
+            & "<p><math" & M & " id='nb'><mn>12345678901234567890123456789012345678901234567890</mn></math></p>"
+            & "<math" & M & " display='block' id='cm'>" & To_String (Commas) & "</math>",
+            Width => 300);
+      declare
+         F : constant Positive := Element ("lb");
+         Y : constant Books.Layout.Glyph := Find (Character'Pos ('y'), F);
+         Z : constant Books.Layout.Glyph := Find (Character'Pos ('z'), F);
+         Right : Float := 0.0;
+         Rises : Natural := 0;
+         Last_Rise : Float := 1.0E9;
+      begin
+         for G of S.Flow.Items loop
+            if S.Doc.Info (G.Node).Formula = F then
+               Right := Float'Max (Right, G.X + G.Advance);
+               if G.Rise < Last_Rise - 1.0 then
+                  Rises := Rises + 1;
+                  Last_Rise := G.Rise;
+               end if;
+            end if;
+         end loop;
+         Assert (Z.Rise < Y.Rise - 10.0 and then Rises >= 3, "broken into lines" & Rises'Image);
+         Assert (Right <= 300.0, "each within the line" & Right'Image);
+         --  The second line: its first glyph an operator, indented, spaced from what follows it.
+         declare
+            Lead : Books.Layout.Glyph := Z;
+            After : Books.Layout.Glyph := Z;
+            Second : Float := 0.0;
+         begin
+            for G of S.Flow.Items loop
+               if S.Doc.Info (G.Node).Formula = F and then G.Rise < Y.Rise - 10.0 and then Second = 0.0 then
+                  Second := G.Rise;
+               end if;
+            end loop;
+            for G of S.Flow.Items loop
+               if S.Doc.Info (G.Node).Formula = F and then abs (G.Rise - Second) < 1.0 and then G.X < Lead.X then
+                  Lead := G;
+               end if;
+            end loop;
+            for G of S.Flow.Items loop
+               if S.Doc.Info (G.Node).Formula = F and then abs (G.Rise - Second) < 1.0 and then G.X > Lead.X
+                 and then (After.X <= Lead.X or else G.X < After.X)
+               then
+                  After := G;
+               end if;
+            end loop;
+            Assert (Lead.Codepoint = 16#2B# and then Lead.X > Y.X + 20.0, "a line after the first starts indented"
+                    & " with its operator" & Lead.Codepoint'Image & Lead.X'Image & Y.X'Image);
+            Assert (After.X > Lead.X + Lead.Advance + 2.0, "spaced as between operands");
+         end;
+         Assert (Find (Character'Pos ('0'), Element ("nb")).Rise = Find (Character'Pos ('1'), Element ("nb")).Rise,
+                 "nowhere to break");
+         Assert ((for all G of S.Flow.Items => S.Doc.Info (G.Node).Formula /= Element ("cm")
+                    or else G.Rise = Find (Character'Pos ('q'), Element ("cm")).Rise), "not before a comma");
+      end;
+   end;
 end Test_Math;

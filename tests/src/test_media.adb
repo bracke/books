@@ -1,3 +1,4 @@
+with Ada.Calendar;
 with Books.Layout;
 with Books.Colors;
 with Ada.Containers;
@@ -918,6 +919,54 @@ begin
          Assert (Natural (S.Doc.Occurrence) = 3 and then Ready (S, False), "the page before laid out");
          Count;
          Assert (Quads = 2 and then Leftmost < Float (Wide.Width / 2), "opened on a facing page" & Quads'Image);
+         --  A turn to the next spread slides it in over the whole of this one.
+         declare
+            W : Turn_Watch;
+            Start : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+            use type Ada.Calendar.Time;
+         begin
+            Follow_Turn (W, Wide, S'Access, True, Start);
+            S.Destination := (S.Pub.Spine (Turn_To (S, True, True, False)).ID, 0);
+            S.Pending := Turn;
+            Start_Work (S, Worker);
+            Process (Worker, Font);
+            Collect (S, Worker);
+            Assert (Natural (S.Doc.Occurrence) = 4 and then Holds (S, 3) and then Holds (S, 2),
+                    "the spread turned from kept");
+            Follow_Turn (W, Wide, S'Access, True, Start + 0.1);
+            Assert (Wide.Turn_Spread and then Wide.Turn_From = 3 and then Wide.Turn_Forward and then Sliding (Wide, S),
+                    "a spread turn slides");
+            Count;
+            Assert (Quads = 3, "both spreads drawn as it slides" & Quads'Image);
+            Follow_Turn (W, Wide, S'Access, True, Start + 1.0);
+            Count;
+            Assert (not Sliding (Wide, S) and then not Wide.Turn_Spread and then Quads = 1, "and then the new one");
+            --  The page kept from farther away is let go on any other move.
+            Adopt (S, False);
+            Assert (Natural (S.Doc.Occurrence) = 3 and then not Holds (S, 2), "let go");
+            Adopt (S, True);
+            --  Back to the spread before: it slides the other way.
+            Follow_Turn (W, Wide, S'Access, True, Start + 1.0);
+            S.Destination := (S.Pub.Spine (Turn_To (S, False, True, False)).ID, Natural'Last);
+            S.Pending := Turn;
+            Start_Work (S, Worker);
+            Process (Worker, Font);
+            Collect (S, Worker);
+            Follow_Turn (W, Wide, S'Access, True, Start + 1.1);
+            Assert (Natural (S.Doc.Occurrence) = 2 and then Wide.Turn_Spread and then not Wide.Turn_Forward
+                    and then Sliding (Wide, S), "back to the spread before" & S.Doc.Occurrence'Image);
+            --  A turn to a spread not beside this one keeps none of it: no slide.
+            Follow_Turn (W, Wide, S'Access, True, Start + 2.0);
+            S.Destination := (S.Pub.Spine (6).ID, 0);
+            S.Pending := Turn;
+            Start_Work (S, Worker);
+            Process (Worker, Font);
+            Collect (S, Worker);
+            Follow_Turn (W, Wide, S'Access, True, Start + 2.1);
+            Assert (Natural (S.Doc.Occurrence) = 6 and then not Holds (S, 2) and then not Sliding (Wide, S),
+                    "a jump");
+            Follow_Turn (W, Wide, null, True, Start + 3.0);
+         end;
       end;
       --  Reflowable in a fixed-layout package: reflowed, not fitted.
       Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>",

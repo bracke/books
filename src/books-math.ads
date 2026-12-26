@@ -41,8 +41,10 @@ package Books.Math is
    function Spoken (Doc : Documents.Chapter; Root : Positive) return String;
 
    --  Typeset the math element Root at its computed font size. Advance is a
-   --  codepoint's advance at the size of Node's style.
+   --  codepoint's advance at the size of Node's style. Wider than Width (if
+   --  above 0), it is broken into lines before the relations and operators
+   --  of its top row, the lines after the first indented.
    generic
       with function Advance (Codepoint : Natural; Node : Positive) return Float;
-   function Typeset (Doc : Documents.Chapter; Root : Positive) return Box;
+   function Typeset (Doc : Documents.Chapter; Root : Positive; Width : Float := 0.0) return Box;
 end Books.Math;

@@ -7,11 +7,14 @@ private with Ada.Strings.Unbounded;
 --  GoldenDict read them. Books ships none: the reader puts their own in a
 --  folder. A dictionary's word list is read on its first lookup and kept.
 package Books.Dictionaries is
-   --  At most this many dictionaries are used, word lists of at most
-   --  Max_Index bytes, entries of at most Max_Entry bytes, and a lookup's
-   --  text is cut at Max_Text bytes.
-   Max_Dictionaries : constant := 32;
+   --  At most this many dictionaries are used, word and synonym lists of
+   --  at most Max_Index bytes each and Max_Loaded bytes together, entries of
+   --  at most Max_Entry bytes, and a lookup's text is cut at Max_Text bytes.
+   Max_Dictionaries : constant := 256;
    Max_Index : constant := 64 * 1_048_576;
+   Default_Loaded : constant := 512 * 1_048_576;
+   --  A variable so the tests can lower it; set before any lookup.
+   Max_Loaded : Long_Long_Integer := Default_Loaded;
    Max_Entry : constant := 262_144;
    Max_Text : constant := 16_384;
 
@@ -33,7 +36,8 @@ package Books.Dictionaries is
    --  The entries for Word in every dictionary, each headed by its
    --  dictionary's name, as plain text with line breaks; "" for none. A word
    --  not found as given is tried with its first letter, then all of it, in
-   --  lower case.
+   --  lower case. A word found only in a dictionary's synonyms (its .syn
+   --  file) gives the entries it stands for, each headed by their word.
    function Look_Up (On : in out Shelf; Word : String) return String;
 
    --  The word or phrase in a selection, without the spaces, punctuation
@@ -50,11 +54,13 @@ package Books.Dictionaries is
 private
    package Natural_Vectors is new Ada.Containers.Vectors (Positive, Natural);
    type Dictionary is record
-      Name, Index_Path, Body_Path, Types : Ada.Strings.Unbounded.Unbounded_String;
+      Name, Index_Path, Body_Path, Synonyms_Path, Types : Ada.Strings.Unbounded.Unbounded_String;
       Wide_Offsets : Boolean := False;
       Loaded, Broken, Compressed : Boolean := False;
       Index : Ada.Strings.Unbounded.Unbounded_String;
       Starts : Natural_Vectors.Vector;
+      Synonyms : Ada.Strings.Unbounded.Unbounded_String;
+      Synonym_Starts : Natural_Vectors.Vector;
       --  A dictzip body: its chunks' length uncompressed, and where each
       --  chunk starts in the file, with the end after the last; a gzip body
       --  without chunks is inflated whole into Whole.
@@ -65,5 +71,6 @@ private
    package Dictionary_Vectors is new Ada.Containers.Vectors (Positive, Dictionary);
    type Shelf is limited record
       Items : Dictionary_Vectors.Vector;
+      Loaded : Natural := 0;
    end record;
 end Books.Dictionaries;

@@ -607,8 +607,19 @@ package body Books.Desktop is
                      or else (Natural (S.Doc.Occurrence) = Reader.Linear_After (S.all, Pace_Chapter, True)
                               and then S.Page = 1))
          then
-            V.Preferences.Reading_Speed := Pace.Learn
-              (V.Preferences.Reading_Speed, Pace_Words, Ada.Calendar."-" (Ada.Calendar.Clock, Pace_Since));
+            declare
+               Took : constant Duration := Ada.Calendar."-" (Ada.Calendar.Clock, Pace_Since);
+               Own : constant Pace.Speed :=
+                 (if S.Reading_Speed in Pace.Speed then S.Reading_Speed else V.Preferences.Reading_Speed);
+               Learned : constant Pace.Speed := Pace.Learn (Own, Pace_Words, Took);
+            begin
+               --  The reader's speed, and this book's own, kept with it.
+               V.Preferences.Reading_Speed := Pace.Learn (V.Preferences.Reading_Speed, Pace_Words, Took);
+               if Learned /= Own then
+                  S.Reading_Speed := Learned;
+                  S.Dirty := True;
+               end if;
+            end;
          end if;
          Pace_Tab := V.Current;
          Pace_Chapter := Natural (S.Doc.Occurrence);
@@ -1434,12 +1445,28 @@ package body Books.Desktop is
                V.Lookup.Status := Lookups.Looking;
                V.Lookup.Text := To_Unbounded_String (Text ("lookup.looking_web"));
                V.Announcement := V.Lookup.Text;
+            elsif Key in K.Up | K.Page_Up then
+               V.Box_Scroll := Natural'Max (0, V.Box_Scroll - (if Key = K.Up then 1 else 5));
+            elsif Key in K.Down | K.Page_Down then
+               if V.Box_More then
+                  V.Box_Scroll := V.Box_Scroll + (if Key = K.Down then 1 else 5);
+               end if;
             elsif Key not in K.Unknown | K.Left_Shift .. K.Right_Super then
                V.Lookup.Status := Lookups.Idle;
+               V.Box_Scroll := 0;
             end if;
          elsif Length (V.Note) > 0 then
-            --  A note is shown: Enter follows its link, any other key closes it.
-            if Key = K.Enter and then S /= null and then not S.Loading and then S.Status = OK then
+            --  A note is shown: Enter follows its link, the arrows scroll it,
+            --  any other key closes it.
+            if Key in K.Up | K.Page_Up then
+               V.Box_Scroll := Natural'Max (0, V.Box_Scroll - (if Key = K.Up then 1 else 5));
+               return;
+            elsif Key in K.Down | K.Page_Down then
+               if V.Box_More then
+                  V.Box_Scroll := V.Box_Scroll + (if Key = K.Down then 1 else 5);
+               end if;
+               return;
+            elsif Key = K.Enter and then S /= null and then not S.Loading and then S.Status = OK then
                declare
                   Address : Unbounded_String;
                begin
@@ -1448,6 +1475,7 @@ package body Books.Desktop is
                end;
             end if;
             V.Note := Null_Unbounded_String;
+            V.Box_Scroll := 0;
          elsif Key = K.F1 then
             Prompt (Commands);
             V.Menu_Position := Settings.Open_Book;
@@ -1617,9 +1645,11 @@ package body Books.Desktop is
                      if Lookups."/=" (V.Lookup.Status, Lookups.Idle) then
                         --  A click closes the word looked up.
                         V.Lookup.Status := Lookups.Idle;
+                        V.Box_Scroll := 0;
                      elsif Length (V.Note) > 0 then
                         --  A click closes the note shown.
                         V.Note := Null_Unbounded_String;
+                        V.Box_Scroll := 0;
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
                        and then Reader.Note_At (S.all, BX, BY, B) = "" and then Reader.Ask_Note (S.all, BX, BY, B)
                      then
@@ -1662,6 +1692,7 @@ package body Books.Desktop is
             return;
          elsif Key = K.K and then not E.Primary then
             --  The selected word, in the local dictionaries.
+            V.Box_Scroll := 0;
             declare
                Word : constant String := Dictionaries.Word_Of (Reader.Selected_Text (S.all));
             begin

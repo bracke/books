@@ -96,6 +96,9 @@ package Books.Reader is
       Doc : Documents.Chapter;
       Flow : Layout.Flow;
       Ahead, Behind : Part;  --  The next and previous linear chapters, when laid out.
+      --  After a turn between spreads of fixed pages, the page the old
+      --  spread showed beside the one kept in Ahead or Behind.
+      Farther : Part;
       Page_Totals : Totals.Vector;
       --  The words of each chapter of the spine, by index, -1 where not yet
       --  counted (Count_Words); Words_Generation tells counts for another
@@ -114,6 +117,9 @@ package Books.Reader is
       Writable : Boolean := True;
       Revision : Types.Generation := 1;
       Dirty, Reset_Pending, Save_Error_Pending : Boolean := False;
+      --  This book's reading speed in words a minute, learned from its own
+      --  page turns and kept with it; 0 until then.
+      Reading_Speed : Natural := 0;
       Status : Errors.Code := Errors.OK;
       Notice : Errors.Code := Errors.OK;
       Path : Ada.Strings.Unbounded.Unbounded_String;
@@ -185,6 +191,9 @@ package Books.Reader is
    function Neighbour (S : Session; Forward : Boolean) return Natural;
    --  The neighbour on that side is laid out for the current options and height.
    function Ready (S : Session; Forward : Boolean) return Boolean;
+   --  Whether chapter Index is laid out at the session's options: its own
+   --  chapter, or one kept in Ahead, Behind or Farther.
+   function Holds (S : Session; Index : Natural) return Boolean;
 
    --  Spreads of fixed pages, when the window shows two pages. Landscape
    --  is whether the window is wider than tall (rendition:spread

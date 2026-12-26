@@ -10,6 +10,7 @@ with Jsonlib.Serializers;
 with Ada.Directories;
 with Ada.Characters.Handling;
 
+with Books.Pace;
 package body Books.Storage is
    use type Errors.Code, Types.Occurrence_ID;
    Maximum : constant := 4_194_304;
@@ -78,6 +79,9 @@ package body Books.Storage is
          D.Set_Member (Root, "publisher", D.New_Boolean (S.Options.Publisher));
          D.Set_Member (Root, "position", Point (Locations.Capture (S.Doc, Reader.Here (S).Offset)));
          Text (Root, "rendition", S.Pub.Package_Path);
+         if S.Reading_Speed in Pace.Speed then
+            Number (Root, "reading_speed", S.Reading_Speed);
+         end if;
       end if;
       for M of All_Marks (S) loop
          declare
@@ -118,6 +122,7 @@ package body Books.Storage is
       Marks, Aside : Reader.Annotations.Vector;
       --  Whether Position was kept in another rendition than the one read.
       Elsewhere : Boolean := False;
+      Speed : Natural := 0;
    end record;
    Bad : exception;
    function Decode (Data : String; Pub : Publications.Publication; Options : Styles.Preferences;
@@ -186,6 +191,9 @@ package body Books.Storage is
       Value.Elsewhere := Is_Present (D.Member (Root, "rendition"))
         and then Text (Root, "rendition", 4096) /= Pub.Package_Path;
       Value.Position := Point (Root, "position", Here => not Value.Elsewhere);
+      if Is_Present (D.Member (Root, "reading_speed")) and then Number (Root, "reading_speed") in Pace.Speed then
+         Value.Speed := Number (Root, "reading_speed");
+      end if;
       List := Member (Root, "annotations", Array_Value);
       if D.Length (List) > 256 then
          return Invalid;
@@ -316,6 +324,7 @@ package body Books.Storage is
       end if;
       if Status in Saved | Recovered then
          S.Options := Value.Options;
+         S.Reading_Speed := Value.Speed;
          if Value.Elsewhere then
             --  Kept in another rendition: where this one opened, with the size
             --  and styles kept.
