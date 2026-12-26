@@ -299,7 +299,7 @@ package body Books.Rendering is
             Bytes : Limits.Size := Limits.Max_Fallback_Fonts + 1;
          begin
             Bytes := Limits.Size (Ada.Directories.Size (Path));
-            if Ada.Directories.Simple_Name (Path) /= "DejaVuSans.ttf"
+            if Ada.Directories.Simple_Name (Path) not in "DejaVuSans.ttf" | Books.Math.Face_File
               and then Limits.Fits (Used, Bytes, Limits.Max_Fallback_Fonts)
               and then Font.Add_Fallback_Font (Path) = Textrender.Success
             then
@@ -309,6 +309,17 @@ package body Books.Rendering is
             when Ada.Directories.Name_Error | Ada.Directories.Use_Error => null;
          end;
       end loop;
+      --  The maths font last, its own copy: layout draws formulas with its
+      --  glyphs by number, which only this file's numbering fits.
+      if Books.Math."/=" (Books.Math.Bundled, null) then
+         declare
+            Status : constant Textrender.Status_Code := Font.Add_Fallback_Font
+              (Hostkit.Resources.Beside_Executable ("share/fonts/" & Books.Math.Face_File));
+            pragma Unreferenced (Status);
+         begin
+            null;
+         end;
+      end if;
       return True;
    end Initialize;
 
@@ -1121,7 +1132,11 @@ package body Books.Rendering is
                         Color : constant Render_Color := Colors.Resolve
                           (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));
                      begin
-                        if Doc.Pictures.Contains (G.Node) then
+                        if G.Codepoint = Books.Math.Picture and then Doc.Pictures.Contains (G.Node) then
+                           --  A picture in a formula (mglyph), its bottom at the piece's rise.
+                           Picture (Doc.Pictures (G.Node), Integer (X), Integer (Y - G.Scale),
+                                    Integer'Max (1, Integer (G.Advance)), Integer'Max (1, Integer (G.Scale)));
+                        elsif Doc.Pictures.Contains (G.Node) then
                            Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                     Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
                            --  The picture, named by its alternative text.

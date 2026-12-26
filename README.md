@@ -99,8 +99,11 @@ turns (250 words a minute until then, kept in settings.toml), and then each book
 also shows reading statistics: time read in the book, today, in the last 7 and 30 days, this year
 and in all, the days read in a row and the books finished, the last 30 days as bars and the time
 by month, kept in statistics.json. MathML formulas are typeset in
-the text: fractions, scripts and prescripts, roots, limits, tables, stretched fences, enclosures,
-stacked arithmetic and long division, in their own colours and sizes, broken into lines where
+the text with DejaVu Math TeX Gyre, whose OpenType MATH table gives the larger operators, the
+fences and radicals built of parts, and the spacing of scripts, limits, fractions and accents:
+fractions, scripts and prescripts, roots, limits, tables with their alignment, spacing and lines,
+stretched fences, enclosures, stacked arithmetic in columns with carries, long division in each
+of MathML's styles and pictures (mglyph), in their own colours and sizes, broken into lines where
 wider than the page, with their tokens' text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a

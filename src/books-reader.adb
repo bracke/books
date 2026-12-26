@@ -987,15 +987,22 @@ package body Books.Reader is
       end;
    end Activate;
 
+   function Doc_Formula (S : Session; G : Layout.Glyph) return Natural is
+     (if G.Node <= S.Doc.Info.Last_Index then S.Doc.Info (G.Node).Formula else 0);
+
    procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
                    Page_1, Page_2 : Natural := 0) is
       A : constant Natural := Layout.Hit (S.Flow, (if Page_1 = 0 then S.Page else Page_1), X1, Y1);
       B : constant Natural := Layout.Hit (S.Flow, (if Page_2 = 0 then S.Page else Page_2), X2, Y2);
+      --  Where a glyph's text ends; for a formula's rule, box or fence, which
+      --  covers none from where its element's text starts, where that ends.
+      function Limit_Of (G : Layout.Glyph) return Natural is
+        (if G.Limit > G.First or else Doc_Formula (S, G) = 0 then G.Limit else S.Doc.Info (G.Node).Limit);
    begin
       Clear_Selection (S);
       if A /= 0 and then B /= 0 then
          S.Selection_Start := Natural'Min (S.Flow.Items (A).First, S.Flow.Items (B).First);
-         S.Selection_End := Natural'Max (S.Flow.Items (A).Limit, S.Flow.Items (B).Limit);
+         S.Selection_End := Natural'Max (Limit_Of (S.Flow.Items (A)), Limit_Of (S.Flow.Items (B)));
          S.Extending_Left := S.Flow.Items (B).First < S.Flow.Items (A).First;
       end if;
    end Drag;

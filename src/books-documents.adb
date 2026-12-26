@@ -876,7 +876,46 @@ package body Books.Documents is
                when Line_Break | Rule =>
                   Pending := ASCII.NUL;
                   Append (Result.Visible, ASCII.LF);
-               when others => null;
+               when others =>
+                  --  A picture in a formula (mglyph): in the text the mark that
+                  --  stands in for a picture, as an image's. Its alternative
+                  --  text is drawn when there is no picture, and spoken.
+                  if not E.Is_Text and then Tag = "mglyph" and then To_String (E.URI) = MathML
+                    and then N.Formula /= 0
+                  then
+                     declare
+                        Ref : constant String := XML.Get (E, "src");
+                     begin
+                        if Ref /= "" then
+                           N.Reference := URIs.Resolve (To_String (Result.Path), Ref);
+                           if not N.Reference.Valid then
+                              Result.Blocked := Result.Blocked + 1;
+                           elsif Load_Images and then Attempts < 16 and then Image_Bytes < 12 * 1024 * 1024
+                             and then (for some M of P.Manifest =>
+                                         M.Path = N.Reference.Path
+                                         and then Publications.Is_Image (To_String (M.Media_Type)))
+                           then
+                              Attempts := Attempts + 1;
+                              declare
+                                 Picture : Media.Picture;
+                                 Code : Errors.Code;
+                              begin
+                                 Media.Decode (Book, To_String (N.Reference.Path), Stop, Picture, Code, Picture_Side);
+                                 if Code = OK then
+                                    Image_Bytes := Image_Bytes + Picture.Width * Picture.Height * 4;
+                                    Result.Pictures.Insert (I, Picture);
+                                 elsif Code in Stopped | Source_Changed then
+                                    Status := Code;
+                                    return;
+                                 else
+                                    Result.Unsupported := Result.Unsupported + 1;
+                                 end if;
+                              end;
+                           end if;
+                        end if;
+                        Emit (Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#), Preserve);
+                     end;
+                  end if;
             end case;
          end if;
          Result.Info.Append (N);

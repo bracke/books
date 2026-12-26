@@ -2057,6 +2057,27 @@ package body Books.Layout is
          return (others => <>);
       end Book_Shaper;
 
+      --  Where the maths face is in the chain, 0 where it is not: formulas
+      --  are then set without it, as nothing could draw its glyphs.
+      function Find_Math_Font return Natural is
+      begin
+         for N in 1 .. 64 loop
+            declare
+               Path : constant String := Font.Font_Path (N);
+            begin
+               exit when Path = "";
+               if Path'Length >= Math.Face_File'Length
+                 and then Path (Path'Last - Math.Face_File'Length + 1 .. Path'Last) = Math.Face_File
+               then
+                  return N;
+               end if;
+            end;
+         end loop;
+         return 0;
+      end Find_Math_Font;
+      Math_Font : constant Natural := Find_Math_Font;
+      Formula_Face : constant Math.Face_Access := (if Math_Font = 0 then null else Math.Bundled);
+
       function Advance (Point : Natural; N : Positive; Index : Natural := 0; Font_Index : Natural := 0)
                         return Float is
          Style : Computed renames Node_Of (N).Style;
@@ -2482,7 +2503,22 @@ package body Books.Layout is
          Initial_Row : constant Positive := Result.Rows.Last_Index + 1;
          Formulas : Math.Box_Maps.Map;  --  The paragraph's formulas as set, by math element.
          function Formula_Advance (C : Natural; N : Positive) return Float is (Advance (C, N));
-         function Set_Formula is new Math.Typeset (Formula_Advance);
+         --  How far a glyph of the reader's fonts is inked above and below
+         --  the baseline, in ems; the table's guess for one it lacks.
+         procedure Formula_Extent (C : Natural; N : Positive; Up, Down : out Float) is
+            Ink_Up, Ink_Down : Float;
+         begin
+            if C > 32 and then C <= 16#10FFFF#
+              and then Font.Glyph_Ink (C, Ink_Up, Ink_Down) = Textrender.Success
+              and then Ink_Up + Ink_Down > 0.0
+            then
+               Up := Float'Max (0.0, Ink_Up) / Float (Raster_Size);
+               Down := Float'Max (0.0, Ink_Down) / Float (Raster_Size);
+            else
+               Math.Table_Extent (C, N, Up, Down);
+            end if;
+         end Formula_Extent;
+         function Set_Formula is new Math.Typeset (Formula_Advance, Formula_Extent);
 
          --  Compact same-node runs of letters of one script in place. A font
          --  substitution changes only the displayed glyph and its geometry,
@@ -2773,7 +2809,7 @@ package body Books.Layout is
                      end loop;
                      if not Formulas.Contains (F) then
                         Formulas.Insert (F, Set_Formula (Doc, F, Float'Max (1.0, W - Item.Margin.Left
-                          - Item.Margin.Right - Item.Padding.Left - Item.Padding.Right)));
+                          - Item.Margin.Right - Item.Padding.Left - Item.Padding.Right), Formula_Face));
                      end if;
                      P := (P with delta Limit => Points (J).Limit, Allowed => Points (J).Allowed,
                                         Advance => Formulas (F).Width, Glyph_Index => 0, Tail => 0,
@@ -3177,8 +3213,8 @@ package body Books.Layout is
                   Cursor := Starts (Column);
                end if;
                for P of Set.Pieces loop
-                  Result.Items.Append (Glyph'(P.Codepoint, P.Node, P.First, P.Limit, Cursor + P.X, P.Advance, 0,
-                                              P.Rise, 0, P.Scale, 0));
+                  Result.Items.Append (Glyph'(P.Codepoint, P.Node, P.First, P.Limit, Cursor + P.X, P.Advance, P.Glyph,
+                                              P.Rise, (if P.Glyph = 0 then 0 else Math_Font), P.Scale, 0));
                end loop;
                --  What it sets covers its text, even where it draws nothing.
                if Set.Pieces.Is_Empty then
@@ -3392,8 +3428,11 @@ package body Books.Layout is
                if Stop.Requested then
                   raise Cancel;
                end if;
+               --  The node holding the text, a formula's own element where
+               --  it has no text: one made of pictures (mglyph).
                while Node <= Doc.Info.Last_Index and then
-                 (Doc.Info (Node).Kind not in Documents.Text_Node | Documents.Image or else Doc.Info (Node).Limit < A)
+                 ((Doc.Info (Node).Kind not in Documents.Text_Node | Documents.Image
+                   and then Doc.Info (Node).Formula /= Node) or else Doc.Info (Node).Limit < A)
                loop
                   Node := Node + 1;
                end loop;
