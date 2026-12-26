@@ -6,7 +6,8 @@ writing state. The command smoke uses its own temporary directory. Package inspe
 headless frame rendering leave user settings alone.
 
 - settings.toml schema 1 holds window dimensions, theme and appearance, view mode, margins, column width,
-  default text size, the reading font's family and face paths, line and paragraph spacing, alignment, language,
+  default text size, the reading font's family and face paths, line and paragraph spacing, alignment, hyphenation,
+  page turns (page_turns), language,
   Alt shortcut bindings, publisher CSS preference and at most 20 recent absolute paths. A file without the appearance
   takes it from the theme. Earlier
   schema 1 files without the view fields use defaults. An unrecoverable or newer file disables

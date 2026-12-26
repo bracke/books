@@ -6,7 +6,6 @@ with Books.Math;
 with Books.Media;
 with Books.Pace;
 with Books.Storage;
-with Ada.Calendar;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
@@ -110,7 +109,8 @@ package body Books.Rendering is
                else Decimal (P.Paragraphs) & " em"),
             when Alignment_Row => Text ("typeset." & P.Align'Image),
             when Hyphenation_Row => Text ("typeset." & P.Hyphenate'Image),
-            when Look_Row => Text ("typeset." & P.Look'Image));
+            when Look_Row => Text ("typeset." & P.Look'Image),
+            when Turn_Row => Text ("typeset." & P.Turns'Image));
    end Typeset_Value;
 
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
@@ -140,6 +140,37 @@ package body Books.Rendering is
    function Area_Origin (V : View; RTL, Second : Boolean) return Natural is
      (Sidebar (V) + (V.Width - Sidebar (V) - (if Two (V) then 2 * Area_Width (V) + 32 else Area_Width (V))) / 2
       + (if Two (V) and then (RTL xor Second) then Area_Width (V) + 32 else 0));
+   function Sliding (V : View; S : Reader.Session) return Boolean is
+     (V.Display /= Continuous and then V.Turn_Progress < 1.0 and then V.Turn_From in 1 .. S.Flow.Pages
+      and then V.Turn_From /= S.Page
+      and then not (Two (V) and then Reader.In_Spreads (S, Natural (S.Doc.Occurrence), Landscape (V))));
+   procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
+                          Slides : Boolean; Now : Ada.Calendar.Time) is
+      use type Ada.Calendar.Time, System.Address;
+   begin
+      if S = null then
+         W.Of_Session := System.Null_Address;
+         V.Turn_From := 0;
+      else
+         if S.all'Address /= W.Of_Session or else Natural (S.Doc.Occurrence) /= W.Chapter
+           or else S.Flow.Pages /= W.Pages
+         then
+            V.Turn_From := 0;
+         elsif S.Page /= W.Page and then Slides then
+            V.Turn_From := W.Page;
+            V.Turn_Forward := S.Page > W.Page;
+            W.Start := Now;
+         end if;
+         W := (S.all'Address, Natural (S.Doc.Occurrence), S.Page, S.Flow.Pages, W.Start);
+      end if;
+      V.Turn_Progress :=
+        (if V.Turn_From = 0 then 1.0
+         else Float'Max (0.0, Float'Min (1.0, Float (Now - W.Start) / Float (Turn_Time))));
+      if V.Turn_Progress >= 1.0 then
+         V.Turn_From := 0;
+      end if;
+   end Follow_Turn;
+
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive) is
       Second : Boolean := False;
    begin
@@ -455,10 +486,11 @@ package body Books.Rendering is
       --  selection and match belong to its own chapter, and so do the
       --  publisher fonts in the atlas.
       procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
-                      Own : Boolean := True) is
+                      Own : Boolean := True; Shift : Natural := 0) is
          use type Styles.Display_Mode;
+         --  Shift: moved right by that much, while a page turn slides.
          L : constant Natural :=
-           (if Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second));
+           (if Doc.Fixed then Area_Origin (V, S.Pub.RTL, Second) else Origin (V, S.Pub.RTL, Second)) + Shift;
          --  The slot's width: the reading column's, or the whole slot's for a fixed page.
          Slot : constant Positive := (if Doc.Fixed then Area_Width (V) else Width (V));
          Base : constant Integer := Top (V) + (if V.Display = Continuous then
@@ -1489,7 +1521,47 @@ package body Books.Rendering is
                   end loop;
                end;
             end if;
-            if Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
+            if Sliding (V, S.all) then
+               --  A page turn sliding: forward, the new page slides in over
+               --  the old one from the side the book reads towards; back,
+               --  the old page slides away and shows the new one under it.
+               declare
+                  Cover : constant Boolean := V.Turn_Forward xor S.Pub.RTL;
+                  E : constant Float := Eased (V.Turn_Progress);
+                  Span : constant Natural := V.Width - Sidebar (V);
+                  Shift : constant Natural :=
+                    Natural'Min (Span, Natural (Float (Span) * (if Cover then 1.0 - E else E)));
+                  procedure Spread (Number : Positive; Moved : Natural) is
+                  begin
+                     Page (False, S.Doc, S.Flow, Number, Shift => Moved);
+                     if Two (V) then
+                        Page (True, S.Doc, S.Flow, Number + 1, Shift => Moved);
+                     end if;
+                  end Spread;
+                  --  The page turned from is drawn but not described: a
+                  --  screen reader finds the new page alone.
+                  procedure Forget (Kept : Ada.Containers.Count_Type) is
+                  begin
+                     V.Access_Tree.Set_Length (Kept);
+                     V.Access_Details.Set_Length (Kept);
+                     V.Access_Spans.Set_Length (Kept);
+                  end Forget;
+                  Kept : Ada.Containers.Count_Type := V.Access_Tree.Length;
+               begin
+                  Spread ((if Cover then V.Turn_From else S.Page), 0);
+                  if Cover then
+                     Forget (Kept);
+                  end if;
+                  Kept := V.Access_Tree.Length;
+                  Box (Sidebar (V) + Shift, Top (V), Span - Shift, Height (V) + Px (V, 20), Main_Color);
+                  Box (Sidebar (V) + Shift, Top (V), Integer'Max (1, Px (V, 1)), Height (V) + Px (V, 20),
+                       Border_Color);
+                  Spread ((if Cover then S.Page else V.Turn_From), Shift);
+                  if not Cover then
+                     Forget (Kept);
+                  end if;
+               end;
+            elsif Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
                --  A spread of fixed pages: this page alone on the side read
                --  second, or this page and the next facing it.
                declare
@@ -1511,7 +1583,9 @@ package body Books.Rendering is
             else
                Page (False, S.Doc, S.Flow, S.Page);
             end if;
-            if Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
+            if (Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)))
+              or else Sliding (V, S.all)
+            then
                null;
             elsif V.Display = Continuous and then V.Scroll > 0 and then S.Page = S.Flow.Pages
               and then Reader.Ready (S.all, True)

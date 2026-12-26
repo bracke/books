@@ -46,6 +46,7 @@ with Guikit.Fonts;
 with Guikit.Utf8;
 with Guikit.Vulkan;
 with Hostkit.Host;
+with Hostkit.Appearance;
 with Textrender;
 
 package body Books.Desktop is
@@ -204,6 +205,10 @@ package body Books.Desktop is
       Read_Tracker : Statistics.Tracker := (Since => Ada.Calendar.Clock, others => <>);
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
       Stats_Writable : Boolean := False;
+      --  Page turns: the page last drawn, and whether the system asks for
+      --  less motion (read at start and when the window comes to the front).
+      Turns : Rendering.Turn_Watch := (Start => Ada.Calendar.Clock, others => <>);
+      Reduced_Motion : Boolean := False;
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
@@ -811,6 +816,15 @@ package body Books.Desktop is
          end if;
       end Drain_Drops;
 
+      --  A turn to another page slides where the setting and the system allow it.
+      procedure Follow_Turn is
+         S : constant Tab := Active;
+      begin
+         Rendering.Follow_Turn
+           (Turns, V, (if S = null or else S.Loading or else S.Status /= OK then null else S.all'Access),
+            Settings.Slides (V.Preferences.Turns, Reduced_Motion), Ada.Calendar.Clock);
+      end Follow_Turn;
+
       procedure Render is
       begin
          for I in 1 .. V.Count loop
@@ -833,6 +847,7 @@ package body Books.Desktop is
          end if;
          Learn_Pace;
          Track_Reading;
+         Follow_Turn;
          Draw (Active, V, Font, Batch);
       end Render;
 
@@ -1029,6 +1044,12 @@ package body Books.Desktop is
                      P.Look := Settings.Appearance'Pred (P.Look);
                   end if;
                   V.Theme := Looks.Apply (P.Look);
+               when Turn_Row =>
+                  if Forward and then Settings."/=" (P.Turns, Settings.Page_Turn'Last) then
+                     P.Turns := Settings.Page_Turn'Succ (P.Turns);
+                  elsif not Forward and then Settings."/=" (P.Turns, Settings.Page_Turn'First) then
+                     P.Turns := Settings.Page_Turn'Pred (P.Turns);
+                  end if;
             end case;
          end Adjust;
          procedure Prompt (Kind : Mode) is
@@ -2216,6 +2237,22 @@ package body Books.Desktop is
             end if;
             <<Dragged>>
          end;
+         --  A page turn within a chapter slides; the frames after draw it.
+         if Display_Mode'Pos (V.Display) /= Display_Mode'Pos (Continuous) and then Active.Flow.Pages > 1 then
+            declare
+               use type Types.Occurrence_ID;
+               From : constant Positive := Active.Page;
+               Spine : constant Types.Occurrence_ID := Active.Doc.Occurrence;
+            begin
+               Press ((if Active.Page < Active.Flow.Pages then K.Page_Down else K.Page_Up));
+               Drain;
+               if Active.Doc.Occurrence = Spine and then Active.Page /= From
+                 and then (V.Turn_From /= From or else V.Turn_Progress >= 1.0)
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+         end if;
          Press (K.F, True);
          Press (K.F4);
          Press (K.F5);
@@ -2390,6 +2427,7 @@ package body Books.Desktop is
          Persistent := Files.Acquire (Store, Files.Directory);
          V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
          Stats_Writable := Persistent and then Statistics.Load (Store, V.Stats);
+         Reduced_Motion := not Headless and then Hostkit.Appearance.Reduced_Motion;
          Select_Language (V.Preferences.Locale);
          V.Width := V.Preferences.Width;
          V.Height := V.Preferences.Height;
@@ -2479,6 +2517,11 @@ package body Books.Desktop is
             then
                V.Theme := Looks.Apply (V.Preferences.Look);
             end if;
+            if Now_Focused and then not Was_Focused
+              and then Settings."=" (V.Preferences.Turns, Settings.System_Turn)
+            then
+               Reduced_Motion := Hostkit.Appearance.Reduced_Motion;
+            end if;
             Was_Focused := Now_Focused;
          end;
          Edge_Scroll (Ada.Calendar.Clock);
@@ -2535,7 +2578,8 @@ package body Books.Desktop is
             end if;
             GPU.Ensure_Ready (Device, Native, V.Width, V.Height);
             Result := GPU.Present_Frame (Device, Batch, V.Width, V.Height);
-            Win.Dirty := Result = GPU.Vulkan_Present_Skipped;
+            --  A page turn sliding asks for the next frame.
+            Win.Dirty := Result = GPU.Vulkan_Present_Skipped or else V.Turn_From /= 0;
             Success := Result = GPU.Vulkan_Presented;
             if Smoke and then Success and then Active /= null and then not Active.Loading
               and then Active.Status /= OK
@@ -2545,7 +2589,7 @@ package body Books.Desktop is
             exit when not Win.Dirty and then
               (not Success or else (Smoke and then (Active = null or else not Active.Loading)));
          end if;
-         GPU.Wait_For_Events (0.05);
+         GPU.Wait_For_Events (if V.Turn_From /= 0 then 0.008 else 0.05);
       end loop;
       Cleanup;
       return (if Success then OK elsif Headless then Layout_Error else Window_Error);

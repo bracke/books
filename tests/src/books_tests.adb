@@ -6,6 +6,7 @@ with Test_Damaged;
 with Test_Stress;
 with Test_Storage;
 with Test_Statistics;
+with Test_Turns;
 with Test_Search;
 with Test_Reader;
 with Test_Documents;
@@ -454,6 +455,7 @@ procedure Books_Tests is
       pragma Unreferenced (T);
    begin
       Test_Reader;
+      Test_Turns;
    end Reader;
 
    procedure Search (T : in out Context) is

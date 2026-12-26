@@ -82,6 +82,8 @@ begin
       C.Paragraphs := 0;
       C.Align := Books.Styles.Justified;
       C.Hyphenate := Books.Styles.Hyphenation_Off;
+      Assert (Books.Settings."=" (C.Turns, Books.Settings.System_Turn), "page turns follow the system at first");
+      C.Turns := Books.Settings.Instant_Turn;
       Assert (C.Reading_Speed = Books.Pace.Default_Speed, "the reading speed starts at the default");
       C.Reading_Speed := 333;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
@@ -104,7 +106,8 @@ begin
       end;
       Assert (D.Look = Books.Settings.Sepia_Look and then D.Font = C.Font and then D.Spacing = 160
               and then D.Paragraphs = 0 and then Books.Styles."=" (D.Align, Books.Styles.Justified)
-              and then Books.Styles."=" (D.Hyphenate, Books.Styles.Hyphenation_Off),
+              and then Books.Styles."=" (D.Hyphenate, Books.Styles.Hyphenation_Off)
+              and then Books.Settings."=" (D.Turns, Books.Settings.Instant_Turn),
               "the appearance and the reader's text settings");
       Assert (Index (Read (Root & "/settings.toml"), "theme = ""THEME_LIGHT""") > 0,
               "a Books before the choice of appearance reads the theme it draws as");

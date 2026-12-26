@@ -17,6 +17,14 @@ package Books.Settings is
    --  How the window is colored: as the host's light or dark appearance,
    --  or one chosen here. Sepia is drawn as the light theme in warmer colors.
    type Appearance is (System_Look, Light_Look, Sepia_Look, Dark_Look, Contrast_Look);
+   --  How a page turns: sliding unless the system asks for less motion, or
+   --  always sliding, or at once.
+   type Page_Turn is (System_Turn, Slide_Turn, Instant_Turn);
+   function Slides (Turn : Page_Turn; Reduced_Motion : Boolean) return Boolean is
+     (case Turn is
+         when System_Turn => not Reduced_Motion,
+         when Slide_Turn => True,
+         when Instant_Turn => False);
    --  The theme Look draws with: Dark_Host says the host's appearance is dark.
    function Theme_For (Look : Appearance; Dark_Host : Boolean) return Guikit.Draw.Theme_Kind is
      (case Look is
@@ -35,6 +43,7 @@ package Books.Settings is
       Paragraphs : Books.Styles.Paragraph_Spacing := Books.Styles.Book_Paragraph_Spacing;
       Align : Books.Styles.Text_Alignment := Books.Styles.Book_Alignment;
       Hyphenate : Books.Styles.Hyphenation_Choice := Books.Styles.Book_Hyphenation;
+      Turns : Page_Turn := System_Turn;
       --  Words per minute, learned from page turns, for the time left.
       Reading_Speed : Books.Pace.Speed := Books.Pace.Default_Speed;
       Mode : Natural range 0 .. 2 := 0;

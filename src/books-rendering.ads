@@ -1,3 +1,5 @@
+with System;
+with Ada.Calendar;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
 with Books.Reader;
@@ -70,6 +72,12 @@ package Books.Rendering is
       Preferences : Settings.Config;
       --  Reading statistics, shown in the information panel.
       Stats : Statistics.Log;
+      --  A page turn sliding in: Turn_From the page turned from in the same
+      --  chapter (0 for none), Turn_Forward whether to a later page, and
+      --  Turn_Progress from 0.0 at the turn to 1.0 when done.
+      Turn_From : Natural := 0;
+      Turn_Forward : Boolean := True;
+      Turn_Progress : Float range 0.0 .. 1.0 := 1.0;
       Notes, Export_MD, Save_Failed : Boolean := False;
       Ink : Reader.Tint := Reader.Gold;
       Buffer : Ada.Strings.Unbounded.Unbounded_String;
@@ -89,8 +97,27 @@ package Books.Rendering is
    function Menu_Start (V : View) return Positive;
    function Two (V : View) return Boolean;
    --  The rows of the text settings panel, in order.
+   --  How far a page turn has come on screen, at Progress through its
+   --  time: fast at first, settling at the end.
+   function Eased (Progress : Float) return Float is
+     (1.0 - (1.0 - Float'Min (1.0, Float'Max (0.0, Progress))) ** 3);
+   --  Whether a page turn slides on screen now: within a chapter, not
+   --  in continuous mode or a spread of fixed pages.
+   function Sliding (V : View; S : Reader.Session) return Boolean;
+   --  The page last drawn, to see a turn by.
+   type Turn_Watch is record
+      Of_Session : System.Address := System.Null_Address;  --  Which session, only to compare.
+      Chapter, Page, Pages : Natural := 0;
+      Start : Ada.Calendar.Time;
+   end record;
+   Turn_Time : constant Duration := 0.25;
+   --  S is drawn next, at Now (null: none, or not ready): a turn to another
+   --  page of the same chapter laid out the same begins sliding if Slides,
+   --  and V's turn moves on, to end Turn_Time after it began.
+   procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
+                          Slides : Boolean; Now : Ada.Calendar.Time);
    type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Hyphenation_Row,
-                        Look_Row);
+                        Look_Row, Turn_Row);
    --  What a row of the text settings panel shows: the reading font, the
    --  book's text size, the line and paragraph spacing, the alignment,
    --  hyphenation, or the appearance, each "as the book has it" where none
