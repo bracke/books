@@ -3,6 +3,7 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Media;
+with Books.Pace;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
@@ -59,6 +60,34 @@ package body Books.Rendering is
      ((if Reader.Book_Page (S) = 0 then
           Text ("chapter") & S.Doc.Occurrence'Image & "    " & Text ("page") & S.Page'Image & " /" & S.Flow.Pages'Image
        else Text ("book_page") & Reader.Book_Page (S)'Image & " /" & S.Page_Totals.Last_Element'Image));
+
+   function Duration_Text (Minutes : Natural) return String is
+      function Image (N : Natural) return String is (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+   begin
+      if Minutes = 0 then
+         return Text ("time.under_minute");
+      elsif Minutes < 60 then
+         return Text ("time.minutes", "minutes", Image (Minutes));
+      elsif Minutes mod 60 = 0 then
+         return Text ("time.hours", "hours", Image (Minutes / 60));
+      else
+         return Text ("time.hours_minutes", "hours", Image (Minutes / 60), "minutes", Image (Minutes mod 60));
+      end if;
+   end Duration_Text;
+
+   function Time_Left (V : View; S : Reader.Session) return String is
+      Rate : constant Pace.Speed := V.Preferences.Reading_Speed;
+      --  Under a minute's reading shows as none left only at the very end.
+      function Left (Words : Natural) return String is
+        (Duration_Text (if Words < Rate / 2 then 0 else Pace.Minutes (Words, Rate)));
+   begin
+      if S.Chapter_Left = 0 then
+         return "";
+      end if;
+      return Text ("time.chapter", "time", Left (S.Chapter_Left))
+        & (if Reader.Words_Known (S) then "    " & Text ("time.book", "time", Left (Reader.Book_Words_Left (S)))
+           else "");
+   end Time_Left;
 
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String is
       function Image (N : Integer) return String is
@@ -1074,7 +1103,9 @@ package body Books.Rendering is
          Integer_Sorting.Sort (Layers);
          Leveled := Layered and then Natural (Layers.Length) > 1;
          --  The page, holding what is read on it, named by where it is.
-         Describe (Role_Document, (if Own then Position_Of (S.all) else ""), L, Natural'Max (0, Top (V)), Slot,
+         Describe (Role_Document, (if Own then Position_Of (S.all)
+                                     & (if Time_Left (V, S.all) = "" then "" else ", " & Time_Left (V, S.all))
+                                   else ""), L, Natural'Max (0, Top (V)), Slot,
                    Height (V));
          for Layer of Layers loop
             Paint_Layer (Layer);
@@ -1447,6 +1478,9 @@ package body Books.Rendering is
             end if;
             Label ((if Reader.Mark_At_Page (S.all) > 0 then "* " else "") & Position_Of (S.all),
                    Integer'Max (0, V.Width - P (255)), V.Height - P (14), V.Width);
+            --  How long the rest of the chapter, and of the book, takes to read.
+            Label (Time_Left (V, S.all), P (20), V.Height - P (14), Integer'Max (0, V.Width - P (270)),
+                   Muted_Text_Color, 13.0);
             --  A page or chapter turned: the screen reader hears where to.
             --  Keyed by chapter and page: page totals arriving are no turn.
             declare
@@ -1506,6 +1540,10 @@ package body Books.Rendering is
    is
       Generation : constant Natural := Font.Atlas_Generation;
    begin
+      --  The words left from the page shown, for the time left.
+      if S /= null and then not S.Loading and then S.Status = OK then
+         Reader.Update_Pace (S.all);
+      end if;
       Draw_Once (S, V, Font, Batch);
       --  The atlas was emptied while the frame took its glyphs, so those
       --  taken before point at pixels since packed over. Drawing again takes

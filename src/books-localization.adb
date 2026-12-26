@@ -25,11 +25,22 @@ package body Books.Localization is
    end Select_Language;
 
    function Text (Key : String) return String is
+   begin
+      return Text (Key, "", "");
+   end Text;
+
+   function Text (Key, First, First_Value : String; Second, Second_Value : String := "") return String is
       use type Messages.Result.Render_Status;
       Args : Messages.Arguments.Arguments;
       Locale : constant String := (case Current is
                                      when English => "en", when German => "de", when Automatic => Detected);
    begin
+      if First /= "" then
+         Messages.Arguments.Set (Args, First, First_Value);
+      end if;
+      if Second /= "" then
+         Messages.Arguments.Set (Args, Second, Second_Value);
+      end if;
       if not Loaded then
          Messages.Runtime.Initialize (Catalog, Catalog_Path);
          Loaded := True;

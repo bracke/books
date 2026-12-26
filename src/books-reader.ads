@@ -46,7 +46,7 @@ package Books.Reader is
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
    --  Look_Around lays out the chapter at Destination as a neighbouring Part.
    type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note,
-                      Look_Picture);
+                      Look_Picture, Count_Words);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -61,6 +61,7 @@ package Books.Reader is
       Parts : Segments.Vector;
    end record;
    package Totals is new Ada.Containers.Vectors (Positive, Natural);
+   package Word_Count_Vectors is new Ada.Containers.Vectors (Positive, Integer);
    --  A neighbouring chapter laid out ahead of time, so continuous scrolling
    --  runs on from one chapter into the next without waiting for it.
    type Part is record
@@ -96,6 +97,15 @@ package Books.Reader is
       Flow : Layout.Flow;
       Ahead, Behind : Part;  --  The next and previous linear chapters, when laid out.
       Page_Totals : Totals.Vector;
+      --  The words of each chapter of the spine, by index, -1 where not yet
+      --  counted (Count_Words); Words_Generation tells counts for another
+      --  book or rendition from these.
+      Word_Counts : Word_Count_Vectors.Vector;
+      Words_Generation : Natural := 0;
+      --  The words left from the shown page to the chapter's end, and on the
+      --  page, for Pace_Chapter and Pace_Page (Update_Pace).
+      Pace_Chapter, Pace_Page, Pace_Length : Natural := 0;
+      Chapter_Left, Page_Words : Natural := 0;
       Options : Styles.Preferences;
       Page, Height : Positive := 1;
       Past, Future : Trail.Vector;
@@ -275,6 +285,21 @@ package Books.Reader is
    --  False, and nothing pending, while another operation is pending or a
    --  chapter loads, or where Prepare_Note would load none.
    function Ask_Note (S : in out Session; X, Y : Float; Page : Natural := 0) return Boolean;
+
+   --  Reading time. Whether some chapter of the reading order is not yet
+   --  counted (and nothing is pending), for Count_Words, which counts them
+   --  in the background and keeps those it counted where it is stopped.
+   function Wants_Words (S : Session) return Boolean;
+   --  Count the words left in the chapter from the page shown, and those on
+   --  it, where the page or chapter changed since.
+   procedure Update_Pace (S : in out Session);
+   --  Whether every chapter of the reading order is counted, so that
+   --  Book_Words_Left is known.
+   function Words_Known (S : Session) return Boolean;
+   --  The words left from the page shown to the end of the reading order:
+   --  this chapter's (Chapter_Left, after Update_Pace) and the later ones'.
+   function Book_Words_Left (S : Session) return Natural
+     with Pre => Words_Known (S);
 
    --  The longest side a picture is decoded at for the viewer.
    Viewer_Side : constant := 2048;

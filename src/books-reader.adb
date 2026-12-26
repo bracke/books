@@ -4,12 +4,25 @@ with Ada.Strings.Maps;
 with Books.CFI;
 with Books.Files;
 with Books.Limits;
+with Books.Pace;
 with Books.URIs;
 with Guikit.Utf8;
 package body Books.Reader is
    use type Styles.Preferences;
    use Ada.Strings.Unbounded, Books.Errors;
    use type Types.Occurrence_ID, Types.Generation, Limits.Size;
+
+   --  No chapter counted: those of another book or rendition are not these.
+   procedure Forget_Words (S : in out Session) is
+   begin
+      S.Word_Counts.Clear;
+      S.Words_Generation := S.Words_Generation + 1;
+      S.Pace_Chapter := 0;
+      S.Pace_Page := 0;
+      S.Pace_Length := 0;
+      S.Chapter_Left := 0;
+      S.Page_Words := 0;
+   end Forget_Words;
    function Here (S : Session) return Location is (S.Doc.Occurrence, Layout.First_Byte (S.Flow, S.Page));
 
    procedure Push (List : in out Trail.Vector; Value : Location) is
@@ -291,6 +304,7 @@ package body Books.Reader is
       S.Query := Null_Unbounded_String;
       S.Pending := Idle;
       S.Page_Totals.Clear;
+      Forget_Words (S);
       S.Search_Settings := (others => <>);
       S.Matches.Clear;
       Budgets.Release (S.Matches_Charge);
@@ -443,6 +457,7 @@ package body Books.Reader is
          S.Notes_Path := Null_Unbounded_String;
          S.Caret_Chapter := 0;
          Close_Picture (S);
+         Forget_Words (S);
          Navigation.Load (S.Book, S.Pub, S.Stop, S.Guide, Status);
          if Status /= OK then
             S.Pub := Old_Pub;
@@ -1403,6 +1418,81 @@ package body Books.Reader is
       S.Notice := Invalid_URI;
    end Go_To_Page;
 
+   --  Count each chapter of the reading order not yet counted, until stopped;
+   --  one that cannot be loaded counts as none.
+   procedure Count_Book (S : in out Session) is
+      Chapter : Documents.Chapter;
+      Status : Errors.Code;
+   begin
+      if S.Word_Counts.Last_Index /= S.Pub.Spine.Last_Index then
+         S.Word_Counts.Clear;
+         S.Word_Counts.Append (-1, Ada.Containers.Count_Type (S.Pub.Spine.Last_Index));
+      end if;
+      for I in 1 .. S.Pub.Spine.Last_Index loop
+         exit when S.Stop.Requested;
+         if S.Word_Counts (I) < 0 and then S.Pub.Spine (I).Linear then
+            if I = Natural (S.Doc.Occurrence) then
+               S.Word_Counts (I) := Pace.Words (To_String (S.Doc.Visible));
+            else
+               Documents.Load (S.Book, S.Pub, S.Pub.Spine (I).ID, S.Stop, Chapter, Status, S.Options,
+                               Locked_Text => To_String (S.Locked_Text));
+               if Status = OK then
+                  S.Word_Counts (I) := Pace.Words (To_String (Chapter.Visible));
+               elsif Status not in Stopped | Source_Changed then
+                  S.Word_Counts (I) := 0;
+               end if;
+            end if;
+         end if;
+      end loop;
+   end Count_Book;
+
+   function Wants_Words (S : Session) return Boolean is
+     (S.Pending = Idle and then not S.Loading and then S.Status = OK
+      and then (S.Word_Counts.Last_Index /= S.Pub.Spine.Last_Index
+                or else (for some I in 1 .. S.Pub.Spine.Last_Index =>
+                           S.Pub.Spine (I).Linear and then S.Word_Counts (I) < 0)));
+
+   function Words_Known (S : Session) return Boolean is
+     (S.Word_Counts.Last_Index = S.Pub.Spine.Last_Index
+      and then (for all I in 1 .. S.Pub.Spine.Last_Index =>
+                  not S.Pub.Spine (I).Linear or else S.Word_Counts (I) >= 0));
+
+   procedure Update_Pace (S : in out Session) is
+      Shown : constant Natural := Natural (S.Doc.Occurrence);
+   begin
+      if Shown = S.Pace_Chapter and then S.Page = S.Pace_Page and then Length (S.Doc.Visible) = S.Pace_Length then
+         return;
+      end if;
+      S.Pace_Chapter := Shown;
+      S.Pace_Page := S.Page;
+      S.Pace_Length := Length (S.Doc.Visible);
+      if S.Flow.Rows.Is_Empty then
+         S.Chapter_Left := 0;
+         S.Page_Words := 0;
+         return;
+      end if;
+      declare
+         From : constant Natural := Natural'Min (Layout.First_Byte (S.Flow, S.Page), S.Pace_Length);
+         To : constant Natural :=
+           (if S.Page >= S.Flow.Pages then S.Pace_Length
+            else Natural'Max (From, Natural'Min (Layout.First_Byte (S.Flow, S.Page + 1), S.Pace_Length)));
+      begin
+         S.Chapter_Left := Pace.Words (Slice (S.Doc.Visible, From + 1, S.Pace_Length));
+         S.Page_Words := Pace.Words (Slice (S.Doc.Visible, From + 1, To));
+      end;
+   end Update_Pace;
+
+   function Book_Words_Left (S : Session) return Natural is
+      Count : Natural := S.Chapter_Left;
+   begin
+      for I in Natural (S.Doc.Occurrence) + 1 .. S.Pub.Spine.Last_Index loop
+         if S.Pub.Spine (I).Linear then
+            Count := Count + S.Word_Counts (I);
+         end if;
+      end loop;
+      return Count;
+   end Book_Words_Left;
+
    procedure Measure_Book (S : in out Session; Font : in out Textrender.Renderer) is
       Count : Natural := 0;
       Chapter : Documents.Chapter;
@@ -1633,6 +1723,8 @@ package body Books.Reader is
       Candidate.Match_End := S.Match_End;
       Candidate.Notes_Wanted := S.Notes_Wanted;
       Candidate.Large_Wanted := S.Large_Wanted;
+      Candidate.Word_Counts := S.Word_Counts;
+      Candidate.Words_Generation := S.Words_Generation;
       Containers.Move (S.Book, Candidate.Book);
    end Start_Work;
 
@@ -1654,6 +1746,7 @@ package body Books.Reader is
             Visit (Candidate, Font, Candidate.Origin, Reload => True);
          when Count_Pages => Measure_Book (Candidate, Font);
          when Look_Note => Load_Notes (Candidate, Candidate.Notes_Wanted);
+         when Count_Words => Count_Book (Candidate);
          when Look_Picture =>
             declare
                Code : Errors.Code;
@@ -1683,6 +1776,19 @@ package body Books.Reader is
    procedure Collect (S, Candidate : in out Session) is
    begin
       Containers.Move (Candidate.Book, S.Book);
+      if Candidate.Pending = Count_Words then
+         --  The chapters counted, kept though the count was stopped: the
+         --  count began from these, so it holds them and more.
+         if Candidate.Words_Generation = S.Words_Generation and then S.Request = Candidate.Request
+           and then Candidate.Word_Counts.Last_Index = S.Pub.Spine.Last_Index
+         then
+            S.Word_Counts.Move (Candidate.Word_Counts);
+         end if;
+         if S.Pending = Count_Words then
+            S.Pending := Idle;
+         end if;
+         return;
+      end if;
       if Candidate.Stop.Requested or else S.Pending /= Candidate.Pending or else S.Request /= Candidate.Request then
          return;
       end if;

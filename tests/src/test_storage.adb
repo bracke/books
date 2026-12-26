@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Files; use Books.Files;
 with Books.Storage; use Books.Storage;
+with Books.Pace;
 with Books.Settings;
 with Books.Styles;
 with Books.Localization;
@@ -81,7 +82,26 @@ begin
       C.Paragraphs := 0;
       C.Align := Books.Styles.Justified;
       C.Hyphenate := Books.Styles.Hyphenation_Off;
+      Assert (C.Reading_Speed = Books.Pace.Default_Speed, "the reading speed starts at the default");
+      C.Reading_Speed := 333;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
+      Assert (D.Reading_Speed = 333, "the reading speed learned is kept");
+      --  A speed written outside those learned is brought within them.
+      declare
+         Saved : constant String := To_String (Read (Root & "/settings.toml"));
+         At_Speed : constant Natural := Ada.Strings.Fixed.Index (Saved, "reading_speed = 333");
+         E : Books.Settings.Config;
+      begin
+         Assert (At_Speed > 0 and then Write (Root & "/settings.toml",
+                 Ada.Strings.Fixed.Replace_Slice (Saved, At_Speed, At_Speed + 18, "reading_speed = 99999"), True)
+                 and then Books.Settings.Load (Store, E) and then E.Reading_Speed = Books.Pace.Speed'Last,
+                 "a speed too high is the highest");
+         Assert (Write (Root & "/settings.toml",
+                 Ada.Strings.Fixed.Replace_Slice (Saved, At_Speed, At_Speed + 18, "reading_speed = 1"), True)
+                 and then Books.Settings.Load (Store, E) and then E.Reading_Speed = Books.Pace.Speed'First,
+                 "and one too low the lowest");
+         Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "saved again");
+      end;
       Assert (D.Look = Books.Settings.Sepia_Look and then D.Font = C.Font and then D.Spacing = 160
               and then D.Paragraphs = 0 and then Books.Styles."=" (D.Align, Books.Styles.Justified)
               and then Books.Styles."=" (D.Hyphenate, Books.Styles.Hyphenation_Off),

@@ -1,6 +1,7 @@
 with Ada.Containers.Indefinite_Vectors;
 with Books.Files;
 with Books.Localization;
+with Books.Pace;
 with Books.Styles;
 with Guikit.Draw;
 
@@ -34,6 +35,8 @@ package Books.Settings is
       Paragraphs : Books.Styles.Paragraph_Spacing := Books.Styles.Book_Paragraph_Spacing;
       Align : Books.Styles.Text_Alignment := Books.Styles.Book_Alignment;
       Hyphenate : Books.Styles.Hyphenation_Choice := Books.Styles.Book_Hyphenation;
+      --  Words per minute, learned from page turns, for the time left.
+      Reading_Speed : Books.Pace.Speed := Books.Pace.Default_Speed;
       Mode : Natural range 0 .. 2 := 0;
       Margin : Natural range 8 .. 140 := 36;
       Column : Positive range 320 .. 1400 := 820;

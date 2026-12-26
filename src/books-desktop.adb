@@ -12,6 +12,7 @@ with Books.Budgets;
 with Books.Limits;
 with Books.Reader;
 with Books.Files;
+with Books.Pace;
 with Books.Settings;
 with Books.Styles;
 with Books.Looks;
@@ -192,6 +193,10 @@ package body Books.Desktop is
       Edge_Armed : Boolean := False;
       --  Whether finished search results were announced: the smoke asks.
       Results_Announced : Boolean := False;
+      --  The page being read, for the reading speed: its tab, chapter and
+      --  page, when it was shown and its words.
+      Pace_Tab, Pace_Chapter, Pace_Page, Pace_Words : Natural := 0;
+      Pace_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
@@ -395,8 +400,9 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if Finished.Pending = Reader.Look_Picture then
-                           --  The picture in the viewer, sharper; nothing else moves.
+                        if Finished.Pending in Reader.Look_Picture | Reader.Count_Words then
+                           --  The picture in the viewer, sharper, or the book's
+                           --  words counted; nothing else moves.
                            if Win /= null then
                               Win.Dirty := True;
                            end if;
@@ -502,8 +508,21 @@ package body Books.Desktop is
          end loop;
       end Pump;
 
+      --  The word count gives way to what the reader does, in any tab,
+      --  keeping the chapters it counted, and goes on once Books is idle.
+      procedure Yield_Count is
+      begin
+         if Work /= null and then Work.Pending = Reader.Count_Words then
+            Work.Stop.Cancel;
+            while Work /= null loop
+               Pump (Wait => True);
+            end loop;
+         end if;
+      end Yield_Count;
+
       procedure Queue_Operation (Kind : Reader.Operation) is
       begin
+         Yield_Count;
          if Work /= null and then Active.Request = Running then
             Work.Stop.Cancel;
          end if;
@@ -543,6 +562,45 @@ package body Books.Desktop is
             end if;
          end if;
       end Prefetch;
+
+      --  Count the words of the book's chapters in the background while
+      --  nothing else is to be done, for the time left in the book.
+      procedure Count_Words is
+      begin
+         if Active /= null and then Work = null and then V.Input = Reading and then Reader.Wants_Words (Active.all)
+         then
+            Active.Pending := Reader.Count_Words;
+            Pump;
+         end if;
+      end Count_Words;
+
+      --  A page read through and turned forward tells the reader's speed:
+      --  its words over the time it was shown.
+      procedure Learn_Pace is
+         S : constant Tab := Active;
+      begin
+         if S = null or else S.Loading or else S.Status /= OK or else V.Input /= Reading or else Headless or else Smoke
+         then
+            return;
+         end if;
+         Reader.Update_Pace (S.all);
+         if V.Current = Pace_Tab and then Natural (S.Doc.Occurrence) = Pace_Chapter and then S.Page = Pace_Page then
+            return;
+         end if;
+         if V.Current = Pace_Tab
+           and then ((Natural (S.Doc.Occurrence) = Pace_Chapter and then S.Page = Pace_Page + 1)
+                     or else (Natural (S.Doc.Occurrence) = Reader.Linear_After (S.all, Pace_Chapter, True)
+                              and then S.Page = 1))
+         then
+            V.Preferences.Reading_Speed := Pace.Learn
+              (V.Preferences.Reading_Speed, Pace_Words, Ada.Calendar."-" (Ada.Calendar.Clock, Pace_Since));
+         end if;
+         Pace_Tab := V.Current;
+         Pace_Chapter := Natural (S.Doc.Occurrence);
+         Pace_Page := S.Page;
+         Pace_Words := S.Page_Words;
+         Pace_Since := Ada.Calendar.Clock;
+      end Learn_Pace;
 
       procedure Reflow_If_Needed is
          Wanted : Styles.Preferences := (if Active = null then (others => <>) else Active.Options);
@@ -711,6 +769,7 @@ package body Books.Desktop is
          Asked : constant Glfw.Open_Requests.Path_Vectors.Vector := Glfw.Open_Requests.Take (Tabs'Last + 1);
       begin
          if not Win.Drops.Pending.Is_Empty or else not Asked.Is_Empty then
+            Yield_Count;
             V.Input := Reading;
             for Path of Win.Drops.Pending loop
                Add (Path);
@@ -743,6 +802,7 @@ package body Books.Desktop is
                end if;
             end;
          end if;
+         Learn_Pace;
          Draw (Active, V, Font, Batch);
       end Render;
 
@@ -1720,6 +1780,7 @@ package body Books.Desktop is
       --  A move to another chapter that an event staged runs on the loader, so the window stays live.
       procedure Dispatch (E : Event) is
       begin
+         Yield_Count;
          Handle (E);
          if Active /= null and then Active.Queued then
             Active.Queued := False;
@@ -2403,6 +2464,7 @@ package body Books.Desktop is
          end loop;
          Win.Count := 0;
          Prefetch;
+         Count_Words;
          W.Get_Framebuffer_Size (Native, FW, FH);
          if not Headless and then FW > 0 then
             declare

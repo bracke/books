@@ -102,6 +102,13 @@ package Books.Rendering is
       return Natural;
 
    function Typeset_Value (V : View; S : Reader.Session; Row : Typeset_Row) return String;
+   --  Minutes as the status line shows them: "under a minute", "12 min",
+   --  "3 h 20 min", in the interface language.
+   function Duration_Text (Minutes : Natural) return String;
+   --  The time left in the chapter, and in the book once every chapter is
+   --  counted, at the reader's speed; "" where the chapter has no text left
+   --  to read. Wants Reader.Update_Pace first.
+   function Time_Left (V : View; S : Reader.Session) return String;
    --  The viewer's zoom: from 1 (the picture fits the window) to Max_Zoom.
    Max_Zoom : constant := 16.0;
    --  Where the viewer draws the picture, and the rectangle it is shown in.

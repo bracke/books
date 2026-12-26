@@ -20,6 +20,7 @@ with Books.Navigation;
 with Books.CFI;
 with Books.Layout;
 with Books.Hyphenation;
+with Books.Pace;
 with Books.Last_Resort;
 with Books.Jobs;
 with Guikit.Vulkan;
@@ -3094,6 +3095,157 @@ begin
            & "bbbb</p>", 70);
       Assert (Count ("~") = 0 and then Count ("aaaa|") + Count ("aaaa |") = 0,
               "hyphens: none breaks at no soft hyphen " & Drawn);
+      Ada.Directories.Delete_File (File);
+   end;
+   --  Reading time: words counted, a speed learned from page turns, and the
+   --  time left in the chapter and the book, counted in the background.
+   declare
+      Mark : constant String := Character'Val (16#EF#) & Character'Val (16#BF#) & Character'Val (16#BC#);
+      Words_100 : constant String := Ada.Strings.Fixed."*" (100, "word ");
+      --  Three Han characters, and three Thai letters.
+      Japanese : constant String :=
+        Character'Val (16#E6#) & Character'Val (16#97#) & Character'Val (16#A5#) & Character'Val (16#E6#) &
+        Character'Val (16#9C#) & Character'Val (16#AC#) & Character'Val (16#E8#) & Character'Val (16#AA#) &
+        Character'Val (16#9E#);
+      Thai : constant String :=
+        Character'Val (16#E0#) & Character'Val (16#B9#) & Character'Val (16#84#) & Character'Val (16#E0#) &
+        Character'Val (16#B8#) & Character'Val (16#97#) & Character'Val (16#E0#) & Character'Val (16#B8#) &
+        Character'Val (16#A2#);
+      Pace_OPF : constant String :=
+        "<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='id'>"
+        & "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Fixture</dc:title>"
+        & "<dc:identifier id='id'>urn:example:books</dc:identifier><dc:language>en</dc:language>"
+        & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta></metadata><manifest>"
+        & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
+        & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='t' href='two.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='a' href='aside.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='h' href='three.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='b' href='bad.xhtml' media-type='application/xhtml+xml'/>"
+        & "</manifest><spine><itemref idref='c'/><itemref idref='t'/><itemref idref='a' linear='no'/>"
+        & "<itemref idref='h'/><itemref idref='b'/></spine></package>";
+      function Page (Body_Text : String) return String is
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body>" & Body_Text & "</body></html>");
+      Worker : Session;
+   begin
+      Assert (Books.Pace.Words ("") = 0 and then Books.Pace.Words ("  one two" & ASCII.LF & "three ") = 3,
+              "words are runs between white space");
+      Assert (Books.Pace.Words ("Hello " & Japanese) = 4 and then Books.Pace.Words (Thai) = 3,
+              "each character of a script without spaces is a word");
+      Assert (Books.Pace.Words ("a" & Character'Val (16#C2#) & Character'Val (16#A0#) & "b " & Mark & " c") = 3,
+              "a no-break space parts words; the mark for a picture is none");
+      Assert (Books.Pace.Learn (250, 300, 60.0) = 263, "a page read at 300 words a minute moves the speed a quarter");
+      Assert (Books.Pace.Learn (250, 19, 5.0) = 250 and then Books.Pace.Learn (250, 30, 1.9) = 250
+              and then Books.Pace.Learn (250, 3_000, 601.0) = 250,
+              "but not a page too short, skimmed or put down");
+      Assert (Books.Pace.Learn (250, 20, 2.0) = 338, "the shortest page, read fast, still counts");
+      Assert (Books.Pace.Learn (250, 2_000, 59.0) = 250 and then Books.Pace.Learn (250, 40, 60.0) = 250,
+              "but not one read faster or slower than any reader");
+      Assert (Books.Pace.Minutes (0, 250) = 0 and then Books.Pace.Minutes (250, 250) = 1
+              and then Books.Pace.Minutes (251, 250) = 2, "minutes are rounded up");
+      Books.Localization.Select_Language (Books.Localization.English);
+      Assert (Duration_Text (0) = "Under a minute" and then Duration_Text (12) = "12 min"
+              and then Duration_Text (60) = "1 h" and then Duration_Text (200) = "3 h 20 min",
+              "durations " & Duration_Text (200));
+      Books.Localization.Select_Language (Books.Localization.German);
+      Assert (Duration_Text (200) = "3 Std. 20 Min.", "in German " & Duration_Text (200));
+      Books.Localization.Select_Language (Books.Localization.English);
+      --  Chapters of 300, 100 (outside the reading order: not counted) and
+      --  200 words after the first one's 500.
+      Fixtures.Write (File, Fixtures.Build
+        (Package_XML => Pace_OPF, Chapter_XML => Page ("<p>" & Ada.Strings.Fixed."*" (5, Words_100) & "</p>"),
+         Extra => Fixtures.File ("two.xhtml", Page ("<p>" & Ada.Strings.Fixed."*" (3, Words_100) & "</p>"))
+           & Fixtures.File ("aside.xhtml", Page ("<p>" & Words_100 & "</p>"))
+           & Fixtures.File ("three.xhtml", Page ("<p>" & Words_100 & "</p><p>" & Words_100 & "</p>"))
+           --  One that cannot be read counts as none.
+           & Fixtures.File ("bad.xhtml", "<html><p>" & Words_100)));
+      Open (S, File, Font, 400, 300);
+      Assert (S.Status = OK and then S.Flow.Pages > 1, "a chapter of several pages");
+      Update_Pace (S);
+      Assert (S.Chapter_Left = 500 and then S.Page_Words in 1 .. 499, "the words left in the chapter and on the page");
+      Assert (Wants_Words (S) and then not Words_Known (S), "the book's words are not yet counted");
+      S.Pending := Look_Up;
+      Assert (not Wants_Words (S), "nor counted while another operation is pending");
+      S.Pending := Idle;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Time_Left (V, S) = "2 min left in this chapter",
+              "the chapter's time at the default speed: " & Time_Left (V, S));
+      S.Pending := Count_Words;
+      Start_Work (S, Worker);
+      Process (Worker, Font);
+      Collect (S, Worker);
+      Assert (S.Pending = Idle and then Words_Known (S) and then S.Word_Counts (2) = 300
+              and then S.Word_Counts (3) = -1 and then S.Word_Counts (4) = 200 and then S.Word_Counts (5) = 0
+              and then not Wants_Words (S),
+              "counted in the background; a chapter outside the reading order is not, one unread counts none");
+      Assert (Book_Words_Left (S) = 1_000, "the words left in the book");
+      V.Preferences.Reading_Speed := 500;
+      Draw (S'Access, V, Font, Batch);
+      Assert (Time_Left (V, S) = "1 min left in this chapter    2 min left in the book",
+              "at the reader's speed, the chapter's and the book's: " & Time_Left (V, S));
+      Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index (To_String (N.Name), "left in the book") > 0),
+              "a screen reader hears it with the page");
+      --  Under half a minute's reading is under a minute; nothing left, nothing shown.
+      V.Preferences.Reading_Speed := 2_000;
+      Assert (Ada.Strings.Fixed.Index (Time_Left (V, S), "Under a minute left in this chapter") = 1,
+              "a little left: " & Time_Left (V, S));
+      S.Chapter_Left := 0;
+      Assert (Time_Left (V, S) = "", "no words left: no time shown");
+      S.Pace_Page := 0;
+      V.Preferences.Reading_Speed := 500;
+      S.Page := S.Flow.Pages;
+      Update_Pace (S);
+      Assert (S.Chapter_Left < 500 and then S.Chapter_Left = S.Page_Words, "on the last page, only its words are left");
+      --  A count stopped keeps the chapters counted, those already known
+      --  here staying as they are; one for another book is dropped.
+      S.Word_Counts (2) := -1;
+      S.Word_Counts (4) := 7;
+      S.Pending := Count_Words;
+      Start_Work (S, Worker);
+      Worker.Stop.Cancel;
+      Process (Worker, Font);
+      Collect (S, Worker);
+      Assert (S.Pending = Idle and then S.Word_Counts (2) = -1 and then S.Word_Counts (4) = 7,
+              "stopped before a chapter: nothing more counted, and nothing pending");
+      --  Each run in a worker of its own, as the desktop's.
+      declare
+         Later, Other : Session;
+      begin
+         S.Pending := Count_Words;
+         Start_Work (S, Later);
+         Process (Later, Font);
+         Collect (S, Later);
+         Assert (S.Word_Counts (2) = 300 and then S.Word_Counts (4) = 7, "the rest counted later");
+         S.Word_Counts (2) := -1;
+         S.Pending := Count_Words;
+         Start_Work (S, Other);
+         Process (Other, Font);
+         S.Words_Generation := S.Words_Generation + 1;
+         Collect (S, Other);
+         Assert (S.Word_Counts (2) = -1 and then S.Pending = Idle, "a count for another book is not kept");
+         S.Pending := Turn;
+         Collect (S, Other);
+         Assert (S.Pending = Turn, "nor does it clear another operation");
+      end;
+      S.Pending := Idle;
+      --  A count still running when the book is opened again is not kept.
+      declare
+         Earlier : Session;
+      begin
+         S.Pending := Count_Words;
+         Start_Work (S, Earlier);
+         Process (Earlier, Font);
+         Collect (S, Earlier);
+         S.Pending := Count_Words;
+         Start_Work (S, Earlier);
+         Process (Earlier, Font);
+         Books.Containers.Move (Earlier.Book, S.Book);
+         Open (S, File, Font, 400, 300);
+         Assert (S.Word_Counts.Is_Empty and then Wants_Words (S), "opening a book forgets the counts");
+         S.Pending := Count_Words;
+         Collect (S, Earlier);
+         Assert (S.Word_Counts.Is_Empty, "and a count for it before is dropped");
+      end;
       Ada.Directories.Delete_File (File);
    end;
    Test_Endurance (Font);
