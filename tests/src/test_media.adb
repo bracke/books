@@ -1090,10 +1090,10 @@ begin
          declare
             use type Guikit.Draw.Accessibility_Role;
          begin
-         Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link and then N.Name = "Far away")
-                 and then (for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link
-                           and then N.Name = "https://example.org/drawn"),
-                 "a drawing's links for a screen reader");
+            Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link and then N.Name = "Far away")
+                    and then (for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Link
+                              and then N.Name = "https://example.org/drawn"),
+                    "a drawing's links for a screen reader");
          end;
          Books.Reader.Activate (S, Font, Row.X + 15.0, Row.Y + 10.0, 0, Web);
          Assert (S.Page = 1 and then Length (Web) = 0 and then S.Notice = OK, "between them, nothing");

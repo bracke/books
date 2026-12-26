@@ -93,7 +93,9 @@ once decoded again at up to 2048 pixels, zoomed with the wheel, + and -, moved b
 the arrow keys, fitted again with 0 and closed with Esc or a click. Beside the page number,
 Books shows how long the rest of the chapter takes to read, and the rest of the book once it
 has counted the book's words in the background, at a speed learned from the reader's own page
-turns (250 words a minute until then, kept in settings.toml). The renderer uses DejaVu Sans with pair kerning,
+turns (250 words a minute until then, kept in settings.toml). MathML formulas are typeset in
+the text: fractions, scripts, roots, limits, tables and stretched fences, with their tokens'
+text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
 book's own fonts included, Korean among them. A screen reader reads each page as a document

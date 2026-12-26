@@ -1,6 +1,7 @@
 with Ada.Text_IO;
 with Ada.Streams.Stream_IO;
 with Test_Media;
+with Test_Math;
 with Test_Damaged;
 with Test_Stress;
 with Test_Storage;
@@ -472,6 +473,12 @@ procedure Books_Tests is
       Test_Media;
    end Media;
 
+   procedure Formulas (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Math;
+   end Formulas;
+
    procedure Damaged (T : in out Context) is
       pragma Unreferenced (T);
    begin
@@ -499,6 +506,7 @@ procedure Books_Tests is
       S.Add_Test (Caller.Create ("normalized primary spine search", Search'Access));
       S.Add_Test (Caller.Create ("reading state and annotations", Storage'Access));
       S.Add_Test (Caller.Create ("image aspect and fallbacks", Media'Access));
+      S.Add_Test (Caller.Create ("MathML formulas", Formulas'Access));
       S.Add_Test (Caller.Create ("damaged and hostile books", Damaged'Access));
       S.Add_Test (Caller.Create ("layout and loader stress", Stress'Access));
       return S;

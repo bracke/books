@@ -28,6 +28,7 @@ with Books.Styles;
 with Books.Media;
 with Books.Embedded;
 with Books.Hyphenation;
+with Books.Math;
 with Ada.Wide_Wide_Characters.Handling;
 
 package body Books.Layout is
@@ -49,6 +50,8 @@ package body Books.Layout is
       --  A line may end after it with a hyphen: a soft hyphen, or a place the
       --  language's patterns allow one in a word.
       Hyphen : Boolean := False;
+      --  A formula set as one piece (Books.Math): its math element.
+      Formula : Natural := 0;
    end record;
    package Clusters is new Ada.Containers.Vectors (Positive, Cluster);
    --  A shaped glyph as the font's GPOS places it, in layout units: drawn at
@@ -2477,6 +2480,9 @@ package body Books.Layout is
          --  The row's columns, valid when Column_Size > 0.0.
          Starts : Column_Starts := [others => 0.0];
          Initial_Row : constant Positive := Result.Rows.Last_Index + 1;
+         Formulas : Math.Box_Maps.Map;  --  The paragraph's formulas as set, by math element.
+         function Formula_Advance (C : Natural; N : Positive) return Float is (Advance (C, N));
+         function Set_Formula is new Math.Typeset (Formula_Advance);
 
          --  Compact same-node runs of letters of one script in place. A font
          --  substitution changes only the displayed glyph and its geometry,
@@ -2745,6 +2751,41 @@ package body Books.Layout is
             Points.Set_Length (Ada.Containers.Count_Type (Output - 1));
          end Shape_Runs;
 
+         --  Each formula's clusters as one, as wide as the formula is set:
+         --  a line breaks before or after a formula, not in it.
+         procedure Join_Formulas is
+            Output : Natural := 0;
+            I : Positive := 1;
+            --  The formula a cluster is part of: a space before it is the text's.
+            function Formula_Of (P : Cluster) return Natural is
+              (if Doc.Info (P.Node).Formula /= 0 and then P.First >= Doc.Info (Doc.Info (P.Node).Formula).First
+               then Doc.Info (P.Node).Formula else 0);
+         begin
+            while I <= Points.Last_Index loop
+               declare
+                  P : Cluster := Points (I);
+                  F : constant Natural := Formula_Of (P);
+                  J : Positive := I;
+               begin
+                  if F /= 0 then
+                     while J < Points.Last_Index and then Formula_Of (Points (J + 1)) = F loop
+                        J := J + 1;
+                     end loop;
+                     if not Formulas.Contains (F) then
+                        Formulas.Insert (F, Set_Formula (Doc, F));
+                     end if;
+                     P := (P with delta Limit => Points (J).Limit, Allowed => Points (J).Allowed,
+                                        Advance => Formulas (F).Width, Glyph_Index => 0, Tail => 0,
+                                        Shaped_Count => 0, Hyphen => False, Formula => F);
+                  end if;
+                  Output := Output + 1;
+                  Points.Replace_Element (Output, P);
+                  I := J + 1;
+               end;
+            end loop;
+            Points.Set_Length (Ada.Containers.Count_Type (Output));
+         end Join_Formulas;
+
          --  Add the kerning between neighbouring clusters of one face and size
          --  to the first one's advance, as Write_Line places them: the first
          --  one's last spacing codepoint, or its ligature glyph, with the next
@@ -2765,7 +2806,7 @@ package body Books.Layout is
                   P : Cluster renames Points.Reference (I);
                   Q : constant Cluster := Points (I + 1);
                begin
-                  if Same_Run (P.Node, Q.Node) and then P.Tail /= 0 then
+                  if Same_Run (P.Node, Q.Node) and then P.Tail /= 0 and then Q.Formula = 0 then
                      P.Advance := P.Advance + Kern (P.Tail, First_Point (Q), Q.Node, P.Glyph_Index, Q.Glyph_Index);
                   end if;
                end;
@@ -2786,7 +2827,7 @@ package body Books.Layout is
             end Lead;
             --  A letter of a word that may be hyphenated: an unshaped cluster.
             function Letter (J : Positive) return Boolean is
-              (Points (J).Shaped_Count = 0 and then Lead (J) <= 16#10FFFF#
+              (Points (J).Shaped_Count = 0 and then Points (J).Formula = 0 and then Lead (J) <= 16#10FFFF#
                and then Ada.Wide_Wide_Characters.Handling.Is_Letter (Wide_Wide_Character'Val (Lead (J))));
             J : Positive := 1;
          begin
@@ -3123,6 +3164,35 @@ package body Books.Layout is
                Base := 0;
             end Add_Shaped;
 
+            --  A formula's glyphs and rules where it is set, the row as
+            --  high and deep as it needs.
+            procedure Add_Formula (J : Positive) is
+               Part : Cluster renames Points (J);
+               Style : Computed renames Node_Of (Part.Node).Style;
+               Set : Math.Box renames Formulas.Constant_Reference (Part.Formula);
+            begin
+               if Column_Size > 0.0 and then Column /= Doc.Info (Part.Node).Column then
+                  Column := Doc.Info (Part.Node).Column;
+                  Cursor := Starts (Column);
+               end if;
+               for P of Set.Pieces loop
+                  Result.Items.Append (Glyph'(P.Codepoint, P.Node, P.First, P.Limit, Cursor + P.X, P.Advance, 0,
+                                              P.Rise, 0, P.Scale, 0));
+               end loop;
+               --  What it sets covers its text, even where it draws nothing.
+               if Set.Pieces.Is_Empty then
+                  Result.Items.Append (Glyph'(32, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0));
+               end if;
+               Cursor := Cursor + Set.Width;
+               Ascent := Float'Max (Ascent, Set.Height - Style.Baseline);
+               Descent := Float'Max (Descent, Set.Depth + Style.Baseline);
+               Leading := Float'Max (Leading, Style.Leading * Style.Size);
+               Previous := 0;
+               Previous_Point := 0;
+               Base := 0;
+               Spacing := 0;
+            end Add_Formula;
+
             procedure Add (C : Natural; J : Positive) is
                Part : Cluster renames Points (J);
                Style : Computed renames Node_Of (Part.Node).Style;
@@ -3212,9 +3282,13 @@ package body Books.Layout is
                      begin
                         --  A shaped cluster is placed once, from its own glyphs, at
                         --  its first chunk; its scalars' chunks are not drawn.
-                        if Points (J).Shaped_Count > 0 then
+                        if Points (J).Shaped_Count > 0 or else Points (J).Formula /= 0 then
                            if J /= Last_Shaped then
-                              Add_Shaped (J);
+                              if Points (J).Formula /= 0 then
+                                 Add_Formula (J);
+                              else
+                                 Add_Shaped (J);
+                              end if;
                               Last_Shaped := J;
                            end if;
                            Placed := False;
@@ -3249,7 +3323,9 @@ package body Books.Layout is
                      Pos : Integer := Points (J).First + 1;
                      C : Natural;
                   begin
-                     if Points (J).Shaped_Count > 0 then
+                     if Points (J).Formula /= 0 then
+                        Add_Formula (J);
+                     elsif Points (J).Shaped_Count > 0 then
                         Add_Shaped (J);
                      elsif Composed_Hangul (Points (J).First + 1, Points (J).Limit + 1) /= 0 then
                         Add (Composed_Hangul (Points (J).First + 1, Points (J).Limit + 1), J);
@@ -3328,12 +3404,13 @@ package body Books.Layout is
                end loop;
                Measure (A, B, Node, Step, Tail);
                Points.Append (Cluster'(A - 1, B - 1, Node, Step, Opportunities (Opportunity) = Boundaries (J + 1), 0,
-                                       Tail, 0, 0, 0, False));
+                                       Tail, 0, 0, 0, False, 0));
             end;
          end loop;
          if Can_Shape then
             Shape_Runs (Guikit.Bidi.Needs_Layout (Data));
          end if;
+         Join_Formulas;
          Kern_Clusters;
          Hyphenate_Words (Guikit.Bidi.Needs_Layout (Data));
          Block := Points (1).Node;
@@ -3407,7 +3484,9 @@ package body Books.Layout is
             Normal := Points;
             Line_Mode := True;
             for P of Points loop
-               Measure (P.First + 1, P.Limit + 1, P.Node, P.Advance, P.Tail);
+               if P.Formula = 0 then
+                  Measure (P.First + 1, P.Limit + 1, P.Node, P.Advance, P.Tail);
+               end if;
             end loop;
             Kern_Clusters;
          end if;

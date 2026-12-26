@@ -2,6 +2,7 @@ with Ada.Containers;
 with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
 with Books.Layout;
+with Books.Math;
 with Books.Media;
 with Books.Pace;
 with Books.Styles;
@@ -1052,7 +1053,30 @@ package body Books.Rendering is
                               Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
                                    Integer (G.Advance), 1, Color);
                            end if;
-                           if G.Codepoint > 32 and then
+                           --  A formula, for a screen reader: what it says, where it is.
+                           if Doc.Info (G.Node).Formula /= 0 and then (I = Row.Start_Glyph
+                             or else Doc.Info (Flow.Items (I - 1).Node).Formula /= Doc.Info (G.Node).Formula)
+                           then
+                              declare
+                                 F : constant Positive := Doc.Info (G.Node).Formula;
+                                 Left, Right : Float := G.X;
+                              begin
+                                 for K in I .. Row.End_Glyph loop
+                                    exit when Doc.Info (Flow.Items (K).Node).Formula /= F;
+                                    Left := Float'Min (Left, Flow.Items (K).X);
+                                    Right := Float'Max (Right, Flow.Items (K).X + Flow.Items (K).Advance);
+                                 end loop;
+                                 Describe (Role_Image, Books.Math.Spoken (Doc, F),
+                                           Integer'Max (L, Integer (Float (L) + Row.X + Left)),
+                                           Integer'Max (Top (V), Base + Integer (Row.Y)),
+                                           Integer'Max (1, Integer (Right - Left)),
+                                           Integer'Max (1, Integer (Row.Height)));
+                              end;
+                           end if;
+                           if G.Codepoint = Books.Math.Bar then
+                              Fill (Integer (X), Integer (Y - G.Scale / 2.0), Integer'Max (1, Integer (G.Advance)),
+                                    Integer'Max (1, Integer (G.Scale)), Color);
+                           elsif G.Codepoint > 32 and then
                              Load_Document (G.Codepoint, (if Own then Face_Of else 0),
                                             G.Glyph_Index, Style.Italic, G.Font_Index)
                            then

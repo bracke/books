@@ -32,6 +32,10 @@ package Books.Documents is
       Counter : Integer := 0;
       Span : Positive := 1;  --  How many table columns a cell spans.
       Link_Node : Natural := 0;
+      --  The MathML math element the node is in, or is: 0 outside formulas.
+      --  Layout sets a formula as one piece (Books.Math); of its text only
+      --  its tokens' (mi, mn, mo, mtext, ms) is in Visible.
+      Formula : Natural := 0;
       Suppressed : Boolean := False;
       --  A block's ::first-line style, in its chapter's First_Lines.
       First_Line : Natural := 0;

@@ -9,6 +9,7 @@ package body Books.Documents is
    use Books.Errors, Books.Styles;
    use type Types.Publication_ID;
    HTML : constant String := "http://www.w3.org/1999/xhtml";
+   MathML : constant String := "http://www.w3.org/1998/Math/MathML";
    --  Books' own attributes on elements it rewrites.
    Inline_URI : constant String := "urn:books:inline";
    EPUB : constant String := "http://www.idpf.org/2007/ops";
@@ -101,6 +102,8 @@ package body Books.Documents is
    begin
       if E.Is_Text then
          return Text_Node;
+      elsif To_String (E.URI) = MathML then
+         return Generic_Element;
       elsif XML.Token (Kind, "footnote") or else XML.Token (Kind, "endnote") then
          return Footnote;
       elsif Tag = "a" then
@@ -272,6 +275,11 @@ package body Books.Documents is
       --  Its letter stays part of its word: that break is not the book's text.
       function Letter_Box (E : XML.Element) return Boolean is
         (not E.Is_Text and then To_String (E.Name) = "::first-letter");
+
+      --  A MathML token element, whose text a formula shows.
+      function Math_Token (Parent : Natural) return Boolean is
+        (Parent /= 0 and then not Result.Tree (Parent).Is_Text and then To_String (Result.Tree (Parent).URI) = MathML
+         and then To_String (Result.Tree (Parent).Name) in "mi" | "mn" | "mo" | "mtext" | "ms");
 
       procedure Close is
       begin
@@ -635,16 +643,67 @@ package body Books.Documents is
          end if;
          if Current /= 0 then
             N.Link_Node := Result.Info (Current).Link_Node;
+            N.Formula := Result.Info (Current).Formula;
             N.Column := Result.Info (Current).Column;
             N.Span := Result.Info (Current).Span;
             N.Table_Node := Result.Info (Current).Table_Node;
+         end if;
+         if not E.Is_Text and then To_String (E.URI) = MathML and then Tag = "math" and then N.Formula = 0 then
+            N.Formula := I;
+         end if;
+         --  A formula is a block where display="block", else in its line;
+         --  what is in it is laid out by Books.Math, inline. An mi of one
+         --  character is italic unless its mathvariant says otherwise.
+         if N.Formula = I then
+            N.Style.Floating := Styles.No_Float;
+            if XML.Get (E, "display") = "block" then
+               N.Style.Display := Block_Box;
+               N.Style.Align := Styles.Center;
+               --  Room above and below a displayed formula, unless the book sets its own.
+               if N.Style.Margin.Top = 0.0 then
+                  N.Style.Margin.Top := 0.5 * N.Style.Size;
+               end if;
+               if N.Style.Margin.Bottom = 0.0 then
+                  N.Style.Margin.Bottom := 0.5 * N.Style.Size;
+               end if;
+            elsif N.Style.Display /= Hidden then
+               N.Style.Display := Inline_Box;
+            end if;
+         elsif N.Formula /= 0 then
+            N.Style.Floating := Styles.No_Float;
+            N.Style.Position := Styles.Static_Position;
+            if N.Style.Display /= Hidden then
+               N.Style.Display := Inline_Box;
+            end if;
+            if E.Is_Text and then Current /= 0 and then To_String (Result.Tree (Current).Name) = "mi" then
+               declare
+                  Variant : constant String := XML.Get (Result.Tree (Current), "mathvariant");
+                  Word : constant String := Ada.Strings.Fixed.Trim (To_String (E.Content), Ada.Strings.Both);
+                  At_Byte : Integer := Word'First;
+                  Code : Natural := 0;
+               begin
+                  if Word'Length > 0 then
+                     Guikit.Utf8.Decode_Next_Codepoint (Word, At_Byte, Code);
+                  end if;
+                  N.Style.Italic := (if Variant = "" then At_Byte > Word'Last and then Word'Length > 0
+                                     else Variant in "italic" | "bold-italic" | "sans-serif-italic"
+                                       | "sans-serif-bold-italic");
+                  if Variant in "bold" | "bold-italic" | "bold-sans-serif" | "sans-serif-bold-italic" then
+                     N.Style.Weight := 700;
+                  end if;
+               end;
+            end if;
          end if;
          N.Generated := (Current /= 0 and then Result.Info (Current).Generated)
            or else (not E.Is_Text and then To_String (E.Name) in "::before" | "::after");
          In_Generated := N.Generated;
          N.Suppressed := (Current /= 0 and then Result.Info (Current).Suppressed)
            or else (E.Parent = 1 and then I /= Body_Index)
-           or else (not E.Is_Text and then E.URI /= HTML)
+           or else (not E.Is_Text and then E.URI /= HTML and then not (To_String (E.URI) = MathML and then
+                                                                       (N.Formula /= 0 or else Tag = "math")))
+           or else (N.Formula /= 0 and then not E.Is_Text and then Tag in "annotation" | "annotation-xml")
+           --  In a formula only the tokens' text is shown; the rest is layout's.
+           or else (N.Formula /= 0 and then E.Is_Text and then not Math_Token (Current))
            or else Tag in "head" | "script" | "style" | "object" | "iframe" | "embed" | "template" | "audio" | "video"
            or else (for some F of E.Fields => F.URI = "" and then F.Name = "hidden")
            or else N.Style.Display = Hidden;
@@ -743,6 +802,11 @@ package body Books.Documents is
             end if;
          end if;
          N.First := Position;
+         --  The space or break before a formula is the text's before it.
+         if N.Formula = I and then not N.Suppressed then
+            Flush;
+            N.First := Position;
+         end if;
          if not N.Suppressed then
             case N.Kind is
                when Text_Node => Emit (To_String (E.Content), N.Style.Spaces);
