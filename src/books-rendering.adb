@@ -5,6 +5,8 @@ with Books.Layout;
 with Books.Math;
 with Books.Media;
 with Books.Pace;
+with Books.Storage;
+with Ada.Calendar;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
@@ -1369,7 +1371,7 @@ package body Books.Rendering is
                   Y : Natural := P (88);
                   procedure Field (Value : String) is
                   begin
-                     if Value /= "" then
+                     if Value /= "" and then Y <= V.Height - P (40) then
                         Label (Value, P (12), Y, Sidebar (V) - P (6));
                         Describe (Role_Static_Text, Value, 0, Y - P (20), Sidebar (V), P (28));
                         Y := Y + P (28);
@@ -1388,6 +1390,34 @@ package body Books.Rendering is
                   Field (To_String (S.Pub.Identifier));
                   Field (To_String (S.Doc.Path));
                   Field (Text ("chapter") & S.Doc.Occurrence'Image & " /" & S.Pub.Spine.Last_Index'Image);
+                  --  Reading statistics: this book's, then the reader's.
+                  declare
+                     Today : constant Statistics.Day := Statistics.Day_Of (Ada.Calendar.Clock);
+                     Book : constant Statistics.Book_Record := Statistics.Book (V.Stats, Storage.Key (S.Pub.ID));
+                     function Count (N : Natural) return String is (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+                     function Spent (Seconds : Natural) return String is
+                       (if Seconds < 60 then Text ("time.minutes", "minutes", "0") else Duration_Text (Seconds / 60));
+                     procedure Line (Key : String; Seconds : Natural) is
+                     begin
+                        Field (Text (Key, "time", Spent (Seconds)));
+                     end Line;
+                  begin
+                     Y := Y + P (14);
+                     Field (Text ("stats"));
+                     Line ("stats.book", Book.Seconds);
+                     if Book.Finished /= Statistics.No_Day then
+                        Field (Text ("stats.finished", "date", Statistics.Image (Book.Finished)));
+                     end if;
+                     Line ("stats.today", Statistics.Between (V.Stats, Today, Today));
+                     Line ("stats.week", Statistics.Between (V.Stats, Today - 6, Today));
+                     Line ("stats.month", Statistics.Between (V.Stats, Today - 29, Today));
+                     Line ("stats.year", Statistics.Between (V.Stats, Statistics.Year_Start (Today), Today));
+                     Line ("stats.total", Statistics.Total (V.Stats));
+                     Field (Text ("stats.streak", "count", Count (Statistics.Streak (V.Stats, Today))));
+                     Field (Text ("stats.done", "year",
+                                  Count (Statistics.Finished_Between (V.Stats, Statistics.Year_Start (Today), Today)),
+                                  "total", Count (Statistics.Finished_Between (V.Stats, 0, Today))));
+                  end;
                end;
             elsif V.Panel and then V.Typeset then
                Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);

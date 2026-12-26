@@ -6,6 +6,7 @@ with Books.Chooser;
 with Books.Documents;
 with Books.Navigation;
 with Books.Settings;
+with Books.Statistics;
 with Guikit.Draw;
 with Guikit.Fonts;
 with Guikit.Vulkan;
@@ -67,6 +68,8 @@ package Books.Rendering is
       --  screen reader's caret or selection in it is taken back from them.
       Access_Spans : Documents.Spans.Vector;
       Preferences : Settings.Config;
+      --  Reading statistics, shown in the information panel.
+      Stats : Statistics.Log;
       Notes, Export_MD, Save_Failed : Boolean := False;
       Ink : Reader.Tint := Reader.Gold;
       Buffer : Ada.Strings.Unbounded.Unbounded_String;

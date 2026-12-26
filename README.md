@@ -93,7 +93,9 @@ once decoded again at up to 2048 pixels, zoomed with the wheel, + and -, moved b
 the arrow keys, fitted again with 0 and closed with Esc or a click. Beside the page number,
 Books shows how long the rest of the chapter takes to read, and the rest of the book once it
 has counted the book's words in the background, at a speed learned from the reader's own page
-turns (250 words a minute until then, kept in settings.toml). MathML formulas are typeset in
+turns (250 words a minute until then, kept in settings.toml). The information panel (I) also
+shows reading statistics: time read in the book, today, in the last 7 and 30 days, this year
+and in all, the days read in a row and the books finished, kept in statistics.json. MathML formulas are typeset in
 the text: fractions, scripts, roots, limits, tables and stretched fences, with their tokens'
 text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan

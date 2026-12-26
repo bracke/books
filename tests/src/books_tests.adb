@@ -5,6 +5,7 @@ with Test_Math;
 with Test_Damaged;
 with Test_Stress;
 with Test_Storage;
+with Test_Statistics;
 with Test_Search;
 with Test_Reader;
 with Test_Documents;
@@ -465,6 +466,7 @@ procedure Books_Tests is
       pragma Unreferenced (T);
    begin
       Test_Storage;
+      Test_Statistics;
    end Storage;
 
    procedure Media (T : in out Context) is

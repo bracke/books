@@ -1401,6 +1401,13 @@ package body Books.Reader is
       return S.Page_Totals (Index) - S.Flow.Pages + S.Page;
    end Book_Page;
 
+   function At_Book_End (S : Session; Shown : Positive := 1) return Boolean is
+     (S.Status = Errors.OK and then not S.Loading
+      and then Positive (S.Doc.Occurrence) <= S.Pub.Spine.Last_Index
+      and then S.Pub.Spine (Positive (S.Doc.Occurrence)).Linear
+      and then Linear_After (S, Natural (S.Doc.Occurrence), True) = 0
+      and then S.Page + Shown - 1 >= S.Flow.Pages);
+
    procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural;
                          Defer : Boolean := False) is
       Previous : Natural := 0;

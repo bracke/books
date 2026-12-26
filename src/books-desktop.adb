@@ -13,6 +13,7 @@ with Books.Limits;
 with Books.Reader;
 with Books.Files;
 with Books.Pace;
+with Books.Statistics;
 with Books.Settings;
 with Books.Styles;
 with Books.Looks;
@@ -197,6 +198,12 @@ package body Books.Desktop is
       --  page, when it was shown and its words.
       Pace_Tab, Pace_Chapter, Pace_Page, Pace_Words : Natural := 0;
       Pace_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
+      --  Reading statistics: the book (its storage key), chapter, page and
+      --  scroll at the last reading action, and when it was; whether they
+      --  are written, and when they last were.
+      Read_Tracker : Statistics.Tracker := (Since => Ada.Calendar.Clock, others => <>);
+      Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Stats_Writable : Boolean := False;
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
@@ -602,6 +609,25 @@ package body Books.Desktop is
          Pace_Since := Ada.Calendar.Clock;
       end Learn_Pace;
 
+      --  A page turn or a scroll is a reading action: the time since the
+      --  last one in the same book counts (Statistics.Counted). Reaching the
+      --  book's end after a minute's reading finishes it. Written once a
+      --  minute while they change, and at the end.
+      procedure Track_Reading is
+         S : constant Tab := Active;
+         Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      begin
+         if S = null or else S.Loading or else S.Status /= OK or else Headless or else Smoke then
+            return;
+         end if;
+         Statistics.Note (Read_Tracker, V.Stats, Storage.Key (S.Pub.ID), Natural (S.Doc.Occurrence), S.Page, V.Scroll,
+                          Now, Reader.At_Book_End (S.all, (if V.Display = Spread then 2 else 1)));
+         if Stats_Writable and then V.Stats.Dirty and then Now - Stats_Written >= 60.0 then
+            Stats_Writable := Statistics.Save (Store, V.Stats);
+            Stats_Written := Now;
+         end if;
+      end Track_Reading;
+
       procedure Reflow_If_Needed is
          Wanted : Styles.Preferences := (if Active = null then (others => <>) else Active.Options);
       begin
@@ -727,6 +753,9 @@ package body Books.Desktop is
          if Persistent and then not Settings.Save (Store, V.Preferences) then
             V.Save_Failed := True;
          end if;
+         if Stats_Writable and then not Statistics.Save (Store, V.Stats) then
+            V.Save_Failed := True;
+         end if;
          while V.Count > 0 loop
             Close;
          end loop;
@@ -803,6 +832,7 @@ package body Books.Desktop is
             end;
          end if;
          Learn_Pace;
+         Track_Reading;
          Draw (Active, V, Font, Batch);
       end Render;
 
@@ -2359,6 +2389,7 @@ package body Books.Desktop is
       if not Headless and then not Smoke then
          Persistent := Files.Acquire (Store, Files.Directory);
          V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
+         Stats_Writable := Persistent and then Statistics.Load (Store, V.Stats);
          Select_Language (V.Preferences.Locale);
          V.Width := V.Preferences.Width;
          V.Height := V.Preferences.Height;

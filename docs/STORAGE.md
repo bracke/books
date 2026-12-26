@@ -11,6 +11,14 @@ headless frame rendering leave user settings alone.
   takes it from the theme. Earlier
   schema 1 files without the view fields use defaults. An unrecoverable or newer file disables
   writes. Forgetting a path also replaces the recovery copy on the next settings commit.
+- statistics.json schema 1 holds reading statistics: seconds read on each local calendar day
+  (the latest 400 days, at most a day's worth each) and, for at most 2000 books by the
+  lowercase SHA-256 of the EPUB, the seconds read, the last day read and the day the book was
+  first finished. Time counts between two reading actions (a page turn or a scroll) in one
+  book up to ten minutes apart; a longer pause counts nothing. A book is finished when its last
+  page is shown after a minute of reading it. It is written once a minute while it changes and
+  on quitting, the file before it kept as .bak; a damaged file is set aside as .broken- and the
+  backup taken. One that cannot be read disables writing it. Books does not send it anywhere.
 - The lowercase SHA-256 of the entire EPUB names a schema 1 JSON file. Its contents include
   the digest, last location, text preferences and at most 256 annotations. UUID-style IDs
   use 16 random bytes. Each mark has timestamps, color, a bookmark flag, two anchors,

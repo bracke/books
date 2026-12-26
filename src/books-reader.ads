@@ -157,6 +157,9 @@ package Books.Reader is
    function Here (S : Session) return Location;
    --  Zero means no exact count for this layout or no linear page at the current location.
    function Book_Page (S : Session) return Natural;
+   --  Whether the book's end is shown: the last page of its last linear
+   --  chapter among the Shown pages from the current one.
+   function At_Book_End (S : Session; Shown : Positive := 1) return Boolean;
    procedure Go_To_Page (S : in out Session; Font : in out Textrender.Renderer; Page : Natural;
                          Defer : Boolean := False);
    procedure Extend_Selection (S : in out Session; Forward : Boolean);
