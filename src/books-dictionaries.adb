@@ -9,8 +9,12 @@ with Ada.Wide_Wide_Characters.Handling;
 with Hostkit.Fs;
 with Books.Files;
 with Zlib;
+with Archive.Archives.Errors;
+with Archive.Compression.Zlib;
+with Archive.Types;
 
 package body Books.Dictionaries is
+   package Inflating renames Archive.Compression.Zlib;
    use Ada.Strings.Unbounded;
    use type Ada.Directories.File_Kind, Ada.Directories.File_Size, Ada.Containers.Count_Type;
 
@@ -96,13 +100,44 @@ package body Books.Dictionaries is
       end return;
    end To_String;
 
-   --  Inflate Data as Header says, to at most Limit bytes; "" on failure.
-   function Inflate (Data : String; Header : Zlib.Header_Type; Limit : Natural) return String is
-      use type Zlib.Status_Code;
-      Status : Zlib.Status_Code;
-      Out_Bytes : constant Zlib.Byte_Array := Zlib.Inflate_Limited (To_Bytes (Data), Header, Limit, Status);
+   --  Inflate the whole of Data, a stream as Mode says, to at most Limit
+   --  bytes; "" when it is not a complete stream or inflates to more.
+   function Inflate (Data : String; Mode : Inflating.Stream_Mode; Limit : Natural) return String is
+      use type Archive.Archives.Errors.Error_Code;
+      Stream : Inflating.Inflate_Stream;
+      Result : Unbounded_String;
+      Fine : Boolean := True;
+      procedure Take (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
+      begin
+         Append (Result, To_String (Bytes));
+         Continue := True;
+      end Take;
    begin
-      return (if Status = Zlib.Ok then To_String (Out_Bytes) else "");
+      Inflating.Open (Stream, Mode, (Max_Output_Bytes => Archive.Types.Uncompressed_Size (Limit),
+                                     Max_Ratio => 100_000));
+      declare
+         Step : constant Inflating.Stream_Step_Result := Inflating.Append_Chunks (Stream, To_Bytes (Data),
+                                                                                   Take'Access);
+      begin
+         Fine := Step.Status = Archive.Archives.Errors.Ok and then not Step.Output_Limited;
+      end;
+      if Fine then
+         declare
+            Step : constant Inflating.Stream_Step_Result := Inflating.Finish_Chunks (Stream, Take'Access);
+         begin
+            Fine := Step.Status = Archive.Archives.Errors.Ok and then Step.Stream_Ended and then not Step.Output_Limited;
+         end;
+      end if;
+      declare
+         Closed : constant Inflating.Stream_Close_Result := Inflating.Close (Stream);
+         pragma Unreferenced (Closed);
+      begin
+         null;
+      end;
+      return (if Fine then To_String (Result) else "");
+   exception
+      when others =>
+         return "";
    end Inflate;
 
    function Lower_ASCII (C : Character) return Character is
@@ -285,7 +320,7 @@ package body Books.Dictionaries is
          return;
       end if;
       Item.Index := To_Unbounded_String
-        (if Path (Path'Last - 2 .. Path'Last) = ".gz" then Inflate (Read (Path, 0, Size), Zlib.Default, Max_Index)
+        (if Path (Path'Last - 2 .. Path'Last) = ".gz" then Inflate (Read (Path, 0, Size), Inflating.Auto_Wrapped, Max_Index)
          else Read (Path, 0, Size));
       declare
          Index : constant String := To_String (Item.Index);
@@ -364,7 +399,7 @@ package body Books.Dictionaries is
                --  Plain gzip: the whole body, once.
                Item.Chunks.Clear;
                Item.Whole := To_Unbounded_String
-                 (Inflate (Read (Dict, 0, File_Size (Dict)), Zlib.Default, Max_Index));
+                 (Inflate (Read (Dict, 0, File_Size (Dict)), Inflating.Auto_Wrapped, Max_Index));
                Item.Broken := Length (Item.Whole) = 0;
             else
                --  Sizes into file offsets, with the end after the last.
@@ -415,9 +450,9 @@ package body Books.Dictionaries is
             declare
                Packed : constant String := Read (To_String (Item.Body_Path), Item.Chunks (C + 1),
                                                  Item.Chunks (C + 2) - Item.Chunks (C + 1));
-               Plain : constant String := Inflate (Packed, Zlib.Raw_Deflate, Item.Chunk_Length);
+               Plain : constant String := Inflate (Packed, Inflating.Raw_Deflate, Item.Chunk_Length);
             begin
-               Append (Data, (if Plain /= "" then Plain else Inflate (Packed & Final, Zlib.Raw_Deflate,
+               Append (Data, (if Plain /= "" then Plain else Inflate (Packed & Final, Inflating.Raw_Deflate,
                                                                        Item.Chunk_Length)));
             end;
          end loop;
