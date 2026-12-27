@@ -111,7 +111,7 @@ procedure Books_Tests is
                   when OK => Success,
                   when Read_Error => IO,
                   when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected | DRM_Adobe | DRM_LCP
-                     | DRM_Apple
+                     | DRM_Apple | No_Speech
                      => Unsupported,
                   when Too_Large => Limit,
                   when Stopped => Cancelled,

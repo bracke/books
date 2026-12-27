@@ -9,6 +9,7 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Reader; use Books.Reader;
 with Books.Chooser;
+with Books.Sentences;
 with Books.Colors;
 with Books.Looks;
 with Books.Localization;
@@ -120,6 +121,69 @@ begin
       Extend_Selection (S, False);
    end loop;
    Assert (S.Page = 1 and then Selected_Text (S) = "", "shrink back to origin");
+   --  Sentences, for reading aloud.
+   declare
+      function Sentence (Text : String; From : Natural := 0) return String is
+         First, Limit : Natural;
+      begin
+         if not Books.Sentences.Next (Text, From, First, Limit) then
+            return "(none)";
+         end if;
+         return Text (Text'First + First .. Text'First + Limit - 1);
+      end Sentence;
+      Ellipsis : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#);
+      Closing : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#9D#);
+      NBSP : constant String := Character'Val (16#C2#) & Character'Val (16#A0#);
+      Long : Unbounded_String;
+      First, Limit : Natural;
+   begin
+      Assert (Sentence ("  Hello world. Next one!") = "Hello world.", "the first");
+      Assert (Sentence ("  Hello world. Next one!", 14) = "Next one!", "the next, from its space");
+      Assert (Sentence ("He said ""Stop."" Then") = "He said ""Stop.""", "a closing mark kept");
+      Assert (Sentence ("Er sagte Halt!" & Closing & " Dann") = "Er sagte Halt!" & Closing,
+              "a closing quotation mark kept");
+      Assert (Sentence ("Pi is 3.14 or so. Yes") = "Pi is 3.14 or so.", "a stop inside a number goes on");
+      Assert (Sentence ("Wait" & Ellipsis & " what?") = "Wait" & Ellipsis, "an ellipsis ends one");
+      Assert (Sentence ("Title" & ASCII.LF & "Text.") = "Title", "a line break ends one");
+      Assert (Sentence ("Ends here  " & ASCII.LF & "x") = "Ends here", "spaces before the break left out");
+      Assert (Sentence (NBSP & " Text") = "Text", "no-break space before it left out");
+      Assert (Sentence ("No stop at all") = "No stop at all", "the text's end ends one");
+      Assert (Sentence (" " & ASCII.LF & "  ") = "(none)" and then Sentence ("") = "(none)"
+              and then Sentence ("Done.", 5) = "(none)", "none left");
+      for I in 1 .. 600 loop
+         Append (Long, "words ");
+      end loop;
+      Assert (Books.Sentences.Next (To_String (Long), 0, First, Limit)
+              and then Limit - First <= Books.Sentences.Max_Length and then Limit - First > 1_900
+              and then Element (Long, Limit) = 's', "a long one cut at a space:" & Limit'Image);
+   end;
+   --  Reading aloud from the page shown: its first sentence, highlighted
+   --  where drawn, then the next; past the last, none.
+   declare
+      Count : Natural := 0;
+   begin
+      Assert (Reading_Start (S) = Here (S).Offset, "from the page's start");
+      Assert (Speak_From (S, Reading_Start (S)) and then S.Spoken_End > S.Spoken, "a sentence");
+      Assert (Spoken_Text (S) /= "" and then Ada.Strings.Fixed.Index (Spoken_Text (S), [ASCII.LF]) = 0
+              and then Spoken_Text (S) = Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End)
+              and then Speaking_Over (S, S.Spoken, S.Spoken + 1)
+              and then not Speaking_Over (S, S.Spoken_End, S.Spoken_End + 1),
+              "its text, spaced, and where it is: " & Spoken_Text (S));
+      while Speak_From (S, S.Spoken_End) loop
+         Count := Count + 1;
+         Assert (S.Page = Books.Layout.Page_At (S.Flow, S.Spoken), "its page shown");
+         exit when Count > 10_000;
+      end loop;
+      Assert (Count > 0 and then S.Spoken_End = 0 and then Spoken_Text (S) = "", "past the last, none");
+      Assert (Speak_From (S, 0), "again from the start");
+      Stop_Speaking (S);
+      Assert (S.Spoken_End = 0 and then not Speaking_Over (S, 0, 1_000_000), "stopped");
+      S.Selection_Start := 3;
+      S.Selection_End := 6;
+      Assert (Reading_Start (S) = 3, "from the selection");
+      Clear_Selection (S);
+      S.Page := 1;
+   end;
    V.Display := Spread;
    Draw (S'Access, V, Font, Batch);
    Assert (Two (V) and then V.Access_Tree.Last_Index > 12, "second column");

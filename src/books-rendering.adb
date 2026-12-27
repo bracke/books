@@ -1248,7 +1248,8 @@ package body Books.Rendering is
                               end if;
                            end loop;
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
-                             or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
+                             or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start)
+                             or else Reader.Speaking_Over (S.all, G.First, G.Limit))
                            then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);

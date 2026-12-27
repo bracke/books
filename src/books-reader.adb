@@ -2,6 +2,7 @@ with Ada.Calendar.Formatting;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Books.CFI;
+with Books.Sentences;
 with Books.Files;
 with Books.Limits;
 with Books.Pace;
@@ -1030,6 +1031,40 @@ package body Books.Reader is
          S.Extending_Left := S.Flow.Items (B).First < S.Flow.Items (A).First;
       end if;
    end Drag;
+
+   function Speak_From (S : in out Session; From : Natural) return Boolean is
+      First, Limit : Natural;
+      Text : constant String := To_String (S.Doc.Visible);
+   begin
+      if not Sentences.Next (Text, From, First, Limit) then
+         Stop_Speaking (S);
+         return False;
+      end if;
+      S.Spoken := First;
+      S.Spoken_End := Limit;
+      S.Spoken_In := S.Doc.Occurrence;
+      S.Page := Layout.Page_At (S.Flow, First);
+      return True;
+   end Speak_From;
+
+   function Reading_Start (S : Session) return Natural is
+     (if S.Selection_End > S.Selection_Start then S.Selection_Start else Here (S).Offset);
+
+   function Spoken_Text (S : Session) return String is
+   begin
+      if S.Spoken_End = 0 or else S.Spoken_In /= S.Doc.Occurrence or else S.Spoken_End > Length (S.Doc.Visible)
+      then
+         return "";
+      end if;
+      --  A sentence ends at a line break, so holds none.
+      return Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End);
+   end Spoken_Text;
+
+   procedure Stop_Speaking (S : in out Session) is
+   begin
+      S.Spoken := 0;
+      S.Spoken_End := 0;
+   end Stop_Speaking;
 
    procedure Clear_Selection (S : in out Session) is
    begin

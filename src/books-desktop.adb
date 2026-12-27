@@ -48,6 +48,7 @@ with Guikit.Fonts;
 with Guikit.Utf8;
 with Guikit.Vulkan;
 with Hostkit.Host;
+with Hostkit.Speech;
 with Hostkit.Appearance;
 with Textrender;
 
@@ -206,6 +207,11 @@ package body Books.Desktop is
       --  scroll at the last reading action, and when it was; whether they
       --  are written, and when they last were.
       Read_Tracker : Statistics.Tracker := (Since => Ada.Calendar.Clock, others => <>);
+      --  Reading aloud: whether it goes on, in which tab, and the chapter it
+      --  waits to be loaded to go on in, 0 for none.
+      Aloud : Boolean := False;
+      Aloud_Tab : Tab;
+      Aloud_Wanted : Natural := 0;
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
       Stats_Writable : Boolean := False;
       --  Page turns: the page last drawn, and whether the system asks for
@@ -535,6 +541,28 @@ package body Books.Desktop is
          end if;
       end Yield_Count;
 
+      procedure Stop_Aloud is
+      begin
+         if Aloud then
+            Hostkit.Speech.Stop;
+            if Aloud_Tab /= null then
+               Reader.Stop_Speaking (Aloud_Tab.all);
+            end if;
+         end if;
+         Aloud := False;
+         Aloud_Tab := null;
+         Aloud_Wanted := 0;
+      end Stop_Aloud;
+
+      --  Speak the sentence of S to speak, in its book's language.
+      procedure Say_Spoken (S : Tab) is
+      begin
+         if not Hostkit.Speech.Speak (Reader.Spoken_Text (S.all), To_String (S.Pub.Language)) then
+            Stop_Aloud;
+            S.Notice := No_Speech;
+         end if;
+      end Say_Spoken;
+
       procedure Queue_Operation (Kind : Reader.Operation) is
       begin
          Yield_Count;
@@ -547,6 +575,20 @@ package body Books.Desktop is
          Active.Target_Area := Area_Width (V);
          Pump;
       end Queue_Operation;
+
+      --  Past the last sentence of the chapter of S, which is shown: on to
+      --  the next chapter's start, or the end at the book's.
+      procedure Next_Aloud (S : Tab) is
+         I : constant Natural := Reader.Turn_To (S.all, True, Two (V), Landscape (V));
+      begin
+         if I = 0 then
+            Stop_Aloud;
+         else
+            Aloud_Wanted := Natural (S.Pub.Spine (I).ID);
+            S.Destination := (S.Pub.Spine (I).ID, 0);
+            Queue_Operation (Reader.Turn);
+         end if;
+      end Next_Aloud;
 
       --  In continuous mode, lay out the neighbouring chapter in the background
       --  when its edge is in view, so scrolling runs on into it.
@@ -731,6 +773,9 @@ package body Books.Desktop is
 
       procedure Close is
       begin
+         if Active /= null and then Active = Aloud_Tab then
+            Stop_Aloud;
+         end if;
          if Active /= null then
             if Saving = Active or else Active.Dirty then
                Flush;
@@ -772,6 +817,7 @@ package body Books.Desktop is
 
       procedure Cleanup is
       begin
+         Stop_Aloud;
          Flush;
          if not Headless and then not Smoke then
             Statistics.Stop (Read_Tracker, V.Stats, Ada.Calendar.Clock);
@@ -863,6 +909,40 @@ package body Books.Desktop is
          end if;
       end Take_Lookup;
 
+      --  Reading aloud goes on in the tab it started in, while shown: a
+      --  sentence spoken, the next is; past a chapter's last, the next
+      --  chapter is loaded and read from its start; past the book's, it
+      --  stops. Where no speech service answers it stops, saying so.
+      procedure Follow_Aloud is
+         S : constant Tab := Active;
+      begin
+         if not Aloud then
+            return;
+         elsif S = null or else S /= Aloud_Tab then
+            Stop_Aloud;
+         elsif S.Loading or else S.Status /= OK or else S.Pending /= Reader.Idle then
+            null;
+         elsif Aloud_Wanted /= 0 then
+            if Natural (S.Doc.Occurrence) = Aloud_Wanted then
+               Aloud_Wanted := 0;
+               if Reader.Speak_From (S.all, 0) then
+                  Say_Spoken (S);
+               else
+                  Next_Aloud (S);
+               end if;
+            end if;
+         elsif not Hostkit.Speech.Speaking then
+            if Hostkit.Speech.Failed then
+               Stop_Aloud;
+               S.Notice := No_Speech;
+            elsif Reader.Speak_From (S.all, S.Spoken_End) then
+               Say_Spoken (S);
+            else
+               Next_Aloud (S);
+            end if;
+         end if;
+      end Follow_Aloud;
+
       --  A turn to another page slides where the setting and the system allow it.
       procedure Follow_Turn is
          S : constant Tab := Active;
@@ -903,6 +983,7 @@ package body Books.Desktop is
          end if;
          Learn_Pace;
          Track_Reading;
+         Follow_Aloud;
          Follow_Turn;
          Draw (Active, V, Font, Batch);
       end Render;
@@ -925,7 +1006,7 @@ package body Books.Desktop is
                Settings.Enlarge => K.Equal,
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Typeset => K.Y,
-               Settings.View_Picture => K.Z, Settings.Look_Up => K.K,
+               Settings.View_Picture => K.Z, Settings.Look_Up => K.K, Settings.Read_Aloud => K.R,
                Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
@@ -1722,6 +1803,19 @@ package body Books.Desktop is
                end if;
                V.Announcement := V.Lookup.Text;
             end;
+         elsif Key = K.R and then not E.Primary and then not E.Alt then
+            if Aloud then
+               Stop_Aloud;
+            else
+               Aloud := True;
+               Aloud_Tab := S;
+               Aloud_Wanted := 0;
+               if Reader.Speak_From (S.all, Reader.Reading_Start (S.all)) then
+                  Say_Spoken (S);
+               else
+                  Next_Aloud (S);
+               end if;
+            end if;
          elsif Key = K.Z and then not E.Primary then
             --  The first picture on the page, in the viewer.
             if Reader.First_Picture (S.all) /= 0 then
@@ -2129,6 +2223,53 @@ package body Books.Desktop is
             if V.Input /= Reading or else Reader.Viewing (Active.all) then
                return Failed (GNAT.Source_Info.Line);
             end if;
+         end if;
+         --  Reading aloud, the speech program stood in for so nothing is
+         --  heard (Windows' voice is in process, so not there): with true,
+         --  each sentence is spoken at once and the next follows; R again
+         --  stops it; with false, it stops and says no speech service
+         --  answered.
+         if Hostkit.Host.Current /= Hostkit.Host.Windows then
+            declare
+               Started : Natural;
+            begin
+               Hostkit.Speech.Use_Program ("true");
+               Reader.Clear_Selection (Active.all);
+               Press (K.R);
+               Drain;
+               if not Aloud or else Active.Spoken_End = 0 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Started := Active.Spoken_End;
+               for Tries in 1 .. 200 loop
+                  exit when Active.Spoken > Started or else not Aloud;
+                  delay 0.01;
+                  Drain;
+               end loop;
+               if Active.Spoken <= Started and then Aloud then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               if Aloud then
+                  Press (K.R);
+               end if;
+               Drain;
+               if Aloud or else Active.Spoken_End /= 0 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Hostkit.Speech.Use_Program ("false");
+               Press (K.R);
+               Drain;
+               for Tries in 1 .. 200 loop
+                  exit when not Aloud;
+                  delay 0.01;
+                  Drain;
+               end loop;
+               if Aloud or else Active.Notice /= No_Speech then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Active.Notice := OK;
+               Hostkit.Speech.Use_Program ("");
+            end;
          end if;
          --  Looking a word up: with nothing selected, K says to select one;
          --  with a word selected, the dictionaries (none here) are asked

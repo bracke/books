@@ -141,6 +141,10 @@ package Books.Reader is
       --  their rendition is read again; Marks and Aside hold 256 at most.
       Aside : Annotations.Vector;
       Match, Match_End : Natural := 0;
+      --  Read aloud: the sentence being spoken, bytes [Spoken, Spoken_End)
+      --  of chapter Spoken_In's Visible; none while Spoken_End is 0.
+      Spoken, Spoken_End : Natural := 0;
+      Spoken_In : Types.Occurrence_ID := 1;
       Selection_Start, Selection_End : Natural := 0;
       --  The reading caret, a byte offset in Caret_Chapter's visible text,
       --  which a screen reader moves and reads back; meant only while that
@@ -179,6 +183,21 @@ package Books.Reader is
    procedure Extend_Across (S : in out Session; Font : in out Textrender.Renderer;
                             Forward : Boolean; Whole : Boolean := False; Defer : Boolean := False);
    procedure Clear_Selection (S : in out Session);
+   --  Read aloud from byte From of the chapter's Visible: the first sentence
+   --  there (Books.Sentences) becomes the one spoken, and the page shown
+   --  the one it starts on; False, with none spoken, past the last.
+   function Speak_From (S : in out Session; From : Natural) return Boolean;
+   --  Where reading aloud starts: the selection's start, else the start of
+   --  the page shown.
+   function Reading_Start (S : Session) return Natural;
+   --  The sentence spoken; "" for none.
+   function Spoken_Text (S : Session) return String;
+   --  Whether bytes [First, Limit) of the chapter shown meet the sentence spoken.
+   function Speaking_Over (S : Session; First, Limit : Natural) return Boolean is
+     (S.Spoken_End > 0 and then Types."=" (S.Spoken_In, S.Doc.Occurrence)
+      and then First < S.Spoken_End and then Limit > S.Spoken);
+   --  Reading aloud stops: no sentence is spoken.
+   procedure Stop_Speaking (S : in out Session);
    --  Select the bytes [First, Last) of the chapter's Visible, clamped to
    --  it: as a screen reader asks to. An empty run clears the selection.
    procedure Select_Bytes (S : in out Session; First, Last : Natural);
