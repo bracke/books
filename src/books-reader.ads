@@ -196,6 +196,9 @@ package Books.Reader is
    function Speaking_Over (S : Session; First, Limit : Natural) return Boolean is
      (S.Spoken_End > 0 and then Types."=" (S.Spoken_In, S.Doc.Occurrence)
       and then First < S.Spoken_End and then Limit > S.Spoken);
+   --  Whether the reader has moved away from the sentence spoken, turning
+   --  to a page or a chapter that does not hold it.
+   function Moved_Away (S : Session) return Boolean;
    --  Reading aloud stops: no sentence is spoken.
    procedure Stop_Speaking (S : in out Session);
    --  Select the bytes [First, Last) of the chapter's Visible, clamped to

@@ -10,6 +10,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Books.Reader; use Books.Reader;
 with Books.Chooser;
 with Books.Sentences;
+with Books.Types;
 with Books.Colors;
 with Books.Looks;
 with Books.Localization;
@@ -148,6 +149,15 @@ begin
       Assert (Sentence ("Ends here  " & ASCII.LF & "x") = "Ends here", "spaces before the break left out");
       Assert (Sentence (NBSP & " Text") = "Text", "no-break space before it left out");
       Assert (Sentence ("No stop at all") = "No stop at all", "the text's end ends one");
+      Assert (Sentence ("Dr. Smith came. Then") = "Dr. Smith came.", "a title's full stop ends none");
+      Assert (Sentence ("J. R. R. Tolkien wrote. Then") = "J. R. R. Tolkien wrote.", "initials end none");
+      Assert (Sentence ("Fruit, e.g. Apples, is good. Then") = "Fruit, e.g. Apples, is good.",
+              "an abbreviation with stops inside it ends none");
+      Assert (Sentence ("Das ist z.B. Obst. Ja") = "Das ist z.B. Obst.", "nor a German one, its case aside");
+      Assert (Sentence ("It was 5 p.m. and late. Then") = "It was 5 p.m. and late.",
+              "a word in lower case after a full stop goes on");
+      Assert (Sentence ("We met Dr. Then") = "We met Dr. Then" and then Sentence ("The end. The") = "The end.",
+              "a known abbreviation ends none even before a capital, an ordinary word does");
       Assert (Sentence (" " & ASCII.LF & "  ") = "(none)" and then Sentence ("") = "(none)"
               and then Sentence ("Done.", 5) = "(none)", "none left");
       for I in 1 .. 600 loop
@@ -164,6 +174,29 @@ begin
    begin
       Assert (Reading_Start (S) = Here (S).Offset, "from the page's start");
       Assert (Speak_From (S, Reading_Start (S)) and then S.Spoken_End > S.Spoken, "a sentence");
+      Assert (not Moved_Away (S), "its page shown");
+      declare
+         use type Books.Types.Occurrence_ID;
+         Was_In : constant Books.Types.Occurrence_ID := S.Spoken_In;
+      begin
+         S.Spoken_In := S.Doc.Occurrence + 1;
+         Assert (Moved_Away (S), "another chapter shown");
+         S.Spoken_In := Was_In;
+      end;
+      if S.Flow.Pages > 1 then
+         --  A page turned by hand: away from it, and read on from there.
+         declare
+            Was : constant Positive := S.Page;
+         begin
+            S.Page := (if Was < S.Flow.Pages then Was + 1 else Was - 1);
+            Assert (Moved_Away (S), "a page turned to by hand");
+            Assert (Speak_From (S, Here (S).Offset) and then not Moved_Away (S) and then S.Page /= Was,
+                    "read on from the page turned to");
+            Assert (Speak_From (S, Reading_Start (S)), "again from the page");
+         end;
+      else
+         Assert (False, "a chapter of more than one page, for turning by hand");
+      end if;
       Assert (Spoken_Text (S) /= "" and then Ada.Strings.Fixed.Index (Spoken_Text (S), [ASCII.LF]) = 0
               and then Spoken_Text (S) = Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End)
               and then Speaking_Over (S, S.Spoken, S.Spoken + 1)
@@ -178,6 +211,8 @@ begin
       Assert (Speak_From (S, 0), "again from the start");
       Stop_Speaking (S);
       Assert (S.Spoken_End = 0 and then not Speaking_Over (S, 0, 1_000_000), "stopped");
+      S.Page := S.Flow.Pages;
+      Assert (not Moved_Away (S), "nothing read, so nothing moved away from");
       S.Selection_Start := 3;
       S.Selection_End := 6;
       Assert (Reading_Start (S) = 3, "from the selection");

@@ -3,7 +3,9 @@
 --  ellipsis that whitespace or the text's end follows, closing quotation
 --  marks and brackets after it included; at a line break, as between
 --  paragraphs and headings; or, where none comes, at the last space before
---  Max_Length bytes.
+--  Max_Length bytes. A full stop after an initial ("J."), after a common
+--  abbreviation ("Dr.", "e.g.", "z.B.") or before a word in lower case ends
+--  no sentence.
 package Books.Sentences is
    Max_Length : constant := 2_000;
 

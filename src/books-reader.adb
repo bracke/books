@@ -1060,6 +1060,10 @@ package body Books.Reader is
       return Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End);
    end Spoken_Text;
 
+   function Moved_Away (S : Session) return Boolean is
+     (S.Spoken_End > 0
+      and then (not Types."=" (S.Spoken_In, S.Doc.Occurrence) or else Layout.Page_At (S.Flow, S.Spoken) /= S.Page));
+
    procedure Stop_Speaking (S : in out Session) is
    begin
       S.Spoken := 0;

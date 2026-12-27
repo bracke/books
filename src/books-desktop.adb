@@ -912,7 +912,8 @@ package body Books.Desktop is
       --  Reading aloud goes on in the tab it started in, while shown: a
       --  sentence spoken, the next is; past a chapter's last, the next
       --  chapter is loaded and read from its start; past the book's, it
-      --  stops. Where no speech service answers it stops, saying so.
+      --  stops. A page or chapter turned to by hand is read on from its
+      --  start. Where no speech service answers it stops, saying so.
       procedure Follow_Aloud is
          S : constant Tab := Active;
       begin
@@ -930,6 +931,14 @@ package body Books.Desktop is
                else
                   Next_Aloud (S);
                end if;
+            end if;
+         elsif Reader.Moved_Away (S.all) then
+            --  Turned by hand: read on from the page turned to.
+            Hostkit.Speech.Stop;
+            if Reader.Speak_From (S.all, Reader.Here (S.all).Offset) then
+               Say_Spoken (S);
+            else
+               Next_Aloud (S);
             end if;
          elsif not Hostkit.Speech.Speaking then
             if Hostkit.Speech.Failed then
