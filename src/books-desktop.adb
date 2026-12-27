@@ -738,6 +738,10 @@ package body Books.Desktop is
             if Work /= null and then Active.Request = Running then
                Work.Stop.Cancel;
             end if;
+            --  Its reading stops with it, not at the next book read.
+            if not Headless and then not Smoke and then not Active.Loading and then Active.Status = OK then
+               Statistics.Close (Read_Tracker, V.Stats, Storage.Key (Active.Pub.ID), Ada.Calendar.Clock);
+            end if;
             Free (Tabs (V.Current));
             for I in V.Current .. V.Count - 1 loop
                Tabs (I) := Tabs (I + 1);
@@ -866,6 +870,15 @@ package body Books.Desktop is
          Rendering.Follow_Turn
            (Turns, V, (if S = null or else S.Loading or else S.Status /= OK then null else S.all'Access),
             Settings.Slides (V.Preferences.Turns, Reduced_Motion), Ada.Calendar.Clock);
+         --  A chapter a jump left is kept only while its page slides away,
+         --  in the tab shown; others need it no longer.
+         for I in 1 .. V.Count loop
+            if not Tabs (I).Loading and then Tabs (I).Status = OK
+              and then (Tabs (I) /= S or else not Rendering.Moving (V))
+            then
+               Reader.Settle_Kept (Tabs (I).all);
+            end if;
+         end loop;
       end Follow_Turn;
 
       procedure Render is

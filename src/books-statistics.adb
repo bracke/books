@@ -184,6 +184,13 @@ package body Books.Statistics is
       T.Since := Now;
    end Stop;
 
+   procedure Close (T : in out Tracker; L : in out Log; Key : String; Now : Ada.Calendar.Time) is
+   begin
+      if Key /= "" and then To_String (T.Key) = Key then
+         Stop (T, L, Now);
+      end if;
+   end Close;
+
    procedure Note (T : in out Tracker; L : in out Log; Key : String; Chapter, Page, Scroll : Natural;
                    Now : Ada.Calendar.Time; At_End : Boolean) is
       Today : constant Day := Day_Of (Now);

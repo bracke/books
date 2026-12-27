@@ -398,6 +398,20 @@ begin
             Follow_Turn (W, V, Two_Chapters'Access, True, Start + 12.1);
             Assert (V.Turn_From = From and then V.Turn_Part = 2, "and slides");
          end;
+         --  The slide over, the chapter left is let go; one next to the
+         --  chapter shown is kept beside it.
+         Settle_Kept (Two_Chapters);
+         Assert (Two_Chapters.Farther.Flow.Rows.Is_Empty and then not Holds (Two_Chapters, 1),
+                 "the slide over: a chapter not beside it let go");
+         Go_To_CFI (Two_Chapters, Font, "epubcfi(/6/4!/2/2)");
+         Go_To_CFI (Two_Chapters, Font, "epubcfi(/6/6!/2/2)");
+         Assert (Natural (Two_Chapters.Doc.Occurrence) = 3 and then Natural (Two_Chapters.Farther.Doc.Occurrence) = 2,
+                 "kept from the chapter before");
+         Two_Chapters.Behind := (others => <>);
+         Settle_Kept (Two_Chapters);
+         Assert (Two_Chapters.Farther.Flow.Rows.Is_Empty and then Holds (Two_Chapters, 2)
+                 and then not Two_Chapters.Behind.Flow.Rows.Is_Empty,
+                 "the chapter before kept, as the one behind");
       end;
       Follow_Turn (W, V, null, True, Start + 13.0);
 

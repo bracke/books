@@ -64,6 +64,8 @@ package Books.Statistics is
    --  The reading tracked by T stops at Now, as when the book closes or
    --  Books quits: the time since its last action counts for its book.
    procedure Stop (T : in out Tracker; L : in out Log; Now : Ada.Calendar.Time);
+   --  Book Key is closed at Now: where T tracks it, its reading stops.
+   procedure Close (T : in out Tracker; L : in out Log; Key : String; Now : Ada.Calendar.Time);
    --  The reader shows page Page of chapter Chapter of book Key, scrolled to
    --  Scroll, at Now: where that moved, the time since the last action
    --  counts for the book it was in, this one or another. At_End: the book's end is shown, which

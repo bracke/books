@@ -23,6 +23,12 @@ package Books.Dictionaries is
    Max_Loaded : Long_Long_Integer := Default_Loaded;
    Max_Entry : constant := 262_144;
    Max_Text : constant := 262_144;
+   --  A gzip body without chunks is inflated from its start up to an entry
+   --  wanted, keeping this much from that entry on for the others of the
+   --  same lookup, which lie mostly near it.
+   Window_Size : constant := 1_048_576;
+   --  The times such a body was inflated, for the tests.
+   Gzip_Passes : Natural := 0;
 
    package Folder_Lists is new Ada.Containers.Indefinite_Vectors (Positive, String);
 
@@ -42,8 +48,8 @@ package Books.Dictionaries is
    function Held (On : Shelf; Index : Positive) return Natural;
 
    --  What Folders hold now, as far as finding dictionaries goes: each
-   --  .ifo file in them and their subfolders, with its size and when it
-   --  last changed. A shelf scanned when this was different is out of date.
+   --  dictionary file in them and their subfolders (.ifo, word list,
+   --  synonyms, body), with its size and when it last changed. A shelf scanned when this was different is out of date.
    function Signature (Folders : Folder_Lists.Vector) return String;
 
    --  The entries for Word in every dictionary, each headed by its
@@ -86,9 +92,12 @@ private
       Words, Synonyms : Word_List;
       --  A dictzip body: its chunks' length uncompressed, and where each
       --  chunk starts in the file, with the end after the last; a gzip body
-      --  without chunks is inflated from its start for each entry.
+      --  without chunks is inflated from its start, and Window_Size bytes
+      --  of it kept from Window_From during a lookup.
       Chunk_Length : Natural := 0;
       Chunks : Natural_Vectors.Vector;
+      Window_From : Natural := 0;
+      Window : Ada.Strings.Unbounded.Unbounded_String;
       Held : Natural := 0;
    end record;
    package Dictionary_Vectors is new Ada.Containers.Vectors (Positive, Dictionary);

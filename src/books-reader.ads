@@ -199,6 +199,11 @@ package Books.Reader is
    --  Whether chapter Index is laid out at the session's options: its own
    --  chapter, or one kept in Ahead, Behind or Farther.
    function Holds (S : Session; Index : Natural) return Boolean;
+   --  The page turn sliding from it is over: the chapter a jump left in
+   --  Farther is let go, unless it is the previous or next chapter, which
+   --  moves to Behind or Ahead where that holds none. Fixed pages kept for
+   --  a spread stay.
+   procedure Settle_Kept (S : in out Session);
 
    --  Spreads of fixed pages, when the window shows two pages. Landscape
    --  is whether the window is wider than tall (rendition:spread

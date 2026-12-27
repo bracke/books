@@ -303,6 +303,14 @@ package body Books.Dictionaries is
    function Signature (Folders : Folder_Lists.Vector) return String is
       Result : Unbounded_String;
       Entries : Natural := 0;
+      --  A dictionary's files: its .ifo, word list, synonyms and body.
+      function Part (Simple : String) return Boolean is
+         function Ends (Tail : String) return Boolean is
+           (Simple'Length > Tail'Length and then Simple (Simple'Last - Tail'Length + 1 .. Simple'Last) = Tail);
+      begin
+         return Ends (".ifo") or else Ends (".idx") or else Ends (".idx.gz") or else Ends (".syn")
+           or else Ends (".dict") or else Ends (".dict.dz");
+      end Part;
       procedure Look_In (Path : String; Depth : Natural) is
          use Ada.Directories;
          Search : Search_Type;
@@ -324,7 +332,7 @@ package body Books.Dictionaries is
                   if Depth > 0 then
                      Look_In (Full_Name (Item), Depth - 1);
                   end if;
-               elsif Simple'Length > 4 and then Simple (Simple'Last - 3 .. Simple'Last) = ".ifo" then
+               elsif Part (Simple) then
                   Append (Result, Full_Name (Item) & ASCII.NUL
                           & Ada.Calendar.Formatting.Image (Modification_Time (Item), True) & Size (Item)'Image & LF);
                end if;
@@ -506,7 +514,9 @@ package body Books.Dictionaries is
 
    --  Bytes From .. From + Size - 1 of the gzip file at Path uncompressed,
    --  inflated from its start in blocks; "" when it ends before them.
-   function Inflated_Range (Path : String; From, Size : Natural) return String is
+   --  Size bytes of the gzip body at Path from From on, fewer where it ends
+   --  first; "" when that is fewer than Least.
+   function Inflated_Range (Path : String; From, Size, Least : Natural) return String is
       use type Archive.Archives.Errors.Error_Code;
       Stream : Inflating.Inflate_Stream;
       Total : constant Natural := File_Size (Path);
@@ -530,6 +540,7 @@ package body Books.Dictionaries is
          Continue := Seen < Wanted_End;
       end Take;
    begin
+      Gzip_Passes := Gzip_Passes + 1;
       Inflating.Open (Stream, Inflating.Auto_Wrapped,
                       --  Past the entry by a block: the stream hands on whole
                       --  chunks, and Take stops it once the entry is in.
@@ -552,7 +563,7 @@ package body Books.Dictionaries is
       begin
          null;
       end;
-      return (if Length (Result) = Size then To_String (Result) else "");
+      return (if Length (Result) >= Least then To_String (Result) else "");
    exception
       when others =>
          return "";
@@ -677,14 +688,30 @@ package body Books.Dictionaries is
    end Load;
 
    --  Bytes From .. From + Size - 1 of a dictionary's body uncompressed.
-   function Entry_Bytes (Item : Dictionary; From, Size : Natural) return String is
+   function Entry_Bytes (Item : in out Dictionary; From, Size : Natural) return String is
    begin
       if Size = 0 or else Size > Max_Entry then
          return "";
       elsif not Item.Compressed then
          return Read (To_String (Item.Body_Path), From, Size);
       elsif Item.Chunk_Length = 0 then
-         return Inflated_Range (To_String (Item.Body_Path), From, Size);
+         if From >= Item.Window_From
+           and then Long_Long_Integer (From - Item.Window_From) + Long_Long_Integer (Size)
+                    <= Long_Long_Integer (Length (Item.Window))
+         then
+            return Slice (Item.Window, From - Item.Window_From + 1, From - Item.Window_From + Size);
+         end if;
+         declare
+            Got : constant String :=
+              Inflated_Range (To_String (Item.Body_Path), From, Natural'Max (Size, Window_Size), Size);
+         begin
+            if Got = "" then
+               return "";
+            end if;
+            Item.Window_From := From;
+            Item.Window := To_Unbounded_String (Got);
+            return Got (Got'First .. Got'First + Size - 1);
+         end;
       end if;
       declare
          First : constant Natural := From / Item.Chunk_Length;
@@ -1060,6 +1087,8 @@ package body Books.Dictionaries is
          end if;
          if not Item.Broken then
             In_One (Item);
+            Item.Window := Null_Unbounded_String;
+            Item.Window_From := 0;
          end if;
          exit when Length (Result) >= Max_Text;
       end loop;

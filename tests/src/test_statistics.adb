@@ -144,6 +144,15 @@ begin
       Stop (T, R, Start + 990.0);
       Note (T, R, A, 2, 2, 0, Start + 995.0, False);
       Assert (Book (R, B).Seconds = 180 and then Book (R, A).Seconds = 100, "and once only");
+      --  Closing another book leaves the reading of A going; closing A
+      --  stops it, and the time until the next book counts for none.
+      Note (T, R, A, 2, 3, 0, Start + 1_000.0, False);
+      Close (T, R, B, Start + 1_010.0);
+      Assert (Book (R, A).Seconds = 105 and then Book (R, B).Seconds = 180, "another book closed");
+      Close (T, R, A, Start + 1_020.0);
+      Assert (Book (R, A).Seconds = 125, "A closed: its last page counts");
+      Note (T, R, B, 1, 1, 0, Start + 1_300.0, False);
+      Assert (Book (R, A).Seconds = 125 and then Book (R, B).Seconds = 180, "the time after counts for none");
    end;
    --  On disk: absent, written, kept as .bak, recovered from it.
    Assert (Acquire (Store, Root), "lock");

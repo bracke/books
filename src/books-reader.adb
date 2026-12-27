@@ -1573,6 +1573,19 @@ package body Books.Reader is
       end loop;
    end Measure_Book;
 
+   procedure Settle_Kept (S : in out Session) is
+      Kept : constant Natural := Natural (S.Farther.Doc.Occurrence);
+   begin
+      if S.Farther.Flow.Rows.Is_Empty or else S.Farther.Doc.Fixed then
+         return;
+      elsif Kept = Neighbour (S, False) and then S.Behind.Flow.Rows.Is_Empty then
+         S.Behind := S.Farther;
+      elsif Kept = Neighbour (S, True) and then S.Ahead.Flow.Rows.Is_Empty then
+         S.Ahead := S.Farther;
+      end if;
+      S.Farther := (others => <>);
+   end Settle_Kept;
+
    function Neighbour (S : Session; Forward : Boolean) return Natural is
       Step : constant Integer := (if Forward then 1 else -1);
       I : Integer := Integer (S.Doc.Occurrence) + Step;

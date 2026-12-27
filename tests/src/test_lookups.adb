@@ -344,8 +344,16 @@ begin
       Assert (Look_Up (Shelf, Key (Count_Words)) = "", "an entry past the body's end");
       Assert (Look_Up (Shelf, Key (64)) = "Big" & LF & "d 64" and then Look_Up (Shelf, Key (63)) = "Big" & LF & "d 63",
               "a sample, and the one before it");
-      Assert (Look_Up (Shelf, Key (30)) = "Big" & LF & "d 30" & LF & "d 31" & LF & "d 32",
-              "equal words across samples, three: " & Look_Up (Shelf, Key (30)));
+      declare
+         Before : constant Natural := Gzip_Passes;
+         Found : constant String := Look_Up (Shelf, Key (30));
+      begin
+         Assert (Found = "Big" & LF & "d 30" & LF & "d 31" & LF & "d 32",
+                 "equal words across samples, three: " & Found);
+         Assert (Gzip_Passes = Before + 1, "the body inflated once for all three:" & Gzip_Passes'Image);
+         Assert (Look_Up (Shelf, Key (30)) = Found and then Gzip_Passes = Before + 2,
+                 "and once again for the next lookup, nothing kept between");
+      end;
       Assert (Look_Up (Shelf, "alias") = "Big" & LF & Key (Count_Words - 2) & LF & "d"
               & Natural'Image (Count_Words - 2),
               "a synonym far down: " & Look_Up (Shelf, "alias"));
@@ -360,6 +368,12 @@ begin
       Signed := To_Unbounded_String (Signature (Folders));
       Ada.Directories.Rename (Big & "/more/more.ifo", Big & "/more/most.ifo");
       Assert (Signature (Folders) /= To_String (Signed), "and one renamed");
+      --  A word list, synonyms or body replaced, the .ifo as it was.
+      for Part of Folder_Lists.Vector'["big.idx", "big.syn", "big.dict.dz"] loop
+         Signed := To_Unbounded_String (Signature (Folders));
+         Put (Big & "/" & Part, "replaced " & Part);
+         Assert (Signature (Folders) /= To_String (Signed), "its " & Part & " replaced");
+      end loop;
       Assert (Signature (Folder_Lists.Empty_Vector) = "", "no folders");
       Ada.Directories.Delete_Tree (Big);
       Folders := Saved;
