@@ -7,6 +7,7 @@ with Test_Stress;
 with Test_Storage;
 with Test_Statistics;
 with Test_Turns;
+with Test_Narration;
 with Test_Lookups;
 with Test_Search;
 with Test_Reader;
@@ -111,7 +112,7 @@ procedure Books_Tests is
                   when OK => Success,
                   when Read_Error => IO,
                   when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected | DRM_Adobe | DRM_LCP
-                     | DRM_Apple | No_Speech
+                     | DRM_Apple | No_Speech | No_Sound
                      => Unsupported,
                   when Too_Large => Limit,
                   when Stopped => Cancelled,
@@ -457,6 +458,7 @@ procedure Books_Tests is
    begin
       Test_Reader;
       Test_Turns;
+      Test_Narration;
    end Reader;
 
    procedure Search (T : in out Context) is

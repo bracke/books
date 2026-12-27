@@ -19,6 +19,7 @@ with "cryptolib";
 with "messages";
 with "i18n";
 with "httpclient";
+with "audiolib";
 project Books is
    package Documentation is
       for Excluded_Project_Files use

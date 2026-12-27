@@ -4,7 +4,8 @@ package Books.Errors with Pure is
                  Encrypted, DRM_Protected, DRM_Adobe, DRM_LCP, DRM_Apple,
                  Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
                  Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Unsupported_Content,
-                 Save_Error, Layout_Error, Window_Error, No_Selection, No_Match, No_Speech);
+                 Save_Error, Layout_Error, Window_Error, No_Selection, No_Match, No_Speech,
+                 No_Sound);
 
    --  Stable catalogue keys are independent of ordinal positions.
    function Key (Value : Code) return String is
@@ -35,7 +36,8 @@ package Books.Errors with Pure is
          when Window_Error => "error.window",
          when No_Selection => "error.selection",
          when No_Match => "error.no_match",
-         when No_Speech => "error.speech");
+         when No_Speech => "error.speech",
+         when No_Sound => "error.sound");
 
    function Kind (Value : Code) return Category is
      (case Value is
@@ -48,6 +50,6 @@ package Books.Errors with Pure is
          when Source_Changed => Stale,
          when Save_Error => Persistence,
          when Layout_Error | Window_Error => Renderer,
-         when No_Speech => Unsupported,
+         when No_Speech | No_Sound => Unsupported,
          when others => Malformed);
 end Books.Errors;

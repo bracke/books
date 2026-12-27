@@ -22,6 +22,7 @@ cryptolib = "*"
 messages = "*"
 i18n = "*"
 httpclient = "*"
+audiolib = "*"
 
 [[pins]]
 jpeglib = { path = "../jpeglib" }
@@ -42,6 +43,7 @@ i18n = { path = "../i18n" }
 httpclient = { path = "../httpclient" }
 ssllib = { path = "../ssllib" }
 truststores = { path = "../truststores" }
+audiolib = { path = "../audiolib" }
 
 [build-profiles]
 "*" = "development"

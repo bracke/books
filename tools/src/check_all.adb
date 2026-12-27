@@ -20,6 +20,10 @@ begin
         Arguments ([Argument ("--headless-gui"), Argument ("tests/fixtures/basic.epub")]));
    Run ("commands", ".", "./bin/books",
         Arguments ([Argument ("--headless-smoke"), Argument ("tests/fixtures/basic.epub")]));
+   --  A narrated book, written by the tests: its narration played from
+   --  clip to clip (silence), or refused where there is no sound output.
+   Run ("narration", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/narrated.epub")]));
    Run ("open at a CFI", ".", "./bin/books",
         Arguments ([Argument ("--headless-gui"),
                     Argument ("tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)")]));

@@ -28,10 +28,12 @@ package Fixtures is
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
       Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
-      Extra : String := "") return String;
+      Extra : String := ""; Binary_Name : String := ""; Binary : String := "") return String;
    --  Container_XML, when given, replaces META-INF/container.xml (which lists
    --  book.opf); Second_Package, when given, is written as two.opf. Extra
-   --  holds more files, each its name and content after Separator.
+   --  holds more files, each its name and content after Separator, so none
+   --  of them may hold a NUL; Binary, named Binary_Name where that is not
+   --  "", is one more file that may.
    Separator : constant Character := ASCII.NUL;
    --  A file of Extra.
    function File (Name, Content : String) return String is (Separator & Name & Separator & Content);

@@ -4,7 +4,13 @@ with Glfw.Windows.Native;
 with Guikit.Accessibility.Session;
 with Ada.Command_Line;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Ada.Streams;
 with Ada.Unchecked_Deallocation;
+with Audiolib;
+with Audiolib.Playback;
+with Books.Containers;
+with Books.Jobs;
+with Books.Overlays;
 with Books.Errors; use Books.Errors;
 with Books.Localization; use Books.Localization;
 with Books.Navigation;
@@ -212,6 +218,13 @@ package body Books.Desktop is
       Aloud : Boolean := False;
       Aloud_Tab : Tab;
       Aloud_Wanted : Natural := 0;
+      --  Reading aloud the book's own narration (Media Overlays) rather than
+      --  in the system's voice: its player, and the audio file in it.
+      Narrating : Boolean := False;
+      Narrator : Audiolib.Playback.Player;
+      Narrator_File : Unbounded_String;
+      --  Narration is read on the window's task and never cancelled.
+      Never : Jobs.Cancellation;
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
       Stats_Writable : Boolean := False;
       --  Page turns: the page last drawn, and whether the system asks for
@@ -543,6 +556,9 @@ package body Books.Desktop is
 
       procedure Stop_Aloud is
       begin
+         Narrator.Stop;
+         Narrator_File := Null_Unbounded_String;
+         Narrating := False;
          if Aloud then
             Hostkit.Speech.Stop;
             if Aloud_Tab /= null then
@@ -563,6 +579,66 @@ package body Books.Desktop is
          end if;
       end Say_Spoken;
 
+      --  Play clip Index of the narration of S's chapter: its audio file
+      --  read from the book into the player where another (or none) is in
+      --  it, and the sound moved to where the clip starts.
+      procedure Play_Clip (S : Tab; Index : Positive) is
+         use type Audiolib.Status_Code;
+         use type Audiolib.Playback.Player_State;
+         Clip : constant Overlays.Clip := S.Narration (Index);
+         Status : Audiolib.Status_Code := Audiolib.Ok;
+      begin
+         if Narrator_File /= Clip.Audio or else Narrator.State in Audiolib.Playback.Idle | Audiolib.Playback.Failed
+         then
+            declare
+               Data : constant Containers.Resource := Containers.Read (S.Book, To_String (Clip.Audio), Never);
+            begin
+               if Data.Status /= OK then
+                  Stop_Aloud;
+                  S.Notice := Data.Status;
+                  return;
+               end if;
+               --  The bytes on the heap, a part at a time: a file of tens
+               --  of megabytes fits on no stack.
+               declare
+                  type Bytes_Access is access Audiolib.Byte_Array;
+                  procedure Free is new Ada.Unchecked_Deallocation (Audiolib.Byte_Array, Bytes_Access);
+                  Size : constant Natural := Length (Data.Data);
+                  Bytes : Bytes_Access := new Audiolib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Size));
+                  From : Natural := 1;
+               begin
+                  while From <= Size loop
+                     declare
+                        Last : constant Natural := Natural'Min (Size, From + 65_535);
+                        Part : constant String := Slice (Data.Data, From, Last);
+                     begin
+                        for I in Part'Range loop
+                           Bytes (Ada.Streams.Stream_Element_Offset (From + I - Part'First)) :=
+                             Ada.Streams.Stream_Element (Character'Pos (Part (I)));
+                        end loop;
+                        From := Last + 1;
+                     end;
+                  end loop;
+                  Narrator.Play_Memory (Bytes.all, Status, "Books");
+                  Free (Bytes);
+               end;
+            end;
+            if Status /= Audiolib.Ok then
+               Stop_Aloud;
+               S.Notice := No_Sound;
+               return;
+            end if;
+            Narrator_File := Clip.Audio;
+         end if;
+         if Narrator.Sample_Rate > 0 then
+            Narrator.Seek (Audiolib.Frame_Count (Long_Long_Integer (Clip.First_Ms)
+                           * Long_Long_Integer (Narrator.Sample_Rate) / 1_000));
+         end if;
+         if Narrator.State = Audiolib.Playback.Paused then
+            Narrator.Resume;
+         end if;
+      end Play_Clip;
+
       procedure Queue_Operation (Kind : Reader.Operation) is
       begin
          Yield_Count;
@@ -575,6 +651,78 @@ package body Books.Desktop is
          Active.Target_Area := Area_Width (V);
          Pump;
       end Queue_Operation;
+
+      procedure Next_Aloud (S : Tab);
+
+      --  Read aloud from byte From of the chapter S shows: its narration,
+      --  where it has one and there is a sound output to play it on, else in
+      --  the system's voice; past the chapter's end, on to the next.
+      procedure Read_From (S : Tab; From : Natural) is
+         Status : Errors.Code := Missing;
+      begin
+         if Reader.Narration_Path (S.all) /= "" and then Audiolib.Playback.Output_Available then
+            if Natural (S.Narration_In) = Natural (S.Doc.Occurrence) and then not S.Narration.Is_Empty then
+               Status := OK;
+            else
+               Reader.Load_Narration (S.all, Never, Status);
+            end if;
+         end if;
+         if Status = OK then
+            Hostkit.Speech.Stop;
+            Narrating := True;
+            Play_Clip (S, Reader.Narrate_From (S.all, From));
+         else
+            if Narrating then
+               Narrator.Stop;
+               Narrator_File := Null_Unbounded_String;
+               Narrating := False;
+            end if;
+            if Reader.Speak_From (S.all, From) then
+               Say_Spoken (S);
+            else
+               Next_Aloud (S);
+            end if;
+         end if;
+      end Read_From;
+
+      --  The narration heard past the end of its clip goes on to the next,
+      --  highlighting its element, the sound moved only where the next clip
+      --  does not play on from this one; past the chapter's last, on to the
+      --  next chapter.
+      procedure Follow_Narration (S : Tab) is
+         use type Audiolib.Playback.Player_State;
+         I : constant Natural := S.Narrated;
+      begin
+         if Narrator.State = Audiolib.Playback.Failed then
+            Stop_Aloud;
+            S.Notice := No_Sound;
+            return;
+         elsif I = 0 or else I > S.Narration.Last_Index then
+            Stop_Aloud;
+            return;
+         end if;
+         declare
+            Clip : constant Overlays.Clip := S.Narration (I);
+            Rate : constant Natural := Narrator.Sample_Rate;
+            Heard_Ms : constant Long_Long_Integer :=
+              (if Rate = 0 then 0 else Long_Long_Integer (Narrator.Position) * 1_000 / Long_Long_Integer (Rate));
+            Ended : constant Boolean := Narrator.State in Audiolib.Playback.Ended | Audiolib.Playback.Idle;
+         begin
+            if not Ended and then (Clip.Last_Ms = Natural'Last or else Heard_Ms < Long_Long_Integer (Clip.Last_Ms))
+            then
+               return;
+            elsif I < S.Narration.Last_Index then
+               Reader.Narrate (S.all, I + 1);
+               if Ended or else not Overlays.Follows (Clip, S.Narration (I + 1)) then
+                  Play_Clip (S, I + 1);
+               end if;
+            else
+               Narrator.Stop;
+               Narrator_File := Null_Unbounded_String;
+               Next_Aloud (S);
+            end if;
+         end;
+      end Follow_Narration;
 
       --  Past the last sentence of the chapter of S, which is shown: on to
       --  the next chapter's start, or the end at the book's.
@@ -926,20 +1074,14 @@ package body Books.Desktop is
          elsif Aloud_Wanted /= 0 then
             if Natural (S.Doc.Occurrence) = Aloud_Wanted then
                Aloud_Wanted := 0;
-               if Reader.Speak_From (S.all, 0) then
-                  Say_Spoken (S);
-               else
-                  Next_Aloud (S);
-               end if;
+               Read_From (S, 0);
             end if;
          elsif Reader.Moved_Away (S.all) then
             --  Turned by hand: read on from the page turned to.
             Hostkit.Speech.Stop;
-            if Reader.Speak_From (S.all, Reader.Here (S.all).Offset) then
-               Say_Spoken (S);
-            else
-               Next_Aloud (S);
-            end if;
+            Read_From (S, Reader.Here (S.all).Offset);
+         elsif Narrating then
+            Follow_Narration (S);
          elsif not Hostkit.Speech.Speaking then
             if Hostkit.Speech.Failed then
                Stop_Aloud;
@@ -1819,11 +1961,7 @@ package body Books.Desktop is
                Aloud := True;
                Aloud_Tab := S;
                Aloud_Wanted := 0;
-               if Reader.Speak_From (S.all, Reader.Reading_Start (S.all)) then
-                  Say_Spoken (S);
-               else
-                  Next_Aloud (S);
-               end if;
+               Read_From (S, Reader.Reading_Start (S.all));
             end if;
          elsif Key = K.Z and then not E.Primary then
             --  The first picture on the page, in the viewer.
@@ -2238,7 +2376,41 @@ package body Books.Desktop is
          --  each sentence is spoken at once and the next follows; R again
          --  stops it; with false, it stops and says no speech service
          --  answered.
-         if Hostkit.Host.Current /= Hostkit.Host.Windows then
+         --  A narrated chapter is read in its own narration instead: from
+         --  clip to clip, each element highlighted, until R stops it; where
+         --  there is no sound output to play it on it stops at once, saying
+         --  so, and where the system has none at all the voice reads it.
+         if Reader.Narration_Path (Active.all) /= "" then
+            Hostkit.Speech.Use_Program ("true");
+            Reader.Clear_Selection (Active.all);
+            Press (K.R);
+            Drain;
+            if not Narrating then
+               if Audiolib.Playback.Output_Available and then (Aloud or else Active.Notice /= No_Sound) then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            else
+               for Tries in 1 .. 500 loop
+                  exit when Active.Narrated >= 3 or else not Aloud;
+                  delay 0.01;
+                  Drain;
+               end loop;
+               if Aloud and then (Active.Narrated < 3 or else Active.Spoken_End = 0) then
+                  return Failed (GNAT.Source_Info.Line);
+               elsif not Aloud and then Active.Notice /= No_Sound then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end if;
+            if Aloud then
+               Press (K.R);
+               Drain;
+            end if;
+            if Aloud or else Narrating or else Active.Spoken_End /= 0 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Active.Notice := OK;
+            Hostkit.Speech.Use_Program ("");
+         elsif Hostkit.Host.Current /= Hostkit.Host.Windows then
             declare
                Started : Natural;
             begin

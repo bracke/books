@@ -1060,6 +1060,121 @@ package body Books.Reader is
       return Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End);
    end Spoken_Text;
 
+   function Narration_Path (S : Session) return String is
+   begin
+      if S.Status /= OK then
+         return "";
+      end if;
+      for Item of S.Pub.Spine loop
+         if Item.ID = S.Doc.Occurrence then
+            declare
+               Overlay : constant Unbounded_String :=
+                 (if S.Pub.Manifest.Contains (Item.Idref) then S.Pub.Manifest (Item.Idref).Overlay
+                  else Null_Unbounded_String);
+            begin
+               if Overlay /= "" and then S.Pub.Manifest.Contains (Overlay)
+                 and then S.Pub.Manifest (Overlay).Media_Type = "application/smil+xml"
+               then
+                  return To_String (S.Pub.Manifest (Overlay).Path);
+               end if;
+            end;
+            return "";
+         end if;
+      end loop;
+      return "";
+   end Narration_Path;
+
+   procedure Load_Narration (S : in out Session; Stop : Jobs.Cancellation; Status : out Errors.Code) is
+      Path : constant String := Narration_Path (S);
+      Chapter_Path : Unbounded_String;
+   begin
+      S.Narration.Clear;
+      S.Narrated := 0;
+      S.Narration_In := S.Doc.Occurrence;
+      Status := Missing;
+      if Path = "" then
+         return;
+      end if;
+      for Item of S.Pub.Spine loop
+         if Item.ID = S.Doc.Occurrence and then S.Pub.Manifest.Contains (Item.Idref) then
+            Chapter_Path := S.Pub.Manifest (Item.Idref).Path;
+         end if;
+      end loop;
+      declare
+         Data : constant Containers.Resource := Containers.Read (S.Book, Path, Stop, 4_194_304);
+      begin
+         if Data.Status /= OK then
+            Status := Data.Status;
+            return;
+         end if;
+         Overlays.Parse (To_String (Data.Data), Path, To_String (Chapter_Path), Stop, S.Narration, Status);
+      end;
+      declare
+         Kept : Overlays.Clips.Vector;
+      begin
+         for Clip of S.Narration loop
+            if Containers.Contains (S.Book, To_String (Clip.Audio)) then
+               Kept.Append (Clip);
+            end if;
+         end loop;
+         S.Narration := Kept;
+      end;
+      if Status = OK and then S.Narration.Is_Empty then
+         Status := Missing;
+      end if;
+   end Load_Narration;
+
+   procedure Narrate (S : in out Session; Index : Positive) is
+      Clip : Overlays.Clip renames S.Narration (Index);
+      Fragment : constant String := To_String (Clip.Fragment);
+      Node : constant Natural := (if Fragment = "" then 0 else Documents.Anchor (S.Doc, Fragment));
+   begin
+      S.Narrated := Index;
+      S.Spoken_In := S.Doc.Occurrence;
+      if Fragment = "" then
+         S.Spoken := 0;
+         S.Spoken_End := Length (S.Doc.Visible);
+      elsif Node /= 0 and then S.Doc.Info (Node).Limit > S.Doc.Info (Node).First then
+         S.Spoken := S.Doc.Info (Node).First;
+         S.Spoken_End := S.Doc.Info (Node).Limit;
+      else
+         S.Spoken := 0;
+         S.Spoken_End := 0;
+         return;
+      end if;
+      if S.Spoken_End > 0 then
+         S.Page := Layout.Page_At (S.Flow, S.Spoken);
+      end if;
+   end Narrate;
+
+   function Narrate_From (S : in out Session; From : Natural) return Natural is
+      After : Natural := 0;
+   begin
+      if S.Narration.Is_Empty or else S.Narration_In /= S.Doc.Occurrence then
+         return 0;
+      end if;
+      for I in S.Narration.First_Index .. S.Narration.Last_Index loop
+         declare
+            Fragment : constant String := To_String (S.Narration (I).Fragment);
+            Node : constant Natural := (if Fragment = "" then 0 else Documents.Anchor (S.Doc, Fragment));
+         begin
+            if Node /= 0 then
+               if S.Doc.Info (Node).First <= From and then From < S.Doc.Info (Node).Limit then
+                  Narrate (S, I);
+                  return I;
+               elsif After = 0 and then S.Doc.Info (Node).First >= From then
+                  After := I;
+               end if;
+            end if;
+         end;
+      end loop;
+      if After = 0 then
+         After := S.Narration.Last_Index;
+      end if;
+      Narrate (S, After);
+      return After;
+   end Narrate_From;
+
    function Moved_Away (S : Session) return Boolean is
      (S.Spoken_End > 0
       and then (not Types."=" (S.Spoken_In, S.Doc.Occurrence) or else Layout.Page_At (S.Flow, S.Spoken) /= S.Page));

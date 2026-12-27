@@ -18,6 +18,9 @@ package Books.Publications is
       Path, Media_Type, Properties, Fallback : Text;
       Obfuscated : Obfuscation := None;
       Locked : Boolean := False;
+      --  The manifest id of its narration's SMIL document (media-overlay),
+      --  "" for none.
+      Overlay : Text;
    end record;
    --  The DRM META-INF/encryption.xml shows protects a book: any encryption
    --  but the two font obfuscations, or a key. Its scheme is named by what

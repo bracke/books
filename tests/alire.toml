@@ -22,6 +22,7 @@ cryptolib = "*"
 messages = "*"
 i18n = "*"
 httpclient = "*"
+audiolib = "*"
 
 [[pins]]
 jpeglib = { path = "../../jpeglib" }
@@ -41,6 +42,7 @@ cryptolib = { path = "../../cryptolib" }
 messages = { path = "../../messages" }
 i18n = { path = "../../i18n" }
 httpclient = { path = "../../httpclient" }
+audiolib = { path = "../../audiolib" }
 ssllib = { path = "../../ssllib" }
 truststores = { path = "../../truststores" }
 

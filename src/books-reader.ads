@@ -10,6 +10,7 @@ with Books.Locations;
 with Books.Media;
 with Books.Search;
 with Books.Navigation;
+with Books.Overlays;
 with Books.Publications;
 with Books.Styles;
 with Books.Types;
@@ -145,6 +146,12 @@ package Books.Reader is
       --  of chapter Spoken_In's Visible; none while Spoken_End is 0.
       Spoken, Spoken_End : Natural := 0;
       Spoken_In : Types.Occurrence_ID := 1;
+      --  The narration of chapter Narration_In (Media Overlays), loaded by
+      --  Load_Narration, and the clip of it heard, 0 for none: its element
+      --  is Spoken.
+      Narration : Overlays.Clips.Vector;
+      Narration_In : Types.Occurrence_ID := 1;
+      Narrated : Natural := 0;
       Selection_Start, Selection_End : Natural := 0;
       --  The reading caret, a byte offset in Caret_Chapter's visible text,
       --  which a screen reader moves and reads back; meant only while that
@@ -196,6 +203,24 @@ package Books.Reader is
    function Speaking_Over (S : Session; First, Limit : Natural) return Boolean is
      (S.Spoken_End > 0 and then Types."=" (S.Spoken_In, S.Doc.Occurrence)
       and then First < S.Spoken_End and then Limit > S.Spoken);
+   --  The path of the SMIL document narrating the chapter shown (its
+   --  manifest item's media-overlay, an application/smil+xml item), "" for
+   --  none.
+   function Narration_Path (S : Session) return String;
+   --  Read the narration of the chapter shown into S.Narration, leaving out
+   --  clips whose audio file the book does not hold: OK with at least one
+   --  clip, Missing for a chapter without narration or none of whose clips
+   --  Books can play, or why the SMIL could not be read.
+   procedure Load_Narration (S : in out Session; Stop : Jobs.Cancellation; Status : out Errors.Code);
+   --  Narrate clip Index of S.Narration: its element is the one spoken,
+   --  highlighted, and its page shown; an element not found in the chapter
+   --  is narrated with nothing highlighted, the page left as it is.
+   procedure Narrate (S : in out Session; Index : Positive)
+     with Pre => Index <= S.Narration.Last_Index;
+   --  Narrate from byte From of the chapter shown: the clip whose element
+   --  holds it, else the first one after it, else the last; 0 where the
+   --  chapter has no narration loaded.
+   function Narrate_From (S : in out Session; From : Natural) return Natural;
    --  Whether the reader has moved away from the sentence spoken, turning
    --  to a page or a chapter that does not hold it.
    function Moved_Away (S : Session) return Boolean;

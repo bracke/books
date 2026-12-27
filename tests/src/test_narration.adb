@@ -1,0 +1,228 @@
+with Ada.Strings.Fixed;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Errors; use Books.Errors;
+with Books.Jobs;
+with Books.Layout;
+with Books.Overlays; use Books.Overlays;
+with Books.Reader; use Books.Reader;
+with Books.Rendering;
+with Textrender;
+with Fixtures;
+
+--  A book's own narration (EPUB Media Overlays): SMIL clock values, a SMIL
+--  document read into clips, and the reader narrating a chapter from them.
+procedure Test_Narration is
+   Stop : Books.Jobs.Cancellation;
+   function Trim (Value : Integer) return String is (Ada.Strings.Fixed.Trim (Value'Image, Ada.Strings.Left));
+   --  Value as Count bytes, least significant first.
+   function Little (Value, Count : Natural) return String is
+      Result : String (1 .. Count);
+      Rest : Natural := Value;
+   begin
+      for C of Result loop
+         C := Character'Val (Rest mod 256);
+         Rest := Rest / 256;
+      end loop;
+      return Result;
+   end Little;
+   --  Seconds of near silence as a WAV file, 8 kHz mono 16-bit: what the
+   --  window's narration smoke plays, heard as nothing. Each sample is a
+   --  random one of -16 .. 15 out of 32 768, as the fixture deflater is slow
+   --  on long runs of one byte.
+   function Silence (Seconds : Positive) return String is
+      Data : constant Natural := Seconds * 16_000;
+      Samples : String (1 .. Data);
+      Seed : Natural := 12_345;
+   begin
+      for I in 1 .. Data / 2 loop
+         Seed := (Seed * 1_103 + 12_347) mod 65_536;
+         declare
+            Value : constant Natural := (Seed / 256 mod 32 + 65_536 - 16) mod 65_536;
+         begin
+            Samples (2 * I - 1) := Character'Val (Value mod 256);
+            Samples (2 * I) := Character'Val (Value / 256);
+         end;
+      end loop;
+      return "RIFF" & Little (36 + Data, 4) & "WAVEfmt " & Little (16, 4) & Little (1, 2) & Little (1, 2)
+        & Little (8_000, 4) & Little (16_000, 4) & Little (2, 2) & Little (16, 2) & "data" & Little (Data, 4)
+        & Samples;
+   end Silence;
+   function Ms_Of (Value : String) return Integer is
+      Ms : Natural;
+   begin
+      return (if Clock (Value, Ms) then Ms else -1);
+   end Ms_Of;
+   NS : constant String := "<smil xmlns='http://www.w3.org/ns/SMIL' xmlns:epub='http://www.idpf.org/2007/ops' "
+     & "version='3.0'><body epub:textref='../one.xhtml'>";
+   Clips_Read : Clips.Vector;
+   Status : Code;
+begin
+   --  Clock values.
+   Assert (Ms_Of ("0:00:01.5") = 1_500 and then Ms_Of ("1:02:03") = 3_723_000
+           and then Ms_Of ("12:34.5") = 754_500 and then Ms_Of ("00:05") = 5_000, "full and partial clocks");
+   Assert (Ms_Of ("123:00:00.25") = 442_800_250, "hours of any length");
+   Assert (Ms_Of ("1.5s") = 1_500 and then Ms_Of ("1500ms") = 1_500 and then Ms_Of ("2min") = 120_000
+           and then Ms_Of ("1h") = 3_600_000 and then Ms_Of ("3.25") = 3_250 and then Ms_Of ("0.0004") = 0,
+           "counts, in seconds where nothing follows");
+   Assert (Ms_Of ("") = -1 and then Ms_Of ("abc") = -1 and then Ms_Of ("1.2.3") = -1 and then Ms_Of ("-1") = -1
+           and then Ms_Of ("5:3") = -1 and then Ms_Of ("1:60:00") = -1 and then Ms_Of ("00:60") = -1
+           and then Ms_Of ("0:0:01") = -1 and then Ms_Of ("1:2:3:4") = -1 and then Ms_Of ("s") = -1
+           and then Ms_Of ("00:05x") = -1 and then Ms_Of ("00:05.") = 5_000 and then Ms_Of ("5:03") = -1
+           and then Ms_Of ("00:055") = -1,
+           "not clocks: " & Ms_Of ("00:05.")'Image);
+   Assert (Ms_Of ("999999999h") = -1 and then Ms_Of ("99999999999") = -1 and then Ms_Of ("999999:00:00") = -1,
+           "past what fits");
+
+   --  A SMIL document: pars inside nested seqs, in document order; a par
+   --  with no audio (of its own), one for another document, one whose clock does not read
+   --  and one ending before it starts are left out; a path climbing out of
+   --  the publication stays inside it.
+   Parse (NS & "<seq epub:textref='../one.xhtml#s'>"
+          & "<par id='a'><text src='../one.xhtml#p1'/><audio src='../audio/one.mp3' clipBegin='0:00:00' "
+          & "clipEnd='0:00:02.5'/></par>"
+          & "<seq><par><text src='../one.xhtml#p2'/><audio src='../audio/one.mp3' clipBegin='2.5s' "
+          & "clipEnd='4s'/></par></seq>"
+          & "<par><text src='../one.xhtml#p3'/></par>"
+          & "<par><text src='../one.xhtml#p7'/><seq><audio src='../audio/one.mp3'/></seq></par>"
+          & "<par><text src='../two.xhtml#p1'/><audio src='../audio/two.mp3'/></par>"
+          & "<par><text src='../one.xhtml#p4'/><audio src='../../out.mp3'/></par>"
+          & "<par><text src='../one.xhtml#p5'/><audio src='../audio/one.mp3' clipBegin='soon'/></par>"
+          & "<par><text src='../one.xhtml#p6'/><audio src='../audio/one.mp3' clipBegin='9s' clipEnd='8s'/></par>"
+          & "</seq><par><text src='../one.xhtml'/><audio src='../audio/end.mp3' clipBegin='10s'/></par>"
+          & "</body></smil>", "smil/one.smil", "one.xhtml", Stop, Clips_Read, Status);
+   declare
+      Names : Unbounded_String;
+   begin
+      for C of Clips_Read loop
+         Append (Names, " " & To_String (C.Fragment) & "=" & To_String (C.Audio));
+      end loop;
+      Assert (Status = OK and then Natural (Clips_Read.Length) = 4, "four clips:" & To_String (Names));
+   end;
+   if Natural (Clips_Read.Length) = 4 then
+      Assert (Clips_Read (1).Fragment = "p1" and then Clips_Read (1).Audio = "audio/one.mp3"
+              and then Clips_Read (1).First_Ms = 0 and then Clips_Read (1).Last_Ms = 2_500, "the first");
+      Assert (Clips_Read (2).Fragment = "p2" and then Clips_Read (2).First_Ms = 2_500
+              and then Clips_Read (2).Last_Ms = 4_000, "the second, in a seq of its own");
+      Assert (Clips_Read (3).Fragment = "p4" and then Clips_Read (3).Audio = "out.mp3", "kept inside");
+      Assert (Clips_Read (4).Fragment = "" and then Clips_Read (4).Audio = "audio/end.mp3"
+              and then Clips_Read (4).First_Ms = 10_000 and then Clips_Read (4).Last_Ms = Natural'Last,
+              "the whole chapter, to its file's end");
+      Assert (Follows (Clips_Read (1), Clips_Read (2)) and then not Follows (Clips_Read (2), Clips_Read (4))
+              and then not Follows (Clips_Read (4), Clips_Read (1)), "which clip plays on from which");
+   end if;
+   declare
+      A : constant Clip := (To_Unbounded_String ("x"), To_Unbounded_String ("a.mp3"), 0, 1_000);
+   begin
+      Assert (Follows (A, (A.Fragment, A.Audio, 1_050, 2_000))
+              and then not Follows (A, (A.Fragment, A.Audio, 1_051, 2_000))
+              and then Follows (A, (A.Fragment, A.Audio, 950, 2_000))
+              and then not Follows (A, (A.Fragment, A.Audio, 949, 2_000)), "within 50 ms, either way");
+   end;
+   Parse ("<smil>", "one.smil", "one.xhtml", Stop, Clips_Read, Status);
+   Assert (Status /= OK and then Clips_Read.Is_Empty, "a broken document");
+   Parse ("<smil xmlns='http://www.w3.org/ns/SMIL'><body/></smil>", "one.smil", "one.xhtml", Stop, Clips_Read, Status);
+   Assert (Status = OK and then Clips_Read.Is_Empty, "a document with no pars");
+   Parse ("<smil xmlns='urn:other'><body><par><text src='one.xhtml#p1'/><audio src='a.mp3'/></par></body></smil>",
+          "one.smil", "one.xhtml", Stop, Clips_Read, Status);
+   Assert (Status = OK and then Clips_Read.Is_Empty, "elements of another namespace");
+   declare
+      Many : Unbounded_String := To_Unbounded_String ("<smil xmlns='http://www.w3.org/ns/SMIL'><body>");
+   begin
+      for I in 1 .. 7_000 loop
+         Append (Many, "<par><text src='one.xhtml'/><audio src='a.mp3'/></par>");
+      end loop;
+      Append (Many, "</body></smil>");
+      Parse (To_String (Many), "one.smil", "one.xhtml", Stop, Clips_Read, Status);
+      Assert (Status = Too_Large and then Clips_Read.Is_Empty, "too many pars");
+   end;
+
+   --  The reader narrating a chapter of a narrated book.
+   declare
+      OPF : constant String :=
+        "<package xmlns='http://www.idpf.org/2007/opf' version='3.0' unique-identifier='id'>"
+        & "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Narrated</dc:title>"
+        & "<dc:identifier id='id'>urn:example:narrated</dc:identifier><dc:language>en</dc:language>"
+        & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta>"
+        & "<meta property='media:duration'>0:01:00</meta></metadata><manifest>"
+        & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
+        & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml' media-overlay='s'/>"
+        & "<item id='t' href='two.xhtml' media-type='application/xhtml+xml' media-overlay='w'/>"
+        & "<item id='h' href='three.xhtml' media-type='application/xhtml+xml'/>"
+        & "<item id='s' href='smil/one.smil' media-type='application/smil+xml'/>"
+        & "<item id='w' href='two.css' media-type='text/css'/>"
+        & "<item id='a' href='audio/one.wav' media-type='audio/wav'/>"
+        & "</manifest><spine><itemref idref='c'/><itemref idref='t'/><itemref idref='h'/></spine></package>";
+      Chapter : Unbounded_String := To_Unbounded_String
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><body>");
+      Smil : Unbounded_String := To_Unbounded_String (NS);
+      Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
+      Font : Textrender.Renderer;
+      S : Session;
+      First : Natural;
+   begin
+      for I in 1 .. 40 loop
+         Append (Chapter, "<p id='p" & Trim (I) & "'>Paragraph" & I'Image
+                 & " is read aloud by the narrator of this book.</p>");
+         Append (Smil, "<par><text src='../one.xhtml#p" & Trim (I) & "'/><audio src='../audio/one.wav' clipBegin='"
+                 & Trim (50 * (I - 1)) & "ms' clipEnd='" & Trim (50 * I) & "ms'/></par>");
+      end loop;
+      Append (Chapter, "</body></html>");
+      Append (Smil, "<par><text src='../one.xhtml#nowhere'/><audio src='../audio/one.wav' clipBegin='2.5s'/></par>"
+              & "<par><text src='../one.xhtml#p1'/><audio src='../audio/gone.mp3'/></par></body></smil>");
+      Fixtures.Write ("obj/narrated.epub", Fixtures.Build
+        (Package_XML => OPF, Chapter_XML => To_String (Chapter),
+         Extra => Fixtures.File ("two.xhtml", Plain) & Fixtures.File ("three.xhtml", Plain)
+         & Fixtures.File ("two.css", "p {}")
+         & Fixtures.File ("smil/one.smil", To_String (Smil)),
+         Binary_Name => "audio/one.wav", Binary => Silence (3)));
+      Assert (Books.Rendering.Initialize (Font), "font");
+      Open (S, "obj/narrated.epub", Font, 400, 300);
+      Assert (S.Status = OK and then S.Flow.Pages > 2,
+              "the narrated book, of several pages: " & S.Status'Image & S.Flow.Pages'Image);
+      Assert (Narration_Path (S) = "smil/one.smil", "its chapter's narration: " & Narration_Path (S));
+      Assert (S.Pub.Manifest (To_Unbounded_String ("c")).Overlay = "s", "the manifest's media-overlay");
+      Assert (Narrate_From (S, 0) = 0, "nothing narrated before it is loaded");
+      Load_Narration (S, Stop, Status);
+      Assert (Status = OK and then Natural (S.Narration.Length) = 41,
+              "41 clips, the one whose audio the book lacks left out:" & S.Narration.Length'Image);
+      --  From the start: the first paragraph, highlighted.
+      Assert (Narrate_From (S, 0) = 1 and then S.Narrated = 1 and then S.Spoken_End > S.Spoken
+              and then Ada.Strings.Fixed.Index (Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End), "Paragraph 1 ") = 1
+              and then Speaking_Over (S, S.Spoken, S.Spoken + 1) and then not Moved_Away (S),
+              "from the start: " & Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End));
+      First := S.Spoken_End;
+      --  From inside the tenth paragraph: that one.
+      Narrate (S, 10);
+      declare
+         Tenth : constant Natural := S.Spoken;
+      begin
+         Assert (Narrate_From (S, Tenth + 3) = 10 and then S.Spoken = Tenth, "from inside a paragraph, that one");
+         Assert (Narrate_From (S, First) = 2, "from between two, the next");
+      end;
+      --  The last paragraph is on a later page, shown when narrated.
+      Narrate (S, 40);
+      Assert (S.Page = Books.Layout.Page_At (S.Flow, S.Spoken) and then S.Page > 1, "its page shown");
+      Assert (Narrate_From (S, S.Spoken_End + 1) = 41, "past the last element, the last clip");
+      Assert (S.Spoken_End = 0 and then S.Narrated = 41 and then not Moved_Away (S),
+              "an element not in the chapter: nothing highlighted");
+      S.Page := 1;
+      Narrate (S, 40);
+      S.Page := 1;
+      Assert (Moved_Away (S), "a page turned to by hand");
+      --  A clip for the chapter as a whole highlights all of it.
+      S.Narration.Append (Clip'(Null_Unbounded_String, To_Unbounded_String ("audio/one.wav"), 0, Natural'Last));
+      Narrate (S, S.Narration.Last_Index);
+      Assert (S.Spoken = 0 and then S.Spoken_End = Length (S.Doc.Visible), "the whole chapter");
+      S.Narration.Delete_Last;
+      --  A chapter whose media-overlay is no SMIL document has no narration;
+      --  nor has one without media-overlay.
+      Execute (S, Font, Next_Chapter);
+      Assert (Narration_Path (S) = "", "a media-overlay that is no SMIL document");
+      Assert (Narrate_From (S, 0) = 0, "nor is the last chapter's narration this one's");
+      Load_Narration (S, Stop, Status);
+      Assert (Status = Missing and then S.Narration.Is_Empty and then Narrate_From (S, 0) = 0, "so no narration");
+      Execute (S, Font, Next_Chapter);
+      Assert (Narration_Path (S) = "", "no media-overlay");
+   end;
+end Test_Narration;

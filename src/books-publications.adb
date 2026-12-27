@@ -286,7 +286,8 @@ package body Books.Publications is
             P.Missing_Images := P.Missing_Images + 1;
          end if;
          P.Manifest.Insert (ID, Item'(Target.Path, To_Unbounded_String (Media), To_Unbounded_String (Props),
-                                      To_Unbounded_String (XML.Get (E, "fallback")), None, False));
+                                      To_Unbounded_String (XML.Get (E, "fallback")), None, False,
+                                      To_Unbounded_String (XML.Get (E, "media-overlay"))));
          if XML.Token (Props, "nav") then
             if P.Navigation /= "" then
                raise Invalid;
