@@ -16,7 +16,9 @@ package body Books.Chooser is
       Folder : constant String := To_String (Value.Folder);
    begin
       if Name = "../" then
-         return D.Containing_Directory (Folder);
+         --  A root, as / or C:\, has no folder above it.
+         return (if Folder = "" or else Hostkit.Path_Text.Root_Length (Folder) = Folder'Length then Folder
+                 else D.Containing_Directory (Folder));
       elsif Folder = "" or else Name = "" or else Hostkit.Path_Text.Root_Length (Name) > 0 then
          return Name;
       end if;
@@ -63,7 +65,7 @@ package body Books.Chooser is
       Started := False;
       Sorting.Sort (Folders);
       Sorting.Sort (Files);
-      if Value.Folder /= "/" then
+      if Hostkit.Path_Text.Root_Length (To_String (Value.Folder)) /= Length (Value.Folder) then
          Value.Names.Append ("../");
       end if;
       Value.Names.Append (Folders);

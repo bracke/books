@@ -153,6 +153,10 @@ begin
            "a phrase, nothing");
    Assert (Word_Of (U (16#C2#) & U (16#AB#) & "Wort" & U (16#C2#) & U (16#BB#)) = "Wort", "guillemets");
    Assert (Word_Of ([1 .. 150 => 'a']) = [1 .. 100 => 'a'], "cut at 100 bytes");
+   --  A letter whose last byte is A0, as a in citta with a grave accent,
+   --  is kept whole; a no-break space around a word is taken off.
+   Assert (Word_Of ("citt" & U (16#C3#) & U (16#A0#)) = "citt" & U (16#C3#) & U (16#A0#), "a letter ending in A0");
+   Assert (Word_Of (U (16#C2#) & U (16#A0#) & "Wort" & U (16#C2#) & U (16#A0#)) = "Wort", "no-break spaces");
    Assert (Word_Of ([1 .. 99 => 'a'] & Ueber) = [1 .. 99 => 'a'], "cut at a whole character");
    Assert (Compare ("Haus", "haus") < 0 and then Compare ("apple", "Banana") < 0 and then Compare ("b", "B") > 0
            and then Compare ("ab", "a") > 0 and then Compare ("B", "a") > 0 and then Compare ("a", "a") = 0

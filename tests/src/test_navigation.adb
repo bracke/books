@@ -30,9 +30,11 @@ procedure Test_Navigation is
      & "<nav e:type='page-list'><ol><li><a href='one.xhtml#p'>1</a></li></ol></nav>"
      & "<nav e:type='landmarks'><ol><li><a href='one.xhtml'>Start</a></li></ol></nav></body></html>";
 
-   procedure Read (Data : String; Old : Boolean := False) is
+   procedure Read (Data : String; Old : Boolean := False; Also_NCX : String := "") is
    begin
-      Fixtures.Write (Name, Fixtures.Build (Navigation_XML => Data));
+      Fixtures.Write (Name, Fixtures.Build
+                        (Navigation_XML => Data,
+                         Extra => (if Also_NCX = "" then "" else Fixtures.File ("toc.ncx", Also_NCX))));
       Books.Containers.Open (Book, Name, Stop, Status);
       Assert (Status = OK, "open");
       Books.Publications.Load (Book, Stop, P, Status);
@@ -40,6 +42,8 @@ procedure Test_Navigation is
       if Old then
          P.NCX := P.Navigation;
          P.Navigation := Null_Unbounded_String;
+      elsif Also_NCX /= "" then
+         P.NCX := To_Unbounded_String ("toc.ncx");
       end if;
       P.Spine.Append (Books.Publications.Chapter'(2, To_Unbounded_String ("c"), False, False, others => <>));
       Load (Book, P, Stop, G, Status);
@@ -55,6 +59,19 @@ begin
    Read (Legacy, True);
    Assert (G.Lists (Contents) (1).Label = "Top" and then G.Lists (Contents) (2).Parent = 1
            and then G.Lists (Contents) (2).Label = "Sub" and then G.Lists (Pages) (1).Fragment = "p", "NCX");
+   --  A navigation document whose contents lead nowhere, with a page list
+   --  and landmarks, and an NCX: the NCX's contents and page list, the
+   --  navigation document's landmarks, each entry once.
+   Read ("<!DOCTYPE html><html xmlns='http://www.w3.org/1999/xhtml' xmlns:e='http://www.idpf.org/2007/ops'>"
+         & "<body><nav e:type='toc'><ol><li><a href='../x'>X</a></li></ol></nav>"
+         & "<nav e:type='page-list'><ol><li><a href='one.xhtml#q'>7</a></li></ol></nav>"
+         & "<nav e:type='landmarks'><ol><li><a href='one.xhtml'>Start</a></li></ol></nav></body></html>",
+         Also_NCX => Legacy);
+   Assert (G.Lists (Contents) (1).Label = "Top" and then G.Lists (Pages).Last_Index = 1
+           and then G.Lists (Pages) (1).Label = "i" and then G.Lists (Landmarks).Last_Index = 1
+           and then G.Lists (Landmarks) (1).Label = "Start" and then G.Broken = 0,
+           "the NCX in place of the navigation document, nothing twice:" & G.Lists (Pages).Last_Index'Image
+           & G.Lists (Landmarks).Last_Index'Image & G.Broken'Image);
    Read ("<bad>");
    Assert (G.Used_Spine and then G.Warning = Invalid_XML and then G.Lists (Contents) (2).Occurrence = 2,
            "spine fallback");

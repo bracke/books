@@ -769,6 +769,9 @@ package body Books.Desktop is
       procedure Cleanup is
       begin
          Flush;
+         if not Headless and then not Smoke then
+            Statistics.Stop (Read_Tracker, V.Stats, Ada.Calendar.Clock);
+         end if;
          if Persistent and then not Settings.Save (Store, V.Preferences) then
             V.Save_Failed := True;
          end if;

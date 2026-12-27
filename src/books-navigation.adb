@@ -184,8 +184,22 @@ package body Books.Navigation is
       end loop;
       Attempt (P.Navigation, False);
       if Usable = 0 and then Status = OK then
-         Result.Lists (Contents).Clear;
-         Attempt (P.NCX, True);
+         --  The NCX in place of a navigation document whose contents lead
+         --  nowhere: the navigation document's page list and landmarks are
+         --  kept where the NCX has none, never both; broken links counted
+         --  are the NCX's.
+         declare
+            Kept : constant Sections := Result.Lists;
+         begin
+            Result.Lists := [others => Links.Empty_Vector];
+            Result.Broken := 0;
+            Attempt (P.NCX, True);
+            for Area in Landmarks .. Pages loop
+               if Result.Lists (Area).Is_Empty then
+                  Result.Lists (Area) := Kept (Area);
+               end if;
+            end loop;
+         end;
       end if;
       if Status /= OK then
          Result := (others => <>);

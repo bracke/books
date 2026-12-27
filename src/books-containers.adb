@@ -19,6 +19,7 @@ package body Books.Containers is
       Into.Path := From.Path;
       Into.ID := From.ID;
       Into.Work := From.Work;
+      Into.Read_Whole.Move (From.Read_Whole);
       Into.Index.Move (From.Index);
       Into.Locked.Move (From.Locked);
       Into.Reservation := From.Reservation;
@@ -230,12 +231,15 @@ package body Books.Containers is
       Book.Locked.Include (Name);
    end Protect;
 
+   function Work_Done (Book : Source) return Size is (Book.Work);
+
    function Read
      (Book : in out Source; Name : String; Stop : Jobs.Cancellation;
       Maximum : Size := Max_Resource) return Resource
    is
       Buffer : Unbounded_String;
       Expected : Size;
+      Again : Boolean;
       Status : Code := OK;
       Result : Zip.Stream_Result;
       procedure Collect (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
@@ -263,14 +267,20 @@ package body Books.Containers is
          Item : constant Archive_Entry := Book.Index.Element (Name);
       begin
          Expected := Size (Item.Uncompressed.Value);
-         if Expected > Maximum or else not Fits (Book.Work, Expected, Max_Work) then
+         Again := Book.Read_Whole.Contains (Name);
+         if Expected > Maximum or else (not Again and then not Fits (Book.Work, Expected, Max_Work)) then
             return (Status => Too_Large);
          end if;
          Status := Check (Book, Stop);
          if Status /= OK then
             return Failed (Status);
          end if;
-         Book.Work := Book.Work + Expected;
+         if Again then
+            --  Read whole before: if it fails now, it counts again.
+            Book.Read_Whole.Exclude (Name);
+         else
+            Book.Work := Book.Work + Expected;
+         end if;
          Result := Zip.Stream_Payload_Source (Book.File, Item, Collect'Access);
       end;
       if Status = OK then
@@ -285,6 +295,7 @@ package body Books.Containers is
       then
          return (Status => Integrity_Error);
       end if;
+      Book.Read_Whole.Include (Name);
       return (OK, Buffer);
    exception
       when Storage_Error => return (Status => Too_Large);
@@ -436,6 +447,7 @@ package body Books.Containers is
       Budgets.Release (Book.Inner);
       Budgets.Release (Book.Snapshot);
       Book.Work := 0;
+      Book.Read_Whole.Clear;
       Handles.Close (Book.File);
       if Stop.Requested then
          Status := Stopped;

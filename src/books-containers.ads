@@ -33,6 +33,10 @@ package Books.Containers is
    --  Whether the book is read from the snapshot taken when it opened, not
    --  its file: then the file can change, be replaced or go while it is open.
    function Held (Book : Source) return Boolean;
+   --  The bytes counted against Limits.Max_Work since the book opened: a
+   --  member read whole counts once however often it is read again; a read
+   --  that fails counts each time.
+   function Work_Done (Book : Source) return Limits.Size;
    --  Where snapshots too large for memory are written: by default the
    --  host's cache folder (Hostkit.Fs.Cache_Directory) under books/snapshots.
    --  Each is a private copy, removed once it is open where the host allows,
@@ -79,7 +83,10 @@ private
       --  The memory of a book that is the one EPUB inside the file, and of
       --  the file's snapshot (Limits.Max_Snapshot).
       Inner, Snapshot : Budgets.Lease;
+      --  Bytes read against Limits.Max_Work since the book was opened: each
+      --  member once when read whole, a failed read every time it happens.
       Work : Limits.Size := 0;
+      Read_Whole : Name_Sets.Set;
       Valid : Boolean := False;
    end record;
 end Books.Containers;

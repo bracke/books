@@ -175,14 +175,22 @@ package body Books.Statistics is
    function Book (L : Log; Key : String) return Book_Record is
      (if L.Books.Contains (Key) then L.Books (Key) else (others => <>));
 
+   procedure Stop (T : in out Tracker; L : in out Log; Now : Ada.Calendar.Time) is
+   begin
+      if Length (T.Key) > 0 then
+         Add (L, To_String (T.Key), Day_Of (Now), Counted (Now - T.Since));
+      end if;
+      T.Key := Null_Unbounded_String;
+      T.Since := Now;
+   end Stop;
+
    procedure Note (T : in out Tracker; L : in out Log; Key : String; Chapter, Page, Scroll : Natural;
                    Now : Ada.Calendar.Time; At_End : Boolean) is
       Today : constant Day := Day_Of (Now);
    begin
       if Key /= T.Key or else Chapter /= T.Chapter or else Page /= T.Page or else Scroll /= T.Scroll then
-         if Key = T.Key then
-            Add (L, Key, Today, Counted (Now - T.Since));
-         end if;
+         --  The time since the last action counts for the book it was in.
+         Stop (T, L, Now);
          T := (To_Unbounded_String (Key), Chapter, Page, Scroll, Now);
       end if;
       if At_End and then Book (L, Key).Seconds >= 60 then

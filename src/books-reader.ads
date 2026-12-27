@@ -28,6 +28,10 @@ package Books.Reader is
       Color : Tint := Gold;
       Is_Bookmark : Boolean := False;
       Resolved : Boolean := True;
+      --  For a mark across chapters, whose ends resolve one chapter at a
+      --  time: whether each end failed to resolve when last tried. It is
+      --  Resolved while neither did.
+      First_Missed, Limit_Missed : Boolean := False;
       --  The package of the rendition it was made in, for one set aside
       --  (Session.Aside); "" for the rendition read.
       Rendition : Ada.Strings.Unbounded.Unbounded_String;

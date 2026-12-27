@@ -96,6 +96,11 @@ begin
       Assert (not Picker.Failed and then Picker.Names.Find_Index ("layout.epub") > 0, "picker finds EPUB");
       Assert (Resolve (Picker, "layout.epub") = Ada.Directories.Full_Name (File)
               and then Resolve (Picker, "/absolute") = "/absolute", "picker paths");
+      Assert (Picker.Names.First_Element = "../", "a folder: up to the one above");
+      --  A root has no folder above it: none offered, and asking for it
+      --  stays at the root.
+      Browse (Picker, "/");
+      Assert (Picker.Names.Find_Index ("../") = 0 and then Resolve (Picker, "../") = "/", "the root");
       Browse (Picker, "obj/not-a-folder-for-picker");
       Assert (Picker.Failed and then Picker.Names.Is_Empty, "no stale files");
    end;

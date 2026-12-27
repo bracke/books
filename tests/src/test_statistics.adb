@@ -130,7 +130,8 @@ begin
       Note (T, R, A, 2, 2, 0, Start + 60.0 + 700.0, False);
       Assert (Book (R, A).Seconds = 60, "a long pause counts nothing");
       Note (T, R, B, 1, 1, 0, Start + 800.0, False);
-      Assert (Book (R, A).Seconds = 60 and then Book (R, B).Seconds = 0, "another book starts afresh");
+      Assert (Book (R, A).Seconds = 100 and then Book (R, B).Seconds = 0,
+              "another book: the time on the last page counts for the book left");
       Note (T, R, B, 1, 9, 0, Start + 830.0, True);
       Assert (Book (R, B).Finished = No_Day, "its end, under a minute in: not finished");
       Note (T, R, B, 1, 9, 0, Start + 900.0, True);
@@ -138,6 +139,11 @@ begin
       Note (T, R, B, 1, 8, 0, Start + 940.0, False);
       Note (T, R, B, 1, 9, 0, Start + 950.0, True);
       Assert (Book (R, B).Seconds = 150 and then Book (R, B).Finished = D0, "finished");
+      Stop (T, R, Start + 980.0);
+      Assert (Book (R, B).Seconds = 180, "closing: the time on the last page counts");
+      Stop (T, R, Start + 990.0);
+      Note (T, R, A, 2, 2, 0, Start + 995.0, False);
+      Assert (Book (R, B).Seconds = 180 and then Book (R, A).Seconds = 100, "and once only");
    end;
    --  On disk: absent, written, kept as .bak, recovered from it.
    Assert (Acquire (Store, Root), "lock");

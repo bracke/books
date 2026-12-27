@@ -384,6 +384,8 @@ begin
       end Land;
       Link : constant Books.Reader.Location := (1, 0);
       Stale : Books.Reader.Session;
+      --  An end in chapter 3, for a mark across chapters.
+      Far : Books.Locations.Anchor;
    begin
       Books.Reader.Open (S, File, Font, 400, 300);
       Books.Reader.Follow (S, Font, (Occurrence => 3, Accessible => True, others => <>), Defer => True);
@@ -461,6 +463,7 @@ begin
          Land;
          Assert (S.Notice = Invalid_URI and then S.Doc.Occurrence = 3 and then not S.Marks.Last_Element.Resolved,
                  "a deferred mark that cannot be found is marked unresolved");
+         Far := Books.Locations.Capture (S.Doc, 0);
       end;
       Books.Reader.Clear_Selection (S);
       S.Selection_End := 3;
@@ -471,6 +474,29 @@ begin
       Assert (S.Doc.Occurrence = 1 and then S.Completed.Last_Index = 1 and then S.Selection_Start = 0
               and then S.Selection_End = Ada.Strings.Unbounded.Length (S.Doc.Visible)
               and then S.Completed (1).Content = "one", "deferred selection across chapters");
+      --  A mark from chapter 1 to chapter 3 whose first end failed once:
+      --  unresolved while it fails, resolved once both ends are found.
+      declare
+         M : Books.Reader.Annotation;
+         Good : constant Books.Locations.Anchor := Books.Locations.Capture (S.Doc, 0);
+      begin
+         M.First := Good;
+         M.First.Path := Ada.Strings.Unbounded.To_Unbounded_String ("/missing");
+         M.Limit := Far;
+         S.Marks.Append (M);
+         Books.Reader.Go_To_Page (S, Font, 2, Defer => True);
+         Land;
+         Books.Reader.Go_To_Page (S, Font, 1, Defer => True);
+         Land;
+         Assert (S.Doc.Occurrence = 1 and then not S.Marks.Last_Element.Resolved, "its first end not found");
+         S.Marks (S.Marks.Last_Index).First := Good;
+         Books.Reader.Go_To_Page (S, Font, 2, Defer => True);
+         Land;
+         Books.Reader.Go_To_Page (S, Font, 1, Defer => True);
+         Land;
+         Assert (S.Doc.Occurrence = 1 and then S.Marks.Last_Element.Resolved, "found again: resolved");
+         S.Marks.Delete_Last;
+      end;
       Books.Reader.Clear_Selection (S);
       Books.Reader.Drag_Page (S, Font, (1, 0, 3), Forward => True, Defer => True);
       Land;

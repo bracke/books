@@ -75,15 +75,20 @@ package body Books.Reader is
                   Point : constant Locations.Anchor := (if M.First.Spine = S.Doc.Occurrence then M.First else M.Limit);
                   Offset : constant Integer := Locations.Resolve (S.Doc, Point);
                begin
-                  if Offset < 0 then
-                     M.Resolved := False;
-                  elsif M.First.Spine = S.Doc.Occurrence then
-                     M.First.Offset := Offset;
-                     Fill_CFI (M.First);
+                  if M.First.Spine = S.Doc.Occurrence then
+                     M.First_Missed := Offset < 0;
+                     if Offset >= 0 then
+                        M.First.Offset := Offset;
+                        Fill_CFI (M.First);
+                     end if;
                   else
-                     M.Limit.Offset := Offset;
-                     Fill_CFI (M.Limit);
+                     M.Limit_Missed := Offset < 0;
+                     if Offset >= 0 then
+                        M.Limit.Offset := Offset;
+                        Fill_CFI (M.Limit);
+                     end if;
                   end if;
+                  M.Resolved := not (M.First_Missed or else M.Limit_Missed);
                end;
             end if;
          elsif M.First.Spine = S.Doc.Occurrence then
@@ -1230,6 +1235,9 @@ package body Books.Reader is
    begin
       if R.Then_Do = Show_Mark and then R.Index in 1 .. S.Marks.Last_Index then
          S.Marks (R.Index).Resolved := False;
+         if S.Marks (R.Index).First.Spine /= S.Marks (R.Index).Limit.Spine then
+            S.Marks (R.Index).First_Missed := True;
+         end if;
       end if;
    end Miss;
 

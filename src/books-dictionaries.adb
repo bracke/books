@@ -1079,9 +1079,10 @@ package body Books.Dictionaries is
    end Look_Up;
 
    function Word_Of (Selection : String) return String is
-      --  Quotation marks and dashes in UTF-8: ‘ ’ ‚ “ ” „ – — … « » ‹ ›
+      --  Quotation marks and dashes in UTF-8: ‘ ’ ‚ “ ” „ – — … « » ‹ ›, and
+      --  the no-break space.
       function Mark (S : String; At_Byte : Positive; Forward : Boolean) return Natural is
-         Marks : constant array (1 .. 13) of String (1 .. 3) :=
+         Marks : constant array (1 .. 14) of String (1 .. 3) :=
            [Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#98#),
             Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#99#),
             Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#9A#),
@@ -1094,7 +1095,8 @@ package body Books.Dictionaries is
             ' ' & Character'Val (16#C2#) & Character'Val (16#AB#),
             ' ' & Character'Val (16#C2#) & Character'Val (16#BB#),
             Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#B9#),
-            Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#BA#)];
+            Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#BA#),
+            ' ' & Character'Val (16#C2#) & Character'Val (16#A0#)];
       begin
          for M of Marks loop
             declare
@@ -1110,7 +1112,7 @@ package body Books.Dictionaries is
          end loop;
          return 0;
       end Mark;
-      Strip : constant String := " .,;:!?""'()[]{}<>*_-" & ASCII.LF & ASCII.HT & ASCII.CR & Character'Val (16#A0#);
+      Strip : constant String := " .,;:!?""'()[]{}<>*_-" & ASCII.LF & ASCII.HT & ASCII.CR;
       First : Positive := Selection'First;
       Last : Natural := Selection'Last;
    begin

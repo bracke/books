@@ -41,6 +41,25 @@ begin
       Assert (Read (Book, "absent", Stop).Status = Missing, "missing");
       Assert (Read (Book, "one.xhtml", Stop, 1).Status = Too_Large, "budget");
    end loop;
+   --  A member read whole counts once against the work budget, however
+   --  often it is read again; a failing read counts each time.
+   declare
+      Before : Books.Limits.Size;
+      Chapter_Size : constant Books.Limits.Size := Books.Limits.Size (Fixtures.Chapter'Length);
+   begin
+      Open (Fixtures.Basic);
+      Before := Work_Done (Book);
+      for Turn in 1 .. 3 loop
+         Assert (Read (Book, "one.xhtml", Stop).Status = OK, "read again");
+      end loop;
+      Assert (Work_Done (Book) = Before + Chapter_Size, "counted once:" & Work_Done (Book)'Image);
+      Open (Fixtures.Bad_CRC);
+      Before := Work_Done (Book);
+      for Turn in 1 .. 3 loop
+         Assert (Read (Book, "one.xhtml", Stop).Status = Integrity_Error, "fails again");
+      end loop;
+      Assert (Work_Done (Book) = Before + 3 * Chapter_Size, "each failure counted:" & Work_Done (Book)'Image);
+   end;
    declare
       package Zip renames Archive.Archives.Readers.Zip;
       package Errors renames Archive.Archives.Errors;
