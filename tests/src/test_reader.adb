@@ -100,7 +100,9 @@ begin
       --  A root has no folder above it: none offered, and asking for it
       --  stays at the root.
       Browse (Picker, "/");
-      Assert (Picker.Names.Find_Index ("../") = 0 and then Resolve (Picker, "../") = "/", "the root");
+      Assert (Picker.Names.Find_Index ("../") = 0
+              and then Resolve (Picker, "../") = Ada.Strings.Unbounded.To_String (Picker.Folder),
+              "the root (on Windows the drive's): " & Ada.Strings.Unbounded.To_String (Picker.Folder));
       Browse (Picker, "obj/not-a-folder-for-picker");
       Assert (Picker.Failed and then Picker.Names.Is_Empty, "no stale files");
    end;
