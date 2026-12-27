@@ -1,5 +1,4 @@
 with Ada.Containers;
-with Ada.Containers.Vectors;
 with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Math;
@@ -166,7 +165,10 @@ package body Books.Rendering is
       and then (case V.Turn_Part is
                    when 0 => V.Turn_From in 1 .. S.Flow.Pages and then V.Turn_From /= S.Page,
                    when -1 => Reader.Ready (S, False) and then V.Turn_From in 1 .. S.Behind.Flow.Pages,
-                   when 1 => Reader.Ready (S, True) and then V.Turn_From in 1 .. S.Ahead.Flow.Pages)
+                   when 1 => Reader.Ready (S, True) and then V.Turn_From in 1 .. S.Ahead.Flow.Pages,
+                   when 2 => Natural (S.Farther.Doc.Occurrence) /= Natural (S.Doc.Occurrence)
+                     and then Reader.Holds (S, Natural (S.Farther.Doc.Occurrence))
+                     and then V.Turn_From in 1 .. S.Farther.Flow.Pages)
       and then not (Two (V) and then Reader.In_Spreads (S, Natural (S.Doc.Occurrence), Landscape (V))));
    procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
                           Slides : Boolean; Now : Ada.Calendar.Time) is
@@ -212,6 +214,18 @@ package body Books.Rendering is
                V.Turn_Part := 1;
                V.Turn_Forward := False;
                W.Start := Now;
+            elsif Slides and then W.Chapter /= 0 and then Natural (S.Farther.Doc.Occurrence) = W.Chapter
+              and then S.Farther.Flow.Pages = W.Pages and then W.Page in 1 .. W.Pages
+            then
+               --  A jump: the chapter left kept.
+               V.Turn_From := W.Page;
+               V.Turn_Part := 2;
+               V.Turn_Forward := Natural (S.Doc.Occurrence) > W.Chapter;
+               W.Start := Now;
+               V.Turn_Progress := 0.0;
+               if not Sliding (V, S.all) then
+                  V.Turn_From := 0;
+               end if;
             end if;
          elsif S.Flow.Pages /= W.Pages then
             V.Turn_From := 0;
@@ -222,7 +236,39 @@ package body Books.Rendering is
             V.Turn_Forward := S.Page > W.Page;
             W.Start := Now;
          end if;
-         W := (S.all'Address, Natural (S.Doc.Occurrence), S.Page, S.Flow.Pages, W.Start);
+         --  Continuous mode: a move within the chapter glides, from where
+         --  the text is shown now to where it moved.
+         if V.Display = Continuous and then S.all'Address = W.Of_Session
+           and then Natural (S.Doc.Occurrence) = W.Chapter and then S.Flow.Pages = W.Pages
+           and then (S.Page /= W.Page or else V.Scroll /= W.Scroll)
+         then
+            declare
+               H : constant Long_Long_Integer := Long_Long_Integer (Height (V));
+               Shown : constant Long_Long_Integer := Long_Long_Integer (W.Page - 1) * H
+                 + Long_Long_Integer (W.Scroll) + Long_Long_Integer (Glide_Offset (V));
+               Target : constant Long_Long_Integer := Long_Long_Integer (S.Page - 1) * H + Long_Long_Integer (V.Scroll);
+            begin
+               V.Glide := (if Slides then Integer (Long_Long_Integer'Max (-(8 * H), Long_Long_Integer'Min
+                                                                            (8 * H, Shown - Target)))
+                           else 0);
+               V.Glide_Progress := 0.0;
+               W.Glide_Start := Now;
+            end;
+         elsif V.Display /= Continuous or else S.all'Address /= W.Of_Session
+           or else Natural (S.Doc.Occurrence) /= W.Chapter or else S.Flow.Pages /= W.Pages
+         then
+            V.Glide := 0;
+         end if;
+         W := (S.all'Address, Natural (S.Doc.Occurrence), S.Page, S.Flow.Pages, V.Scroll, W.Start, W.Glide_Start);
+      end if;
+      if S = null then
+         V.Glide := 0;
+      end if;
+      V.Glide_Progress :=
+        (if V.Glide = 0 then 1.0
+         else Float'Max (0.0, Float'Min (1.0, Float (Now - W.Glide_Start) / Float (Turn_Time))));
+      if V.Glide_Progress >= 1.0 then
+         V.Glide := 0;
       end if;
       V.Turn_Progress :=
         (if V.Turn_From = 0 then 1.0
@@ -523,14 +569,35 @@ package body Books.Rendering is
          function Y return Integer is (Top_Edge + P (28) + (Row - Skip) * P (22));
          Pos : Float := Float (X + P (12));
          I : Positive := Note'First;
+         --  What the line starts kept stand for.
+         Key : constant String := Note'Length'Image & Integer'Image (Right - X) & V.Scale'Image & Breaks'Image & ":"
+           & Note (Note'First .. Natural'Min (Note'Last, Note'First + 127))
+           & Note (Natural'Max (Note'First, Note'Last - 127) .. Note'Last);
+         --  A new line starts at byte At_Byte.
+         procedure New_Row (At_Byte : Positive) is
+         begin
+            Row := Row + 1;
+            Pos := Float (X + P (12));
+            if Natural (V.Box_Rows.Length) = Row - 1 then
+               V.Box_Rows.Append (At_Byte);
+            end if;
+         end New_Row;
       begin
          Box (X, Top_Edge, Right - X, Height, Border_Color);
          Box (X + P (1), Top_Edge + P (1), Right - X - P (2), Height - P (2), Pane_Color);
          Describe (Role_Static_Text, Note, X, Top_Edge, Right - X, Height);
+         if To_String (V.Box_Key) /= Key then
+            V.Box_Key := To_Unbounded_String (Key);
+            V.Box_Rows.Clear;
+         end if;
+         --  From the start of the line Skip, or the last before it, known.
+         if Skip > 0 and then not V.Box_Rows.Is_Empty then
+            Row := Natural'Min (Skip, Natural (V.Box_Rows.Length));
+            I := V.Box_Rows (Row);
+         end if;
          while I <= Note'Last and then (Row < Skip or else Y <= Bottom) loop
             if Breaks and then Note (I) = ASCII.LF then
-               Row := Row + 1;
-               Pos := Float (X + P (12));
+               New_Row (I + 1);
                I := I + 1;
             elsif Note (I) in ' ' | ASCII.LF | ASCII.HT | ASCII.CR then
                I := I + 1;
@@ -546,8 +613,7 @@ package body Books.Rendering is
                      Wide : constant Float := Measure (Word);
                   begin
                      if Pos > Float (X + P (12)) and then Pos + Wide > Float (Right - P (12)) then
-                        Row := Row + 1;
-                        Pos := Float (X + P (12));
+                        New_Row (I);
                      end if;
                      exit when Row >= Skip and then Y > Bottom;
                      if Row >= Skip then
@@ -1752,8 +1818,10 @@ package body Books.Rendering is
                         end if;
                      elsif Part < 0 then
                         Neighbouring (S.Behind);
-                     else
+                     elsif Part = 1 then
                         Neighbouring (S.Ahead);
+                     else
+                        Neighbouring (S.Farther);
                      end if;
                   end Spread;
                   --  The page turned from is drawn but not described: a
@@ -1779,6 +1847,28 @@ package body Books.Rendering is
                      Forget (Kept);
                   end if;
                end;
+            elsif V.Display = Continuous and then V.Glide /= 0 then
+               --  A move gliding: the text where it is shown now, between
+               --  the chapter's start and its end.
+               declare
+                  H : constant Long_Long_Integer := Long_Long_Integer (Height (V));
+                  Last : constant Long_Long_Integer := Long_Long_Integer (S.Flow.Pages - 1) * H
+                    + (if Reader.Ready (S.all, True) then H - 1 else 0);
+                  Shown : constant Long_Long_Integer := Long_Long_Integer'Max (0, Long_Long_Integer'Min
+                    (Last, Long_Long_Integer (S.Page - 1) * H + Long_Long_Integer (V.Scroll)
+                     + Long_Long_Integer (Glide_Offset (V))));
+                  Number : constant Positive := Positive (Shown / H + 1);
+                  Saved : constant Integer := V.Scroll;
+               begin
+                  V.Scroll := Integer (Shown mod H);
+                  Page (False, S.Doc, S.Flow, Number);
+                  if V.Scroll > 0 and then Number < S.Flow.Pages then
+                     Page (True, S.Doc, S.Flow, Number + 1);
+                  elsif V.Scroll > 0 and then Reader.Ready (S.all, True) then
+                     Page (True, S.Ahead.Doc, S.Ahead.Flow, 1, Own => False);
+                  end if;
+                  V.Scroll := Saved;
+               end;
             elsif Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)) then
                --  A spread of fixed pages: this page alone on the side read
                --  second, or this page and the next facing it.
@@ -1802,7 +1892,7 @@ package body Books.Rendering is
                Page (False, S.Doc, S.Flow, S.Page);
             end if;
             if (Two (V) and then Reader.In_Spreads (S.all, Natural (S.Doc.Occurrence), Landscape (V)))
-              or else Sliding (V, S.all)
+              or else Sliding (V, S.all) or else (V.Display = Continuous and then V.Glide /= 0)
             then
                null;
             elsif V.Display = Continuous and then V.Scroll > 0 and then S.Page = S.Flow.Pages

@@ -1,5 +1,6 @@
 with System;
 with Ada.Calendar;
+with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
 with Books.Reader;
@@ -16,6 +17,7 @@ with Guikit.Vulkan;
 with Textrender;
 
 package Books.Rendering is
+   package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing);
@@ -48,6 +50,11 @@ package Books.Rendering is
       --  whether more follow below what the box shows (set by Draw).
       Box_Scroll : Natural := 0;
       Box_More : Boolean := False;
+      --  Where the box's lines start in its text, as far as Draw has laid
+      --  them out, for the text, width and size Box_Key names: a box
+      --  scrolled far down lays out only what it shows.
+      Box_Key : Ada.Strings.Unbounded.Unbounded_String;
+      Box_Rows : Row_Starts.Vector;
       --  The picture viewer (Viewing): Zoom times the size that fits the
       --  window, and how far the picture's middle is moved from the
       --  window's, in pixels; Live_X and Live_Y, a drag under way, added.
@@ -84,13 +91,20 @@ package Books.Rendering is
       --  Turn_Progress from 0.0 at the turn to 1.0 when done.
       Turn_From : Natural := 0;
       --  Where the page turned from is: this chapter (0), the one before
-      --  (-1, a turn forward into this one) or the one after (1).
-      Turn_Part : Integer range -1 .. 1 := 0;
+      --  (-1, a turn forward into this one), the one after (1), or a
+      --  chapter jumped from (2, the session's Farther).
+      Turn_Part : Integer range -1 .. 2 := 0;
       --  Between spreads of fixed pages: Turn_From is then the chapter of
       --  the spread turned from, its pages kept in the session.
       Turn_Spread : Boolean := False;
       Turn_Forward : Boolean := True;
       Turn_Progress : Float range 0.0 .. 1.0 := 1.0;
+      --  In continuous mode, a move gliding: how many pixels further down
+      --  the text than where it moved to it was shown when the move came
+      --  (negative: further up), closing to none as Glide_Progress goes
+      --  from 0.0 to 1.0.
+      Glide : Integer := 0;
+      Glide_Progress : Float range 0.0 .. 1.0 := 1.0;
       Notes, Export_MD, Save_Failed : Boolean := False;
       Ink : Reader.Tint := Reader.Gold;
       Buffer : Ada.Strings.Unbounded.Unbounded_String;
@@ -114,19 +128,28 @@ package Books.Rendering is
    --  time: fast at first, settling at the end.
    function Eased (Progress : Float) return Float is
      (1.0 - (1.0 - Float'Min (1.0, Float'Max (0.0, Progress))) ** 3);
-   --  Whether a page turn slides on screen now: within a chapter, not
-   --  in continuous mode or a spread of fixed pages.
+   --  Whether a page turn slides on screen now: within a chapter, into
+   --  the next or previous, or to a chapter jumped to; not in a spread of
+   --  fixed pages.
    function Sliding (V : View; S : Reader.Session) return Boolean;
    --  The page last drawn, to see a turn by.
    type Turn_Watch is record
       Of_Session : System.Address := System.Null_Address;  --  Which session, only to compare.
       Chapter, Page, Pages : Natural := 0;
-      Start : Ada.Calendar.Time;
+      Scroll : Integer := 0;
+      Start, Glide_Start : Ada.Calendar.Time;
    end record;
+   --  How far from its place the text is shown now while a move glides.
+   function Glide_Offset (V : View) return Integer is
+     (Integer (Float (V.Glide) * (1.0 - Eased (V.Glide_Progress))));
+   --  Whether a turn slides or a move glides: frames follow quickly.
+   function Moving (V : View) return Boolean is (V.Turn_From /= 0 or else V.Glide /= 0);
    Turn_Time : constant Duration := 0.25;
    --  S is drawn next, at Now (null: none, or not ready): a turn to another
-   --  page of the same chapter laid out the same begins sliding if Slides,
-   --  and V's turn moves on, to end Turn_Time after it began.
+   --  page of the same chapter laid out the same, to a neighbouring chapter
+   --  or a jump to another one begins sliding if Slides, and V's turn
+   --  moves on, to end Turn_Time after it began. In continuous mode a move
+   --  within a chapter glides there instead, from where the text was shown.
    procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
                           Slides : Boolean; Now : Ada.Calendar.Time);
    type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Hyphenation_Row,

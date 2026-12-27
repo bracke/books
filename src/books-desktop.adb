@@ -2705,7 +2705,7 @@ package body Books.Desktop is
             GPU.Ensure_Ready (Device, Native, V.Width, V.Height);
             Result := GPU.Present_Frame (Device, Batch, V.Width, V.Height);
             --  A page turn sliding asks for the next frame.
-            Win.Dirty := Result = GPU.Vulkan_Present_Skipped or else V.Turn_From /= 0;
+            Win.Dirty := Result = GPU.Vulkan_Present_Skipped or else Rendering.Moving (V);
             Success := Result = GPU.Vulkan_Presented;
             if Smoke and then Success and then Active /= null and then not Active.Loading
               and then Active.Status /= OK
@@ -2715,7 +2715,7 @@ package body Books.Desktop is
             exit when not Win.Dirty and then
               (not Success or else (Smoke and then (Active = null or else not Active.Loading)));
          end if;
-         GPU.Wait_For_Events (if V.Turn_From /= 0 then 0.008 else 0.05);
+         GPU.Wait_For_Events (if Rendering.Moving (V) then 0.008 else 0.05);
       end loop;
       Cleanup;
       return (if Success then OK elsif Headless then Layout_Error else Window_Error);

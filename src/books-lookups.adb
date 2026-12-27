@@ -81,6 +81,7 @@ package body Books.Lookups is
    --  Touched only by the one worker running.
    Shelf : Dictionaries.Shelf;
    Scanned : Boolean := False;
+   Scanned_As : Unbounded_String;
 
    procedure Run (Item : Job) is
       Result : Answer := (Word => Item.Word, others => <>);
@@ -90,10 +91,17 @@ package body Books.Lookups is
       case Item.From is
          when Local =>
             Mailbox.Get_Folders (Folders, Changed);
-            if Changed or else not Scanned or else Dictionaries.Count (Shelf) = 0 then
-               Dictionaries.Scan (Shelf, Folders);
-               Scanned := True;
-            end if;
+            --  Scanned again when the folders, or a dictionary in them,
+            --  changed since.
+            declare
+               Now : constant String := Dictionaries.Signature (Folders);
+            begin
+               if Changed or else not Scanned or else Now /= To_String (Scanned_As) then
+                  Dictionaries.Scan (Shelf, Folders);
+                  Scanned := True;
+                  Scanned_As := To_Unbounded_String (Now);
+               end if;
+            end;
             Result.Dictionaries := Dictionaries.Count (Shelf);
             Result.Text := To_Unbounded_String (Dictionaries.Look_Up (Shelf, To_String (Item.Word)));
             Result.Status := (if Length (Result.Text) > 0 then Found_Local else Missing_Local);
@@ -114,10 +122,9 @@ package body Books.Lookups is
                                      others => <>));
    end Run;
 
-   --  Dictionaries' word lists and bodies are read whole, as values on the
-   --  stacks: room for the largest allowed.
-   task type Worker with Storage_Size => 4 * Dictionaries.Max_Index,
-     Secondary_Stack_Size => 3 * Dictionaries.Max_Index;
+   --  Lists are read in blocks and entries one at a time, as values on the
+   --  stacks: room for several of the largest.
+   task type Worker with Storage_Size => 32 * 1_048_576, Secondary_Stack_Size => 16 * 1_048_576;
    type Worker_Access is access Worker;
    procedure Free is new Ada.Unchecked_Deallocation (Worker, Worker_Access);
    Last_Worker : Worker_Access;

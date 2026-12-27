@@ -845,8 +845,6 @@ begin
       Draw (S'Access, V, Font, Frame);
       Assert (Frame.Icon_Quad_Count >= 3, "pictures drawn" & Frame.Icon_Quad_Count'Image);
       --  Drawn as part of its formula, which names it, not as an image of the row.
-      declare
-         use type Guikit.Draw.Accessibility_Role;
       begin
          Assert ((for all N of V.Access_Tree => N.Role /= Guikit.Draw.Role_Image or else Length (N.Name) > 0),
                  "a formula's picture is no image of its own");

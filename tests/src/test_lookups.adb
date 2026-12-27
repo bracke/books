@@ -93,6 +93,7 @@ procedure Test_Lookups is
 
    Shelf : Books.Dictionaries.Shelf;
    Folders : Folder_Lists.Vector;
+   Held_1, Held_2 : Long_Long_Integer;
 
    --  A fake web: answers by address, and what was asked.
    Asked : Unbounded_String;
@@ -262,17 +263,103 @@ begin
    Assert (Look_Up (Shelf, "none") = "" and then Look_Up (Shelf, "") = "", "nothing");
    Assert (Look_Up (Shelf, "a") = "" and then Look_Up (Shelf, "zz") = "", "beyond the ends");
    Assert (Default_Folders.First_Element = Books.Dictionaries.Folder and then Folder /= "", "where to look");
-   --  Word lists past what may be kept are left unread; a new scan starts
-   --  counting again.
-   Max_Loaded := Long_Long_Integer (Ada.Directories.Size (Root & "/a_plain/plain.idx"))
-     + Long_Long_Integer (Ada.Directories.Size (Root & "/a_plain/plain.syn"));
+   --  Dictionaries that would keep more than is left are not used; a new
+   --  scan starts counting again.
+   Assert (Held (Shelf, 1) > 0 and then Held (Shelf, 3) >= 30, "kept:" & Held (Shelf, 1)'Image & Held (Shelf, 3)'Image);
+   Held_1 := Long_Long_Integer (Held (Shelf, 1));
+   Held_2 := Long_Long_Integer (Held (Shelf, 2));
+   Max_Loaded := Held_1 + Held_2 / 2;
    Scan (Shelf, Folders);
+   Assert (Held (Shelf, 1) = 0, "nothing kept before a lookup");
    Assert (Look_Up (Shelf, "apple") = "Plain" & LF & "A fruit.", "the first alone: " & Look_Up (Shelf, "apple"));
+   Assert (Held (Shelf, 2) = 0, "a dictionary left unused keeps nothing");
    Scan (Shelf, Folders);
    Assert (Look_Up (Shelf, "apple") = "Plain" & LF & "A fruit.", "scanned again: " & Look_Up (Shelf, "apple"));
+   --  A compressed word list inflating to more than is left.
+   Max_Loaded := Held_1 + Held_2 + 10;
+   Scan (Shelf, Folders);
+   Assert (Look_Up (Shelf, "apple") = "Plain" & LF & "A fruit." & LF & LF & "Zipped" & LF & "Apfel" & LF
+           & "fruit & tree" & LF & "[apl]" & LF & "more", "no room for the inflated list: " & Look_Up (Shelf, "apple"));
    Max_Loaded := Default_Loaded;
    Scan (Shelf, Folder_Lists.Empty_Vector);
    Assert (Count (Shelf) = 0, "forgotten");
+
+   --  A large dictionary, read from disk: more than a block of word list,
+   --  equal words across samples, synonyms far down the list, a word too
+   --  long, and a gzip body inflated far into it.
+   declare
+      Big : constant String := Root & "/big";
+      Index, Dict, Syn : Unbounded_String;
+      Count_Words : constant := 40_000;
+      function Key (N : Natural) return String is
+         Image : constant String := Natural'Image (100_000 + N);
+      begin
+         --  23 bytes: with its offset and size an entry is 32 bytes, so an
+         --  entry ends just where the first block does.
+         return "w" & Image (Image'First + 1 .. Image'Last) & [1 .. 16 => 'p'];
+      end Key;
+      Padding : constant String := [1 .. 2_000_000 => 'x'];
+      Status : Zlib.Status_Code;
+      Signed : Unbounded_String;
+      Saved : constant Folder_Lists.Vector := Folders;
+   begin
+      Append (Dict, Padding);
+      for N in 0 .. Count_Words - 1 loop
+         --  Entries 30 to 35 (from 0) have one word, across the second
+         --  sample.
+         declare
+            W : constant String := Key (if N in 30 .. 35 then 30 else N);
+            Data : constant String := "d" & N'Image;
+         begin
+            Append (Index, W & NUL & BE (Length (Dict), 4) & BE (Data'Length, 4));
+            Append (Dict, Data);
+         end;
+      end loop;
+      --  After the last, one whose entry runs past the body's end; then
+      --  a word longer than any allowed: it and those after it are not read.
+      Append (Index, Key (Count_Words) & NUL & BE (Length (Dict) - 2, 4) & BE (10, 4));
+      Append (Index, [1 .. Max_Word + 10 => 'z'] & NUL & BE (0, 4) & BE (1, 4) & "zzzzz" & NUL & BE (0, 4)
+              & BE (1, 4));
+      Syn := To_Unbounded_String ("alias" & NUL & BE (Count_Words - 2, 4) & "alias2" & NUL & BE (63, 4));
+      Put (Big & "/big.ifo", Ifo ("Big", "sametypesequence=m" & LF));
+      Put (Big & "/big.idx", To_String (Index));
+      Put (Big & "/big.syn", To_String (Syn));
+      Put (Big & "/big.dict.dz", Text (Zlib.GZip (Bytes (To_String (Dict)), Zlib.Stored, Status)));
+      Folders.Clear;
+      Folders.Append (Big);
+      Signed := To_Unbounded_String (Signature (Folders));
+      Scan (Shelf, Folders);
+      Assert (Count (Shelf) = 1, "one big");
+      Assert (Look_Up (Shelf, Key (0)) = "Big" & LF & "d 0", "the first: " & Look_Up (Shelf, Key (0)));
+      Assert (Look_Up (Shelf, Key (Count_Words - 1)) = "Big" & LF & "d" & Natural'Image (Count_Words - 1),
+              "the last, past a block: " & Look_Up (Shelf, Key (Count_Words - 1)));
+      Assert (Look_Up (Shelf, Key (32_767)) = "Big" & LF & "d 32767" and then Look_Up (Shelf, Key (32_768)) = "Big"
+              & LF & "d 32768", "the entries either side of the block's end");
+      Assert (Look_Up (Shelf, "alias2") = "Big" & LF & Key (63) & LF & "d 63", "a synonym for a sampled entry: "
+              & Look_Up (Shelf, "alias2"));
+      Assert (Look_Up (Shelf, Key (Count_Words)) = "", "an entry past the body's end");
+      Assert (Look_Up (Shelf, Key (64)) = "Big" & LF & "d 64" and then Look_Up (Shelf, Key (63)) = "Big" & LF & "d 63",
+              "a sample, and the one before it");
+      Assert (Look_Up (Shelf, Key (30)) = "Big" & LF & "d 30" & LF & "d 31" & LF & "d 32",
+              "equal words across samples, three: " & Look_Up (Shelf, Key (30)));
+      Assert (Look_Up (Shelf, "alias") = "Big" & LF & Key (Count_Words - 2) & LF & "d"
+              & Natural'Image (Count_Words - 2),
+              "a synonym far down: " & Look_Up (Shelf, "alias"));
+      Assert (Look_Up (Shelf, "zzzzz") = "", "after a word too long");
+      Assert (Held (Shelf, 1) < Natural (Ada.Directories.Size (Big & "/big.idx")) / 10,
+              "a little kept:" & Held (Shelf, 1)'Image);
+      --  What the folders hold, changed by a new dictionary.
+      Assert (Signature (Folders) = To_String (Signed), "unchanged");
+      delay 0.01;
+      Put (Big & "/more/more.ifo", Ifo ("More", ""));
+      Assert (Signature (Folders) /= To_String (Signed), "a new dictionary changes it");
+      Signed := To_Unbounded_String (Signature (Folders));
+      Ada.Directories.Rename (Big & "/more/more.ifo", Big & "/more/most.ifo");
+      Assert (Signature (Folders) /= To_String (Signed), "and one renamed");
+      Assert (Signature (Folder_Lists.Empty_Vector) = "", "no folders");
+      Ada.Directories.Delete_Tree (Big);
+      Folders := Saved;
+   end;
 
    --  The web, offline.
    Assert (Books.Online.Language_Of ("de-AT") = "de" and then Books.Online.Language_Of ("") = "en"
@@ -364,6 +451,25 @@ begin
       delay 0.2;
       Assert (not Books.Lookups.Take (Again) and then Again.Status /= Books.Lookups.Looking, "answered once");
    end;
+   --  A dictionary put in a folder while Books runs is found at the next
+   --  lookup, and one taken away is no longer used.
+   Put (Root & "/f_new/new.ifo", Ifo ("New", "sametypesequence=m" & LF));
+   Put (Root & "/f_new/new.idx", "kite" & NUL & BE (0, 4) & BE (4, 4));
+   Put (Root & "/f_new/new.dict", "Bird");
+   Books.Lookups.Ask ("kite", "de", Books.Lookups.Local);
+   declare
+      Got : constant Books.Lookups.Answer := Wait;
+   begin
+      Assert (Got.Status = Books.Lookups.Found_Local and then Got.Dictionaries = 6
+              and then To_String (Got.Text) = "New" & LF & "Bird", "a new dictionary: " & To_String (Got.Text));
+   end;
+   Ada.Directories.Delete_Tree (Root & "/f_new");
+   Books.Lookups.Ask ("kite", "de", Books.Lookups.Local);
+   declare
+      Got : constant Books.Lookups.Answer := Wait;
+   begin
+      Assert (Got.Status = Books.Lookups.Missing_Local and then Got.Dictionaries = 5, "taken away");
+   end;
    Wiki_Status := Books.Online.Found;
    Wiki_Body := To_Unbounded_String (Wiktionary_JSON);
    Books.Lookups.Ask ("Haus", "de", Books.Lookups.Web);
@@ -443,6 +549,37 @@ begin
       Assert (Has ("xxxx") and then V.Box_More, "a long text, cut");
       V.Box_Scroll := 10_000;
       Assert (Has ("xxxx") and then not V.Box_More, "scrolled to its end");
+      --  Lines, one per row: where each starts is kept as far as laid
+      --  out, and a box scrolled back uses what it kept.
+      V.Box_Scroll := 0;
+      V.Lookup.Text := Null_Unbounded_String;
+      for I in 0 .. 2_999 loop
+         Append (V.Lookup.Text, (if I = 0 then "" else "" & LF) & "r"
+                 & Ada.Strings.Fixed.Trim (I'Image, Ada.Strings.Both));
+      end loop;
+      declare
+         Note : constant String := To_String (V.Lookup.Text);
+         function Row_Text (K : Positive) return String is
+           (Note (V.Box_Rows (K) .. Ada.Strings.Fixed.Index (Note (V.Box_Rows (K) .. Note'Last) & LF, [LF]) - 1));
+      begin
+         Assert (Has ("r2999") and then V.Box_More and then Natural (V.Box_Rows.Length) < 100,
+                 "the first rows laid out:" & V.Box_Rows.Length'Image);
+         V.Box_Scroll := 1_000;
+         Assert (Has ("r0") and then V.Box_More and then Natural (V.Box_Rows.Length) > 1_000,
+                 "laid out down to row 1000:" & V.Box_Rows.Length'Image);
+         Assert (Row_Text (1_000) = "r1000" and then Row_Text (1) = "r1", "where: " & Row_Text (1_000));
+         V.Box_Scroll := 2_999;
+         Assert (Has ("r0") and then not V.Box_More and then Natural (V.Box_Rows.Length) = 2_999
+                 and then Row_Text (2_999) = "r2999", "to the end");
+         --  Row 1000 said to start where 2999 does: the last line drawn
+         --  first, so nothing more below.
+         V.Box_Rows (1_000) := V.Box_Rows (2_999);
+         V.Box_Scroll := 1_000;
+         Assert (Has ("r0") and then not V.Box_More, "the rows kept are used");
+         V.Lookup.Text := To_Unbounded_String ("x" & Note);
+         V.Box_Scroll := 1;
+         Assert (Has ("xr0") and then Natural (V.Box_Rows.Length) < 100, "another text forgets them");
+      end;
       V.Box_Scroll := 0;
       V.Lookup.Text := To_Unbounded_String ("short");
       Assert (Has ("short") and then not V.Box_More, "all of it shown");

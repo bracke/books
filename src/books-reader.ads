@@ -97,7 +97,8 @@ package Books.Reader is
       Flow : Layout.Flow;
       Ahead, Behind : Part;  --  The next and previous linear chapters, when laid out.
       --  After a turn between spreads of fixed pages, the page the old
-      --  spread showed beside the one kept in Ahead or Behind.
+      --  spread showed beside the one kept in Ahead or Behind; after a jump
+      --  to another chapter, the chapter left.
       Farther : Part;
       Page_Totals : Totals.Vector;
       --  The words of each chapter of the spine, by index, -1 where not yet

@@ -5,18 +5,24 @@ private with Ada.Strings.Unbounded;
 --  Local dictionaries in the StarDict format (an .ifo description, an .idx
 --  word list and a .dict or dictzip .dict.dz body), as KOReader and
 --  GoldenDict read them. Books ships none: the reader puts their own in a
---  folder. A dictionary's word list is read on its first lookup and kept.
+--  folder. A dictionary's word list stays on disk: its first lookup reads it
+--  through once, keeping every Step'th word and where it is, and each lookup
+--  then reads only the few entries between two of those. A compressed word
+--  list (.idx.gz) is kept inflated instead.
 package Books.Dictionaries is
-   --  At most this many dictionaries are used, word and synonym lists of
-   --  at most Max_Index bytes each and Max_Loaded bytes together, entries of
-   --  at most Max_Entry bytes, and a lookup's text is cut at Max_Text bytes.
+   --  At most this many dictionaries are used, compressed word lists of at
+   --  most Max_Index bytes inflated, Max_Loaded bytes kept for them all,
+   --  words of at most Max_Word bytes, entries of at most Max_Entry bytes,
+   --  and a lookup's text is cut at Max_Text bytes.
    Max_Dictionaries : constant := 256;
    Max_Index : constant := 64 * 1_048_576;
+   Max_Word : constant := 4_096;
+   Step : constant := 32;
    Default_Loaded : constant := 512 * 1_048_576;
    --  A variable so the tests can lower it; set before any lookup.
    Max_Loaded : Long_Long_Integer := Default_Loaded;
    Max_Entry : constant := 262_144;
-   Max_Text : constant := 16_384;
+   Max_Text : constant := 262_144;
 
    package Folder_Lists is new Ada.Containers.Indefinite_Vectors (Positive, String);
 
@@ -32,6 +38,13 @@ package Books.Dictionaries is
    procedure Scan (Into : in out Shelf; Folders : Folder_Lists.Vector);
    function Count (On : Shelf) return Natural;
    function Name (On : Shelf; Index : Positive) return String;
+   --  The bytes kept for dictionary Index; 0 before its first lookup.
+   function Held (On : Shelf; Index : Positive) return Natural;
+
+   --  What Folders hold now, as far as finding dictionaries goes: each
+   --  .ifo file in them and their subfolders, with its size and when it
+   --  last changed. A shelf scanned when this was different is out of date.
+   function Signature (Folders : Folder_Lists.Vector) return String;
 
    --  The entries for Word in every dictionary, each headed by its
    --  dictionary's name, as plain text with line breaks; "" for none. A word
@@ -53,20 +66,30 @@ package Books.Dictionaries is
    function Compare (Left, Right : String) return Integer;
 private
    package Natural_Vectors is new Ada.Containers.Vectors (Positive, Natural);
+   --  A word list (.idx) or a synonym list (.syn): entries of a word, a
+   --  zero byte and Tail bytes. Samples gives where entries 1, 1 + Step,
+   --  1 + 2 * Step ... start (counted from 0), Sample_Words their words.
+   type Word_List is record
+      Path : Ada.Strings.Unbounded.Unbounded_String;
+      Tail : Positive := 8;
+      --  Inflated from gzip into Data, rather than read from the file.
+      Packed : Boolean := False;
+      Data : Ada.Strings.Unbounded.Unbounded_String;
+      Size, Count : Natural := 0;
+      Samples : Natural_Vectors.Vector;
+      Sample_Words : Folder_Lists.Vector;
+   end record;
    type Dictionary is record
-      Name, Index_Path, Body_Path, Synonyms_Path, Types : Ada.Strings.Unbounded.Unbounded_String;
+      Name, Body_Path, Types : Ada.Strings.Unbounded.Unbounded_String;
       Wide_Offsets : Boolean := False;
       Loaded, Broken, Compressed : Boolean := False;
-      Index : Ada.Strings.Unbounded.Unbounded_String;
-      Starts : Natural_Vectors.Vector;
-      Synonyms : Ada.Strings.Unbounded.Unbounded_String;
-      Synonym_Starts : Natural_Vectors.Vector;
+      Words, Synonyms : Word_List;
       --  A dictzip body: its chunks' length uncompressed, and where each
       --  chunk starts in the file, with the end after the last; a gzip body
-      --  without chunks is inflated whole into Whole.
+      --  without chunks is inflated from its start for each entry.
       Chunk_Length : Natural := 0;
       Chunks : Natural_Vectors.Vector;
-      Whole : Ada.Strings.Unbounded.Unbounded_String;
+      Held : Natural := 0;
    end record;
    package Dictionary_Vectors is new Ada.Containers.Vectors (Positive, Dictionary);
    type Shelf is limited record

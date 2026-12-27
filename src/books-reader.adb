@@ -183,6 +183,16 @@ package body Books.Reader is
    end Past_Breaks;
 
    --  Stage replacements so a malformed link or chapter cannot discard the current page.
+   procedure Move (Target : in out Layout.Flow; Source : in out Layout.Flow) is
+   begin
+      Target.Items.Move (Source.Items);
+      Target.Rows.Move (Source.Rows);
+      Target.Decorations.Move (Source.Decorations);
+      Target.Pages := Source.Pages;
+      Target.Reservation := Source.Reservation;
+      Source := (others => <>);
+   end Move;
+
    procedure Visit
      (S : in out Session; Font : in out Textrender.Renderer; At_Point : Location;
       Fragment : String := ""; Remember : Boolean := False; Reload : Boolean := False;
@@ -254,6 +264,15 @@ package body Books.Reader is
             S.Match := 0;
             S.Match_End := 0;
             Clear_Selection (S);
+         end if;
+         --  A jump to another chapter keeps the one left in Farther, for
+         --  its page to slide away.
+         S.Farther := (others => <>);
+         if not Reload and then At_Point.Spine /= Before.Spine and then not S.Flow.Rows.Is_Empty then
+            S.Farther.Doc := S.Doc;
+            Move (S.Farther.Flow, S.Flow);
+            S.Farther.Options := S.Options;
+            S.Farther.Height := S.Height;
          end if;
          S.Doc := Doc;
          Resolve_Marks (S);
@@ -1672,16 +1691,6 @@ package body Books.Reader is
       return (if Forward then Fits (S.Ahead) else Fits (S.Behind));
    end Ready;
 
-   procedure Move (Target : in out Layout.Flow; Source : in out Layout.Flow) is
-   begin
-      Target.Items.Move (Source.Items);
-      Target.Rows.Move (Source.Rows);
-      Target.Decorations.Move (Source.Decorations);
-      Target.Pages := Source.Pages;
-      Target.Reservation := Source.Reservation;
-      Source := (others => <>);
-   end Move;
-
    procedure Adopt (S : in out Session; Forward : Boolean) is
       Left : Part;
    begin
@@ -1945,6 +1954,17 @@ package body Books.Reader is
                   S.Behind := New_Behind;
                   S.Farther := New_Farther;
                end;
+            elsif Candidate.Pending not in Paginate | Restyle and then not S.Flow.Rows.Is_Empty
+              and then Candidate.Doc.Occurrence /= S.Doc.Occurrence
+              and then S.Options = Candidate.Options and then S.Height = Candidate.Height
+            then
+               --  A jump to another chapter keeps the one left in Farther,
+               --  for its page to slide away.
+               S.Farther := (others => <>);
+               S.Farther.Doc := S.Doc;
+               Move (S.Farther.Flow, S.Flow);
+               S.Farther.Options := S.Options;
+               S.Farther.Height := S.Height;
             else
                S.Farther := (others => <>);
             end if;

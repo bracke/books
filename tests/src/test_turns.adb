@@ -341,6 +341,149 @@ begin
       Follow_Turn (W, V, Two_Chapters'Access, True, Start + 7.3);
       Assert (V.Turn_From = W.Pages and then V.Turn_Part = -1, "but from its last page, it is");
       Follow_Turn (W, V, null, True, Start + 8.0);
+      --  A jump to a chapter not beside the one left: that one is kept,
+      --  and its page slides away.
+      Open (Two_Chapters, "obj/turns2.epub", Font, 400, 300);
+      Execute (Two_Chapters, Font, Next);
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 9.0);
+      declare
+         Left : constant Positive := Two_Chapters.Page;
+      begin
+         Go_To_CFI (Two_Chapters, Font, "epubcfi(/6/6!/2/2)");
+         Assert (Natural (Two_Chapters.Doc.Occurrence) = 3 and then Natural (Two_Chapters.Farther.Doc.Occurrence) = 1
+                 and then Holds (Two_Chapters, 1), "the chapter left kept" & Two_Chapters.Doc.Occurrence'Image);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 9.1);
+         Assert (V.Turn_From = Left and then V.Turn_Part = 2 and then V.Turn_Forward
+                 and then Sliding (V, Two_Chapters), "a jump slides");
+         Two_Chapters.Farther.Height := Two_Chapters.Farther.Height + 1;
+         Assert (not Sliding (V, Two_Chapters), "not from a chapter laid out otherwise");
+         Two_Chapters.Farther.Height := Two_Chapters.Farther.Height - 1;
+         Draw (Two_Chapters'Access, V, Font, Frame);
+         declare
+            Sliding_Text : constant Natural := Text_Vertices;
+         begin
+            Follow_Turn (W, V, Two_Chapters'Access, True, Start + 10.0);
+            Assert (V.Turn_From = 0 and then V.Turn_Part = 0, "and ends");
+            Draw (Two_Chapters'Access, V, Font, Frame);
+            Assert (Sliding_Text > Text_Vertices, "the page left drawn as it slides");
+         end;
+         --  Back by the history, the other way; and not where turns do not
+         --  slide.
+         Execute (Two_Chapters, Font, Back);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 10.1);
+         Assert (Natural (Two_Chapters.Doc.Occurrence) = 1 and then V.Turn_Part = 2 and then not V.Turn_Forward,
+                 "back slides back");
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 11.0);
+         Go_To_CFI (Two_Chapters, Font, "epubcfi(/6/6!/2/2)");
+         Follow_Turn (W, V, Two_Chapters'Access, False, Start + 11.1);
+         Assert (V.Turn_From = 0, "turns set not to slide");
+         --  Laid out again since: nothing kept to slide from.
+         Two_Chapters.Farther := (others => <>);
+         Execute (Two_Chapters, Font, Back);
+         Two_Chapters.Farther := (others => <>);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 12.0);
+         Assert (V.Turn_From = 0, "the chapter left not kept");
+         --  Worked out in the background, as the window does it.
+         declare
+            Worker : Session;
+            From : constant Positive := Two_Chapters.Page;
+         begin
+            Go_To_CFI (Two_Chapters, Font, "epubcfi(/6/6!/2/2)", Defer => True);
+            Start_Work (Two_Chapters, Worker);
+            Process (Worker, Font);
+            Collect (Two_Chapters, Worker);
+            Assert (Natural (Two_Chapters.Doc.Occurrence) = 3
+                    and then Natural (Two_Chapters.Farther.Doc.Occurrence) = 1,
+                    "the chapter left kept, in the background too");
+            Follow_Turn (W, V, Two_Chapters'Access, True, Start + 12.1);
+            Assert (V.Turn_From = From and then V.Turn_Part = 2, "and slides");
+         end;
+      end;
+      Follow_Turn (W, V, null, True, Start + 13.0);
+
+      --  Continuous mode: a move within the chapter glides from where the
+      --  text was shown.
+      Open (Two_Chapters, "obj/turns2.epub", Font, 400, 300);
+      V.Display := Continuous;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 14.0);
+      Assert (V.Glide = 0 and then not Moving (V), "still");
+      V.Scroll := 50;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 14.0);
+      Assert (V.Glide = -50 and then Glide_Offset (V) = -50 and then Moving (V), "fifty pixels down: from above"
+              & V.Glide'Image);
+      Draw (Two_Chapters'Access, V, Font, Frame);
+      declare
+         At_Start : constant Natural := Text_Vertices;
+      begin
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 14.0 + Turn_Time / 2);
+         Assert (Glide_Offset (V) = Integer (-50.0 * (1.0 - Eased (0.5))), "half way" & Glide_Offset (V)'Image);
+         --  Moved again on the way: from where it is shown now.
+         V.Scroll := 0;
+         Execute (Two_Chapters, Font, Next);
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 14.0 + Turn_Time / 2);
+         Assert (abs (V.Glide - (50 + Integer (-50.0 * (1.0 - Eased (0.5))) - Height (V))) <= 1,
+                 "a page further down, from where it was shown:" & V.Glide'Image);
+         Draw (Two_Chapters'Access, V, Font, Frame);
+         Assert (Text_Vertices > 0 and then At_Start > 0, "drawn as it glides");
+         Follow_Turn (W, V, Two_Chapters'Access, True, Start + 15.0);
+         Assert (V.Glide = 0 and then not Moving (V), "ends");
+      end;
+      --  Drawn where it is shown: half a page further down, the first
+      --  page's top lines above the window and the second's in it.
+      declare
+         function Lines return Unbounded_String is
+            Result : Unbounded_String;
+         begin
+            Draw (Two_Chapters'Access, V, Font, Frame);
+            for N of V.Access_Tree loop
+               if N.Role = Guikit.Draw.Role_Static_Text
+                 and then Ada.Strings.Fixed.Index (To_String (N.Name), "Line") > 0
+               then
+                  Append (Result, N.Name & ASCII.LF);
+               end if;
+            end loop;
+            return Result;
+         end Lines;
+         Execute_First : constant Boolean := Two_Chapters.Page > 1;
+      begin
+         if Execute_First then
+            Execute (Two_Chapters, Font, First);
+         end if;
+         V.Scroll := 0;
+         Execute (Two_Chapters, Font, Next);
+         Follow_Turn (W, V, Two_Chapters'Access, False, Start + 15.5);
+         declare
+            Next_Lines : constant String := To_String (Lines);
+            --  The second page's first line.
+            Next_First : constant String :=
+              Next_Lines (Next_Lines'First .. Ada.Strings.Fixed.Index (Next_Lines, [ASCII.LF]));
+         begin
+            Execute (Two_Chapters, Font, First);
+            Follow_Turn (W, V, Two_Chapters'Access, False, Start + 15.5);
+            Assert (Ada.Strings.Fixed.Index (To_String (Lines), Next_First) = 0, "the first page alone");
+            V.Glide := Height (V) / 2;
+            V.Glide_Progress := 0.0;
+            Assert (Ada.Strings.Fixed.Index (To_String (Lines), Next_First) > 0,
+                    "shown half a page down, with the next page's lines");
+            V.Glide := 0;
+            V.Glide_Progress := 1.0;
+         end;
+      end;
+      --  Up from the first page's top is held at the chapter's start.
+      Execute (Two_Chapters, Font, Previous);
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 16.0);
+      Draw (Two_Chapters'Access, V, Font, Frame);
+      Follow_Turn (W, V, Two_Chapters'Access, False, Start + 17.0);
+      V.Scroll := 30;
+      Follow_Turn (W, V, Two_Chapters'Access, False, Start + 17.0);
+      Assert (V.Glide = 0, "set not to slide: no glide");
+      V.Scroll := 0;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 17.0);
+      V.Display := Single;
+      Follow_Turn (W, V, Two_Chapters'Access, True, Start + 17.0);
+      Assert (V.Glide = 0, "paged: no glide");
+      Follow_Turn (W, V, null, True, Start + 18.0);
+      Assert (V.Glide = 0, "none");
    end;
    --  What does not slide.
    Slide (1, True, 1.0);
