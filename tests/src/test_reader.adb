@@ -1,6 +1,7 @@
 with Books.Containers;
 with Books.Limits;
 with Books.Budgets;
+with Ada.Containers;
 with Ada.Strings.Fixed;
 with Books.Documents;
 with Test_Endurance;
@@ -25,6 +26,7 @@ with Books.Hyphenation;
 with Books.Pace;
 with Books.Last_Resort;
 with Books.Jobs;
+with Guikit.Settings_Panel;
 with Guikit.Vulkan;
 with Guikit.Utf8;
 with Guikit.Draw;
@@ -348,21 +350,35 @@ begin
          Assert (R.Selection_End = Length (R.Doc.Visible), "a run past the chapter is clamped");
          Clear_Selection (R);
       end;
-      --  The text settings panel's rows, each with its value.
+      --  The settings panel: five sections, each list's value among its
+      --  options, the book's text size its own, and the fields drawn with
+      --  their names for a screen reader.
       declare
-         Was_Panel : constant Boolean := V.Panel;
-         Was_Typeset : constant Boolean := V.Typeset;
+         use Guikit.Settings_Panel;
+         Fields : constant Field_Vectors.Vector := Setting_Fields (V, R'Access);
+         Sections : Natural := 0;
       begin
-         V.Panel := True;
-         V.Typeset := True;
-         Draw (R'Access, V, Font, Batch);
-         for Row in Typeset_Row loop
-            Assert ((for some D of V.Access_Details => To_String (D.Value) = Typeset_Value (V, R, Row)
-                       and then Length (D.Value) > 0),
-                    "a settings row carries its value: " & Row'Image);
+         for F of Fields loop
+            if F.Kind = Section then
+               Sections := Sections + 1;
+            else
+               Assert (F.Option_Values.Contains (F.Value), "a value among its options: " & To_String (F.Key));
+               Assert (Ada.Containers."=" (F.Option_Values.Length, F.Option_Labels.Length),
+                       "each option named: " & To_String (F.Key));
+            end if;
+            if To_String (F.Key) = "SIZE" then
+               Assert (To_String (F.Value) = Ada.Strings.Fixed.Trim (R.Options.Base_Size'Image, Ada.Strings.Left),
+                       "the book's text size");
+            end if;
          end loop;
-         V.Panel := Was_Panel;
-         V.Typeset := Was_Typeset;
+         Assert (Sections = 5, "five sections" & Sections'Image);
+         V.Input := Settings_Form;
+         Open_Settings (V, R'Access);
+         Draw (R'Access, V, Font, Batch);
+         Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index
+                    (To_String (N.Name), Books.Localization.Text ("typeset.SPACING_ROW")) > 0), "its fields named");
+         Assert (Settings_Close_At (V, 1, V.Height - 1), "closed by a click outside");
+         V.Input := Reading;
          V.Announcement := Null_Unbounded_String;
       end;
       Assert (Length (V.Announcement) = 0, "the first page shown is not announced");

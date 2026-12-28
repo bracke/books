@@ -1,5 +1,6 @@
 with Guikit.Bidi;
 with Guikit.Command_Palette;
+with Guikit.Settings_Panel;
 with System;
 with Ada.Calendar;
 with Ada.Containers.Vectors;
@@ -22,7 +23,7 @@ package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing);
+                 Confirm_Web, Viewing, Settings_Form);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -36,9 +37,8 @@ package Books.Rendering is
       Tab_Names : Titles;
       Panel_Width : Positive range 160 .. 560 := 280;
       Info : Boolean := False;
-      --  The text settings panel: font, size, spacing, alignment, appearance.
-      Typeset : Boolean := False;
-      --  The installed text font families, listed when that panel first opens.
+      --  The settings panel (Settings_Form):
+      --  the installed text font families, listed when it first opens.
       Families : Guikit.Fonts.Text_Family_Vectors.Vector;
       Families_Listed : Boolean := False;
       --  A note shown over the page (Reader.Note_At), and where its link was
@@ -127,6 +127,11 @@ package Books.Rendering is
       Full_Screen : Boolean := False;
       --  The command palette (Commands): Guikit's, as Files has it.
       Palette : Guikit.Command_Palette.Palette;
+      --  The settings, Guikit's panel as Files has it (Settings_Form).
+      Form : Guikit.Settings_Panel.Panel;
+      --  Whether the pointer has rested half a second, so the panel's
+      --  tooltip shows.
+      Rested : Boolean := False;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;
@@ -230,6 +235,21 @@ package Books.Rendering is
    function Palette_Choice (V : View) return Settings.Action;
    --  Whether (X, Y) is on the palette's close button, or outside it.
    function Palette_Close_At (V : View; X, Y : Integer) return Boolean;
+   --  The settings, Guikit's settings panel as Files has it, in sections:
+   --  reading, appearance, read aloud, language and the Alt shortcuts. Each
+   --  field's Key names its setting and its Value is the setting's own
+   --  value (a number, or an enumeration's image), so a change is applied
+   --  by Desktop; S gives the book's text size when one is open.
+   function Setting_Fields
+     (V : View; S : access constant Reader.Session) return Guikit.Settings_Panel.Field_Vectors.Vector;
+   --  Open the panel on the first section, or list the fields again after
+   --  a change, the focus kept.
+   procedure Open_Settings (V : in out View; S : access constant Reader.Session);
+   procedure List_Settings (V : in out View; S : access constant Reader.Session);
+   --  The region the panel is drawn in, where Files draws its own.
+   procedure Settings_Region (V : View; X, Y, W, H : out Natural);
+   --  Whether (X, Y) is on the panel's close button, or outside it.
+   function Settings_Close_At (V : View; X, Y : Integer) return Boolean;
    --  A click at X on the page facing this one in a spread of fixed pages
    --  makes that page the session's own (Reader.Adopt), laid out already,
    --  so its links and text are reached; the spread shown stays the same.

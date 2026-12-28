@@ -229,16 +229,16 @@ begin
       --  The window drawn in Arabic: its labels laid out right to left, one
       --  too wide for a narrow window cut at its left end, where it ends.
       Books.Localization.Select_Language (Books.Localization.Arabic);
-      V.Panel := True;
-      V.Typeset := True;
+      V.Input := Settings_Form;
+      Open_Settings (V, S'Access);
       Draw (S'Access, V, Font, Frame);
       Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index
-                 (To_String (N.Name), Books.Localization.Text ("typeset.FONT_ROW")) > 0), "the panel's rows in Arabic");
+                 (To_String (N.Name), Books.Localization.Text ("typeset.FONT_ROW")) > 0),
+              "the panel's fields in Arabic");
       V.Width := 260;
       Draw (S'Access, V, Font, Frame);
       V.Width := 1000;
-      V.Panel := False;
-      V.Typeset := False;
+      V.Input := Reading;
       Books.Localization.Select_Language (Books.Localization.English);
    end;
    Assert (Typeset_Value (V, S, Narration_Speed_Row) = "100 %" and then Typeset_Value (V, S, Narration_Volume_Row)

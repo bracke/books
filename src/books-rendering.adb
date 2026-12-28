@@ -178,7 +178,7 @@ package body Books.Rendering is
          when Table_Of_Contents | Find_Text | Mark | Notes_List => Shown (S));
    function Tool_On (V : View; S : access constant Reader.Session; Action : Tool) return Boolean is
      (case Action is
-         when Table_Of_Contents => V.Panel and then not (V.Notes or else V.Info or else V.Typeset),
+         when Table_Of_Contents => V.Panel and then not (V.Notes or else V.Info),
          when Notes_List => V.Panel and then V.Notes,
          when Mark => Shown (S) and then Reader.Mark_At_Page (S.all) > 0,
          when Fullscreen => V.Full_Screen,
@@ -251,19 +251,167 @@ package body Books.Rendering is
       return (if Id in Settings.Action'Pos (Settings.Menu_Item'First) .. Settings.Action'Pos (Settings.Menu_Item'Last)
               then Settings.Action'Val (Id) else Settings.Unassigned);
    end Palette_Choice;
+   --  Whether (X, Y) is outside the panel in a region, or on its close button.
+   function Closes (V : View; PX, PY, PW, PH : Natural; X, Y : Integer) return Boolean is
+      Button : constant Guikit.Layout.Close_Button_Layout :=
+        Guikit.Layout.Panel_Close_Button (PX, PY, PW, PH, Palette_Line (V));
+   begin
+      return X < PX or else X >= PX + PW or else Y < PY or else Y >= PY + PH
+        or else (Button.Visible and then X in Button.X .. Button.X + Button.Width - 1
+                 and then Y in Button.Y .. Button.Y + Button.Height - 1);
+   end Closes;
+
    function Palette_Close_At (V : View; X, Y : Integer) return Boolean is
       PX, PY, PW, PH : Natural;
    begin
       Palette_Region (V, PX, PY, PW, PH);
-      declare
-         Button : constant Guikit.Layout.Close_Button_Layout :=
-           Guikit.Layout.Panel_Close_Button (PX, PY, PW, PH, Palette_Line (V));
-      begin
-         return X < PX or else X >= PX + PW or else Y < PY or else Y >= PY + PH
-           or else (Button.Visible and then X in Button.X .. Button.X + Button.Width - 1
-                    and then Y in Button.Y .. Button.Y + Button.Height - 1);
-      end;
+      return Closes (V, PX, PY, PW, PH, X, Y);
    end Palette_Close_At;
+
+   function Setting_Fields
+     (V : View; S : access constant Reader.Session) return Guikit.Settings_Panel.Field_Vectors.Vector
+   is
+      use Guikit.Settings_Panel;
+      P : Settings.Config renames V.Preferences;
+      Fields : Field_Vectors.Vector;
+      Values, Labels : UString_Vectors.Vector;
+      function Image (N : Integer) return String is
+        (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+      function Decimal (Tenths : Natural) return String is
+        (Image (Tenths / 10) & (if Tenths mod 10 = 0 then "" else "." & Image (Tenths mod 10)));
+      procedure Option (Value, Caption : String) is
+      begin
+         Values.Append (To_Unbounded_String (Value));
+         Labels.Append (To_Unbounded_String (Caption));
+      end Option;
+      --  The numbers From to To in steps, and Now among them where it falls
+      --  between, each read with Unit after it.
+      procedure Steps (From, To, Step, Now : Integer; Unit : String) is
+      begin
+         for N in 0 .. (To - From) / Step loop
+            if Now > From + (N - 1) * Step and then Now < From + N * Step then
+               Option (Image (Now), Image (Now) & Unit);
+            end if;
+            Option (Image (From + N * Step), Image (From + N * Step) & Unit);
+         end loop;
+      end Steps;
+      procedure Add (Key, Caption, Value : String; Kind : Field_Kind := Dropdown) is
+      begin
+         Fields.Append
+           (Field'(Key => To_Unbounded_String (Key), Label => To_Unbounded_String (Caption), Kind => Kind,
+                   Value => To_Unbounded_String (Value), Option_Values => Values, Option_Labels => Labels,
+                   others => <>));
+         Values.Clear;
+         Labels.Clear;
+      end Add;
+      function Action_Name (Item : Settings.Action) return String is
+         Line : constant String := Text ("menu." & Item'Image);
+         Gap : constant Natural := Ada.Strings.Fixed.Index (Line, "    ");
+      begin
+         return (if Gap = 0 then Line else Line (Line'First .. Gap - 1));
+      end Action_Name;
+      Size : constant Positive := (if S /= null and then S.Status = OK then S.Options.Base_Size else P.Base_Size);
+   begin
+      Add ("READING", Text ("settings.reading"), "", Section);
+      Option ("", Text ("typeset.book"));
+      for F of V.Families loop
+         Option (To_String (F.Name), To_String (F.Name));
+      end loop;
+      Add ("FONT", Text ("typeset.FONT_ROW"), (if Length (P.Font.Regular) = 0 then "" else To_String (P.Font.Name)));
+      Steps (8, 72, 2, Size, " px");
+      Add ("SIZE", Text ("typeset.SIZE_ROW"), Image (Size));
+      Option (Image (Styles.Book_Line_Spacing), Text ("typeset.book"));
+      for N in 10 .. 25 loop
+         Option (Image (10 * N), Decimal (N));
+      end loop;
+      Add ("SPACING", Text ("typeset.SPACING_ROW"), Image (P.Spacing));
+      Option (Image (Styles.Book_Paragraph_Spacing), Text ("typeset.book"));
+      for N in 0 .. 15 loop
+         Option (Image (2 * N), Decimal (2 * N) & " em");
+      end loop;
+      Add ("PARAGRAPHS", Text ("typeset.PARAGRAPH_ROW"), Image (P.Paragraphs));
+      for A in Styles.Text_Alignment loop
+         Option (A'Image, Text ("typeset." & A'Image));
+      end loop;
+      Add ("ALIGN", Text ("typeset.ALIGNMENT_ROW"), P.Align'Image);
+      for H in Styles.Hyphenation_Choice loop
+         Option (H'Image, Text ("typeset." & H'Image));
+      end loop;
+      Add ("HYPHENATE", Text ("typeset.HYPHENATION_ROW"), P.Hyphenate'Image);
+      for D in Display_Mode loop
+         Option (D'Image, Text ("settings.layout." & D'Image));
+      end loop;
+      Add ("LAYOUT", Text ("settings.layout"), V.Display'Image);
+      Steps (8, 140, 4, V.Margin, " px");
+      Add ("MARGIN", Text ("settings.margin"), Image (V.Margin));
+      Steps (320, 1400, 20, V.Column, " px");
+      Add ("COLUMN", Text ("settings.column"), Image (V.Column));
+      for T in Settings.Page_Turn loop
+         Option (T'Image, Text ("typeset." & T'Image));
+      end loop;
+      Add ("TURNS", Text ("typeset.TURN_ROW"), P.Turns'Image);
+      Add ("APPEARANCE", Text ("settings.appearance"), "", Section);
+      for L in Settings.Appearance loop
+         Option (L'Image, Text ("typeset." & L'Image));
+      end loop;
+      Add ("LOOK", Text ("typeset.LOOK_ROW"), P.Look'Image);
+      Add ("READ_ALOUD", Text ("settings.read_aloud"), "", Section);
+      Steps (50, 200, 10, P.Voice_Speed, " %");
+      Add ("VOICE_SPEED", Text ("typeset.VOICE_SPEED_ROW"), Image (P.Voice_Speed));
+      Steps (50, 200, 10, P.Narration_Speed, " %");
+      Add ("NARRATION_SPEED", Text ("typeset.NARRATION_SPEED_ROW"), Image (P.Narration_Speed));
+      Steps (0, 100, 10, P.Narration_Volume, " %");
+      Add ("NARRATION_VOLUME", Text ("typeset.NARRATION_VOLUME_ROW"), Image (P.Narration_Volume));
+      Add ("LANGUAGE", Text ("settings.language"), "", Section);
+      for L in Language loop
+         Option (L'Image, Text ("locale." & L'Image));
+      end loop;
+      Add ("LOCALE", Text ("settings.language"), P.Locale'Image);
+      Add ("SHORTCUTS", Text ("settings.shortcuts"), "", Section);
+      for Digit in P.Bindings'Range loop
+         Option (Settings.Unassigned'Image, Text ("settings.none"));
+         for Item in Settings.Menu_Item loop
+            Option (Item'Image, Action_Name (Item));
+         end loop;
+         Add ("BIND_" & Image (Digit), "Alt+" & Image (Digit), P.Bindings (Digit)'Image);
+      end loop;
+      return Fields;
+   end Setting_Fields;
+
+   procedure List_Settings (V : in out View; S : access constant Reader.Session) is
+   begin
+      Guikit.Settings_Panel.Set_Configuration
+        (V.Form,
+         (Line_Height => Palette_Line (V), Title => To_Unbounded_String (Text ("settings.title")),
+          Switch_Tooltip => To_Unbounded_String (Text ("settings.tabs")),
+          Close_Label => To_Unbounded_String (Text ("palette.close")), others => <>));
+      Guikit.Settings_Panel.Set_Fields (V.Form, Setting_Fields (V, S));
+   end List_Settings;
+
+   procedure Open_Settings (V : in out View; S : access constant Reader.Session) is
+   begin
+      Guikit.Settings_Panel.Reset (V.Form);
+      List_Settings (V, S);
+      Guikit.Settings_Panel.Set_Active_Section (V.Form, 1);
+   end Open_Settings;
+
+   procedure Settings_Region (V : View; X, Y, W, H : out Natural) is
+      Pane : constant Guikit.Layout.Settings_Pane_Layout :=
+        Guikit.Layout.Calculate_Settings_Pane_Layout (V.Width, V.Height, Px (V, 58), Palette_Line (V));
+   begin
+      X := Pane.X;
+      Y := Pane.Y;
+      W := Pane.Width;
+      H := Pane.Height;
+   end Settings_Region;
+
+   function Settings_Close_At (V : View; X, Y : Integer) return Boolean is
+      PX, PY, PW, PH : Natural;
+   begin
+      Settings_Region (V, PX, PY, PW, PH);
+      return Closes (V, PX, PY, PW, PH, X, Y);
+   end Settings_Close_At;
+
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
    function Landscape (V : View) return Boolean is (V.Width > V.Height);
@@ -1681,7 +1829,7 @@ package body Books.Rendering is
                          when Save_JSON => "json", when Save_MD => "markdown", when Confirm_Replace => "overwrite",
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
-                         when Commands => "commands",
+                         when Commands => "commands", when Settings_Form => "settings.tabs",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
                          when Confirm_Clear => "reset", when Viewing => "viewer.keys", when others => "recent")
@@ -1694,8 +1842,8 @@ package body Books.Rendering is
                  else "")
               & "  " & To_String (V.Buffer);
          begin
-            Describe ((if V.Input = Viewing then Role_Static_Text else Role_Text_Input), Prompt, P (12), 0, V.Width,
-                      P (58), V.Input /= Viewing);
+            Describe ((if V.Input in Viewing | Settings_Form then Role_Static_Text else Role_Text_Input), Prompt,
+                      P (12), 0, V.Width, P (58), V.Input not in Viewing | Settings_Form);
             if V.Input = Confirm_Web then
                Label (Text ("web"), P (20), P (35), V.Width - P (12));
             elsif V.Input = Viewing then
@@ -1703,7 +1851,7 @@ package body Books.Rendering is
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
                       P (20), P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
-              | Commands
+              | Commands | Settings_Form
             then
                Label (Prompt, P (20), P (35), V.Width - P (12));
             else
@@ -1757,10 +1905,10 @@ package body Books.Rendering is
                Y := Y + P (28);
             end loop;
          end;
-      elsif V.Input = Commands then
-         --  Guikit's command palette, as Files draws it: its panel, search
-         --  field, rows and close button over the page, its text in this
-         --  renderer's fonts.
+      elsif V.Input in Commands | Settings_Form then
+         --  Guikit's command palette or settings panel, as Files draws them:
+         --  the panel, its fields or search field and rows, and its close
+         --  button over the page, their text in this renderer's fonts.
          declare
             X, Y, W, H : Natural;
             Rects : Rectangle_Command_Vectors.Vector;
@@ -1769,10 +1917,17 @@ package body Books.Rendering is
             Nodes : Accessibility_Node_Vectors.Vector;
             function Drawable (C : Natural) return Boolean is (Font.Can_Draw (Textrender.Codepoint (C)));
          begin
-            Palette_Region (V, X, Y, W, H);
-            Guikit.Command_Palette.Build_Frame
-              (V.Palette, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Marks, Nodes,
-               Drawable'Access);
+            if V.Input = Commands then
+               Palette_Region (V, X, Y, W, H);
+               Guikit.Command_Palette.Build_Frame
+                 (V.Palette, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Marks, Nodes,
+                  Drawable'Access);
+            else
+               Settings_Region (V, X, Y, W, H);
+               Guikit.Settings_Panel.Build_Frame
+                 (V.Form, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Nodes,
+                  Drawable'Access, Tooltip_Ready => V.Rested);
+            end if;
             Over := True;
             for R of Rects loop
                Box (R.X, R.Y, R.Width, R.Height, R.Color);
@@ -1996,30 +2151,6 @@ package body Books.Rendering is
                         end loop;
                      end;
                   end;
-               end;
-            elsif V.Panel and then V.Typeset then
-               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
-               Label (Text ("typeset"), P (12), P (88), Sidebar (V));
-               declare
-                  Y : Natural := P (122);
-               begin
-                  for Row in Typeset_Row loop
-                     exit when Y > V.Height - P (40);
-                     if Typeset_Row'Pos (Row) + 1 = V.Selected then
-                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
-                     end if;
-                     declare
-                        Caption : constant String :=
-                          Text ("typeset." & Row'Image) & ":  " & Typeset_Value (V, S.all, Row);
-                     begin
-                        Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28),
-                                  Selected => Typeset_Row'Pos (Row) + 1 = V.Selected,
-                                  More     => (Value => To_Unbounded_String (Typeset_Value (V, S.all, Row)),
-                                               others => <>));
-                        Label (Caption, P (12), Y, Sidebar (V) - P (6));
-                     end;
-                     Y := Y + P (28);
-                  end loop;
                end;
             elsif V.Panel and then V.Notes then
                Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
