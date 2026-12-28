@@ -59,7 +59,7 @@ can do nothing. Rest the pointer on one for its name and key.
 
 | Action | Controls |
 |---|---|
-| Command menu | F1 or Menu, arrows and Enter. Press 1–9 to assign Alt+digit to a command, Backspace to remove |
+| Command palette | Ctrl+P, F1 or Menu opens Files' command palette: type to filter the commands, arrows and Enter or a click to run one. Alt+1–9 assigns Alt+digit to the highlighted command, Alt+Backspace removes it |
 | Language | Ctrl+L cycles the system's language and the 16 languages Books speaks. Labels in Arabic, Persian, Hebrew, Urdu and Yiddish are drawn right to left, Arabic letters joined; the window itself is not mirrored |
 | Go to a page | Ctrl+G counts pages in linear chapters for the current layout. Type a page number and press Enter |
 | Turn pages | Arrows, wheel, Page Up, Page Down or Space |

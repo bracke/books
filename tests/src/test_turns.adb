@@ -9,6 +9,7 @@ with Books.Reader; use Books.Reader;
 with Books.Rendering; use Books.Rendering;
 with Books.Rendering.Icons;
 with Books.Settings;
+with Guikit.Command_Palette;
 with Guikit.Draw;
 with Guikit.Vulkan;
 with Textrender;
@@ -167,6 +168,43 @@ begin
       V.Show_Tip := False;
       V.Hover_X := -1;
       Assert (not Hovered (V, Found), "not hovered");
+   end;
+   --  The command palette, Guikit's as in Files: every command listed with
+   --  its key, typing filters them, the highlighted one is the choice; drawn
+   --  with its rows named for a screen reader; a click outside closes it.
+   declare
+      use type Books.Settings.Action;
+      Rows : Natural := 0;
+      PX, PY, PW, PH : Natural;
+   begin
+      Open_Palette (V);
+      Assert (Guikit.Command_Palette.Result_Count (V.Palette)
+              = Books.Settings.Action'Pos (Books.Settings.Menu_Item'Last), "every command");
+      Assert (Palette_Choice (V) = Books.Settings.Open_Book, "the first highlighted");
+      V.Preferences.Bindings (4) := Books.Settings.Find;
+      List_Commands (V);
+      Guikit.Command_Palette.Set_Query (V.Palette, "find");
+      Assert (Palette_Choice (V) = Books.Settings.Find, "found by its name");
+      Assert ((for some C of Guikit.Command_Palette.Results (V.Palette) =>
+                 To_String (C.Label) = "Find" and then To_String (C.Shortcut) = "Ctrl+F   Alt+4"), "its keys");
+      V.Preferences.Bindings (4) := Books.Settings.Unassigned;
+      Guikit.Command_Palette.Set_Query (V.Palette, "zzzz");
+      Assert (Palette_Choice (V) = Books.Settings.Unassigned, "none found");
+      Guikit.Command_Palette.Set_Query (V.Palette, "");
+      V.Input := Commands;
+      V.Height := 700;
+      Draw (S'Access, V, Font, Frame);
+      for N of V.Access_Tree loop
+         if N.Role = Guikit.Draw.Role_List_Item then
+            Rows := Rows + 1;
+         end if;
+      end loop;
+      Assert (Rows > 3, "its rows drawn" & Rows'Image);
+      Palette_Region (V, PX, PY, PW, PH);
+      Assert (Palette_Close_At (V, 2, 200) and then not Palette_Close_At (V, PX + PW / 2, PY + PH / 2),
+              "closed by a click outside");
+      V.Input := Reading;
+      V.Height := 380;
    end;
    --  A label of a right-to-left language drawn right to left, its Arabic
    --  letters joined: "Open" in Arabic is feh, teh, hah, drawn as hah's

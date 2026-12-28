@@ -1,4 +1,5 @@
 with Guikit.Bidi;
+with Guikit.Command_Palette;
 with System;
 with Ada.Calendar;
 with Ada.Containers.Vectors;
@@ -124,12 +125,13 @@ package Books.Rendering is
       Pointer_Down : Boolean := False;
       Show_Tip : Boolean := False;
       Full_Screen : Boolean := False;
+      --  The command palette (Commands): Guikit's, as Files has it.
+      Palette : Guikit.Command_Palette.Palette;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;
    function Tab_Width (V : View) return Positive;
    function First_Row (V : View) return Positive;
-   function Menu_Start (V : View) return Positive;
    function Two (V : View) return Boolean;
    --  The rows of the text settings panel, in order.
    --  How far a page turn has come on screen, at Progress through its
@@ -214,6 +216,20 @@ package Books.Rendering is
    function Tool_On (V : View; S : access constant Reader.Session; Action : Tool) return Boolean;
    --  Action's tooltip: what it does and its key, in the interface language.
    function Tool_Tip (Action : Tool) return String;
+   --  The command palette, drawn like Files' over the page below the top
+   --  bar: its row height, and the region it is drawn in.
+   function Palette_Line (V : View) return Positive;
+   procedure Palette_Region (V : View; X, Y, W, H : out Natural);
+   --  Open the palette on every command in the interface language, each
+   --  with its key and any Alt shortcut it is given (Preferences.Bindings),
+   --  the first highlighted.
+   procedure Open_Palette (V : in out View);
+   --  List the commands again, the query kept: after a shortcut changes.
+   procedure List_Commands (V : in out View);
+   --  The command highlighted, Unassigned for none.
+   function Palette_Choice (V : View) return Settings.Action;
+   --  Whether (X, Y) is on the palette's close button, or outside it.
+   function Palette_Close_At (V : View; X, Y : Integer) return Boolean;
    --  A click at X on the page facing this one in a spread of fixed pages
    --  makes that page the session's own (Reader.Adopt), laid out already,
    --  so its links and text are reached; the spread shown stays the same.

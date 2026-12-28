@@ -47,6 +47,7 @@ with Glfw.Windows.Drop.Paths;
 with Glfw.Windows.Full_Screen;
 with Glfw.Windows.Content_Scale;
 with Glfw.Windows.Cursor_Shape;
+with Guikit.Command_Palette;
 with Guikit.Device_Memory;
 with Guikit.Display_Scale;
 with Guikit.Draw;
@@ -233,6 +234,9 @@ package body Books.Desktop is
       --  less motion (read at start and when the window comes to the front).
       Turns : Rendering.Turn_Watch := (Start => Ada.Calendar.Clock, others => <>);
       Reduced_Motion : Boolean := False;
+      --  A digit the command palette leaves out of its query: the one an
+      --  Alt+digit shortcut it was given types as well.
+      Swallow : Natural := 0;
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
@@ -1524,31 +1528,74 @@ package body Books.Desktop is
                   V.Picker.Selected := V.Picker.Selected - 1;
                end if;
             elsif V.Input = Commands then
-               if Key = K.Down and then V.Menu_Position < Settings.Menu_Item'Last then
-                  V.Menu_Position := Settings.Action'Succ (V.Menu_Position);
-               elsif Key = K.Up and then V.Menu_Position > Settings.Menu_Item'First then
-                  V.Menu_Position := Settings.Action'Pred (V.Menu_Position);
-               elsif Key in K.Home | K.Key_End then
-                  V.Menu_Position := (if Key = K.Home then Settings.Open_Book else Settings.Quit);
-               elsif Key in K.Key_1 .. K.Key_9 then
-                  V.Preferences.Bindings (Digit) := V.Menu_Position;
-               elsif Key = K.Backspace then
-                  for Binding of V.Preferences.Bindings loop
-                     if Binding = V.Menu_Position then
-                        Binding := Settings.Unassigned;
+               --  Guikit's palette, as Files': typing filters the commands,
+               --  the arrows, Home, End and the page keys move, Enter runs
+               --  the command highlighted, a click runs the one clicked.
+               --  Alt+1 to 9 give it a shortcut, Alt+Backspace takes its away.
+               declare
+                  Choice : constant Settings.Action := Palette_Choice (V);
+               begin
+                  if E.Alt and then Key in K.Key_1 .. K.Key_9 then
+                     if Choice /= Settings.Unassigned then
+                        V.Preferences.Bindings (Digit) := Choice;
+                        List_Commands (V);
                      end if;
-                  end loop;
-               elsif Key = K.Enter then
-                  Invoke (V.Menu_Position);
-               elsif E.Click and then E.Y in Float (Px (V, 72)) .. Float (V.Height - Px (V, 40)) then
-                  declare
-                     Row : constant Integer := Menu_Start (V) + (Integer (E.Y) - Px (V, 72)) / Px (V, 28);
-                  begin
-                     if Row <= Settings.Action'Pos (Settings.Quit) then
-                        Invoke (Settings.Action'Val (Row));
+                     --  The digit the key types as well stays out of the query.
+                     Swallow := Character'Pos ('0') + Digit;
+                  elsif E.Alt and then Key = K.Backspace then
+                     for Binding of V.Preferences.Bindings loop
+                        if Binding = Choice then
+                           Binding := Settings.Unassigned;
+                        end if;
+                     end loop;
+                     List_Commands (V);
+                  elsif Key = K.Down then
+                     Guikit.Command_Palette.Move_Selection (V.Palette, 1);
+                  elsif Key = K.Up then
+                     Guikit.Command_Palette.Move_Selection (V.Palette, -1);
+                  elsif Key = K.Home then
+                     Guikit.Command_Palette.Select_First (V.Palette);
+                  elsif Key = K.Key_End then
+                     Guikit.Command_Palette.Select_Last (V.Palette);
+                  elsif Key in K.Page_Up | K.Page_Down then
+                     Guikit.Command_Palette.Page (V.Palette, Key = K.Page_Down);
+                  elsif Key = K.Backspace then
+                     Guikit.Command_Palette.Backspace (V.Palette, By_Word => E.Primary);
+                  elsif Key = K.V and then E.Primary then
+                     if not Headless and then Win /= null then
+                        Guikit.Command_Palette.Paste (V.Palette, W.Clipboard.Get (Win));
                      end if;
-                  end;
-               end if;
+                  elsif Key = K.Enter then
+                     Invoke (Choice);
+                  elsif E.Wheel /= 0.0 then
+                     Guikit.Command_Palette.Move_Selection (V.Palette, (if E.Wheel > 0.0 then -3 else 3));
+                  elsif E.Click then
+                     declare
+                        X, Y : Glfw.Size;
+                        FX : Float := E.X;
+                        FY : Float := E.Y;
+                     begin
+                        if not (Headless or else E.Framebuffer or else Win = null) then
+                           Win.Get_Size (X, Y);
+                           if X > 0 and then Y > 0 then
+                              FX := E.X * Float (V.Width) / Float (X);
+                              FY := E.Y * Float (V.Height) / Float (Y);
+                           end if;
+                        end if;
+                        if Guikit.Command_Palette.Click (V.Palette, Integer (FX), Integer (FY)) then
+                           Invoke (Palette_Choice (V));
+                        elsif Palette_Close_At (V, Integer (FX), Integer (FY)) then
+                           V.Input := Reading;
+                        end if;
+                     end;
+                  elsif E.Scalar >= 32 then
+                     if E.Scalar = Swallow then
+                        Swallow := 0;
+                     else
+                        Guikit.Command_Palette.Insert (V.Palette, Guikit.Utf8.Encode (E.Scalar));
+                     end if;
+                  end if;
+               end;
             elsif V.Input in Unsaved_Close | Unsaved_Quit then
                if Key = K.Enter then
                   Request_Close (V.Input = Unsaved_Quit);
@@ -1742,9 +1789,10 @@ package body Books.Desktop is
             end if;
             V.Note := Null_Unbounded_String;
             V.Box_Scroll := 0;
-         elsif Key = K.F1 then
+         elsif Key = K.F1 or else (E.Primary and then Key = K.P) then
             Prompt (Commands);
-            V.Menu_Position := Settings.Open_Book;
+            Open_Palette (V);
+            Swallow := 0;
          elsif E.Alt and then Key in K.Key_1 .. K.Key_9 then
             Invoke (V.Preferences.Bindings (Digit));
          elsif E.Primary and then Key = K.L then
@@ -2191,6 +2239,8 @@ package body Books.Desktop is
                Was_Tool : constant Tool := Under;
                Was_Down : constant Boolean := V.Pointer_Down;
                Was_Tip : constant Boolean := V.Show_Tip;
+               Was_X : constant Integer := V.Hover_X;
+               Was_Y : constant Integer := V.Hover_Y;
                Full : constant Boolean := W.Full_Screen.Is_Full_Screen (Native);
             begin
                V.Hover_X := (if HX in 0 .. V.Width - 1 and then HY in 0 .. V.Height - 1 then HX else -1);
@@ -2205,6 +2255,7 @@ package body Books.Desktop is
                V.Show_Tip := Now_Over and then not V.Pointer_Down and then Now - Tip_Since >= 0.5;
                if Was /= Now_Over or else (Now_Over and then Was_Tool /= Under) or else Was_Down /= V.Pointer_Down
                  or else Was_Tip /= V.Show_Tip or else Full /= V.Full_Screen
+                 or else (V.Input = Commands and then (Was_X /= V.Hover_X or else Was_Y /= V.Hover_Y))
                then
                   V.Full_Screen := Full;
                   Win.Dirty := True;
@@ -2371,10 +2422,16 @@ package body Books.Desktop is
             Press (K.Escape);
             Drain;
          end if;
+         --  The command palette: Alt+3 gives the command highlighted a
+         --  shortcut, which runs it from the page; typing finds a command.
          Press (K.F1);
          Press (K.Down);
-         Press (K.Key_3);
+         Press (K.Key_3, Alt => True);
+         Character_Entered (Win, '3');
          Drain;
+         if V.Input /= Commands or else Guikit.Command_Palette.Query (V.Palette) /= "" then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
          Press (K.Escape);
          Press (K.Key_3, Alt => True);
          Drain;
@@ -2382,9 +2439,27 @@ package body Books.Desktop is
             return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Escape);
+         Press (K.P, True);
+         for C of String'("recent_b") loop
+            Character_Entered (Win, Wide_Wide_Character'Val (Character'Pos (C)));
+         end loop;
+         Press (K.Backspace);
+         Character_Entered (Win, 'b');
+         Drain;
+         if Guikit.Command_Palette.Query (V.Palette) /= "recent_b" or else Settings."/=" (Palette_Choice (V),
+                                                                                          Settings.Recent_Books)
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Enter);
+         Drain;
+         if V.Input /= Recents then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
          Press (K.F1);
          Press (K.Down);
-         Press (K.Backspace);
+         Press (K.Backspace, Alt => True);
          Press (K.Key_End);
          Press (K.Up);
          Press (K.Up);

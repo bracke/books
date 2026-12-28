@@ -20,6 +20,9 @@ with Books.Last_Resort;
 
 with Books.Online;
 with Books.Rendering.Icons;
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+with Ada.Wide_Wide_Characters.Handling;
+with Guikit.Layout;
 package body Books.Rendering is
    use type Settings.Action;
    use type Limits.Size;
@@ -125,8 +128,6 @@ package body Books.Rendering is
      (Integer'Max (1, (V.Width - Sidebar (V)) / Integer'Max (1, V.Count)));
    function First_Row (V : View) return Positive is
      (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - Px (V, 162)) / Px (V, 28))));
-   function Menu_Start (V : View) return Positive is
-     (Integer'Max (1, Settings.Action'Pos (V.Menu_Position) - Integer'Max (0, (V.Height - Px (V, 140)) / Px (V, 28))));
    function Two (V : View) return Boolean is
      (V.Display = Spread and then V.Width - Sidebar (V) - 2 * V.Margin >= 500);
    function Width (V : View) return Positive is
@@ -183,6 +184,86 @@ package body Books.Rendering is
          when Fullscreen => V.Full_Screen,
          when others => False);
    function Tool_Tip (Action : Tool) return String is (Text ("tip." & Action'Image));
+   function Palette_Line (V : View) return Positive is (Px (V, 24));
+   procedure Palette_Region (V : View; X, Y, W, H : out Natural) is
+   begin
+      W := V.Width * 8 / 10;
+      X := (V.Width - W) / 2;
+      Y := Integer'Min (Px (V, 66), V.Height);
+      H := Integer'Max (0, Integer'Min (V.Height * 8 / 10, V.Height - Y - Px (V, 8)));
+   end Palette_Region;
+   --  Letters of every script as the palette's filter compares them, in
+   --  lower case: guikit's own folding knows ASCII and Latin-1 only.
+   function Fold (Value : String) return String is
+      use Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+   begin
+      return Encode (Ada.Wide_Wide_Characters.Handling.To_Lower (Decode (Value)));
+   exception
+      when others =>
+         return Value;
+   end Fold;
+   procedure List_Commands (V : in out View) is
+      Items : Guikit.Command_Palette.Command_Vectors.Vector;
+   begin
+      for Item in Settings.Menu_Item loop
+         declare
+            Whole : constant String := Text ("menu." & Item'Image);
+            Cut : constant Natural := Ada.Strings.Fixed.Index (Whole, "    ");
+            Name : constant String := (if Cut > 0 then Whole (Whole'First .. Cut - 1) else Whole);
+            Keys : Unbounded_String :=
+              To_Unbounded_String (if Cut > 0 then Ada.Strings.Fixed.Trim (Whole (Cut .. Whole'Last), Ada.Strings.Both)
+                                   else "");
+         begin
+            for I in V.Preferences.Bindings'Range loop
+               if V.Preferences.Bindings (I) = Item then
+                  Append (Keys, (if Length (Keys) > 0 then "   " else "") & "Alt+" & Character'Val (48 + I));
+               end if;
+            end loop;
+            Items.Append
+              (Guikit.Command_Palette.Command'
+                 (Id => Settings.Action'Pos (Item), Identifier => To_Unbounded_String (Item'Image),
+                Label => To_Unbounded_String
+                  (Name & (if Item = Settings.Locale then " (" & Text ("locale." & V.Preferences.Locale'Image) & ")"
+                           else "")),
+                Shortcut => Keys, others => <>));
+         end;
+      end loop;
+      Guikit.Command_Palette.Set_Commands (V.Palette, Items);
+   end List_Commands;
+   procedure Open_Palette (V : in out View) is
+   begin
+      Guikit.Command_Palette.Reset (V.Palette);
+      Guikit.Command_Palette.Set_Configuration
+        (V.Palette,
+         (Line_Height => Palette_Line (V), Show_Icons => False, Show_Shortcuts => True, Overlay => True,
+          Wrap_Selection => True, Filter => True,
+          Empty_State => To_Unbounded_String (Text ("palette.empty")),
+          Title => To_Unbounded_String (Text ("palette.title")),
+          Close_Label => To_Unbounded_String (Text ("palette.close")), others => <>));
+      Guikit.Command_Palette.Set_Results_Name (V.Palette, Text ("palette.title"));
+      Guikit.Command_Palette.Set_Folding (V.Palette, Fold'Access);
+      List_Commands (V);
+      Guikit.Command_Palette.Select_First (V.Palette);
+   end Open_Palette;
+   function Palette_Choice (V : View) return Settings.Action is
+      Id : constant Natural := Guikit.Command_Palette.Selected_Id (V.Palette);
+   begin
+      return (if Id in Settings.Action'Pos (Settings.Menu_Item'First) .. Settings.Action'Pos (Settings.Menu_Item'Last)
+              then Settings.Action'Val (Id) else Settings.Unassigned);
+   end Palette_Choice;
+   function Palette_Close_At (V : View; X, Y : Integer) return Boolean is
+      PX, PY, PW, PH : Natural;
+   begin
+      Palette_Region (V, PX, PY, PW, PH);
+      declare
+         Button : constant Guikit.Layout.Close_Button_Layout :=
+           Guikit.Layout.Panel_Close_Button (PX, PY, PW, PH, Palette_Line (V));
+      begin
+         return X < PX or else X >= PX + PW or else Y < PY or else Y >= PY + PH
+           or else (Button.Visible and then X in Button.X .. Button.X + Button.Width - 1
+                    and then Y in Button.Y .. Button.Y + Button.Height - 1);
+      end;
+   end Palette_Close_At;
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
    function Landscape (V : View) return Boolean is (V.Width > V.Height);
@@ -1677,30 +1758,44 @@ package body Books.Rendering is
             end loop;
          end;
       elsif V.Input = Commands then
+         --  Guikit's command palette, as Files draws it: its panel, search
+         --  field, rows and close button over the page, its text in this
+         --  renderer's fonts.
          declare
-            Y : Natural := P (92);
+            X, Y, W, H : Natural;
+            Rects : Rectangle_Command_Vectors.Vector;
+            Texts : Text_Command_Vectors.Vector;
+            Marks : Icon_Command_Vectors.Vector;
+            Nodes : Accessibility_Node_Vectors.Vector;
+            function Drawable (C : Natural) return Boolean is (Font.Can_Draw (Textrender.Codepoint (C)));
          begin
-            for Item in Settings.Action'Val (Menu_Start (V)) .. Settings.Menu_Item'Last loop
-               exit when Y > V.Height - P (40);
+            Palette_Region (V, X, Y, W, H);
+            Guikit.Command_Palette.Build_Frame
+              (V.Palette, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Marks, Nodes,
+               Drawable'Access);
+            Over := True;
+            for R of Rects loop
+               Box (R.X, R.Y, R.Width, R.Height, R.Color);
+            end loop;
+            for T of Texts loop
                declare
-                  Caption : Unbounded_String := To_Unbounded_String (Text ("menu." & Item'Image));
+                  Value : constant String := To_String (T.Text);
+                  Wide : constant Integer := Integer (Measure (Value));
+                  --  A lone symbol (the close button's cross) centred in its
+                  --  box, however narrow; other text from its start or end.
+                  Left : constant Integer :=
+                    (if T.Scale_To_Box then T.X + (T.Width - Wide) / 2
+                     elsif T.Align_End then T.X + T.Width - Wide else T.X);
                begin
-                  if Item = Settings.Locale then
-                     Append (Caption, "   " & Text ("locale." & V.Preferences.Locale'Image));
-                  end if;
-                  for I in V.Preferences.Bindings'Range loop
-                     if V.Preferences.Bindings (I) = Item then
-                        Append (Caption, "   Alt+" & Character'Val (48 + I));
-                     end if;
-                  end loop;
-                  if Item = V.Menu_Position then
-                     Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
-                  end if;
-                  Describe (Role_Menu_Item, To_String (Caption), P (12), Y - P (20), Integer'Max (1, V.Width - P (24)),
-                            P (28), Item = V.Menu_Position);
-                  Label (To_String (Caption), P (24), Y, V.Width - P (16));
-                  Y := Y + P (28);
+                  Label (Value, Left, T.Y + T.Height / 2 + P (5),
+                         (if T.Scale_To_Box then Left + Wide + 1 else T.X + T.Width), T.Color);
                end;
+            end loop;
+            Over := False;
+            for N of Nodes loop
+               V.Access_Tree.Append (N);
+               V.Access_Details.Append (Accessibility_Detail'(others => <>));
+               V.Access_Spans.Append (Documents.Text_Span'(First => 0, Limit => 0));
             end loop;
          end;
       elsif V.Input = Results_List and then S /= null then
