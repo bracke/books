@@ -1,5 +1,9 @@
 package Books.Localization is
-   type Language is (Automatic, English, German);
+   type Language is (Automatic, English, German,
+                     Danish, Swedish, Norwegian, Finnish, Dutch, French, Spanish, Italian, Portuguese,
+                     Arabic, Persian, Hebrew, Urdu, Yiddish);
+   --  The BCP 47 tag of each language but Automatic.
+   function Tag (Value : Language) return String;
    --  Called by the UI thread only. Book content never enters the catalogue.
    procedure Select_Language (Value : Language);
    function Text (Key : String) return String;

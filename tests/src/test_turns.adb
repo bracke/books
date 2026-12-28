@@ -1,3 +1,4 @@
+with Guikit.Bidi;
 with Ada.Calendar;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -91,6 +92,41 @@ begin
    Assert (Typeset_Value (V, S, Turn_Row) = "At once", "the panel row at once");
    V.Preferences.Turns := Books.Settings.System_Turn;
    Assert (Typeset_Value (V, S, Voice_Speed_Row) = "100 %", "the voice's speed row");
+   --  A label of a right-to-left language drawn right to left, its Arabic
+   --  letters joined: "Open" in Arabic is feh, teh, hah, drawn as hah's
+   --  final form, teh's medial and feh's initial; in Hebrew, its letters
+   --  reversed. A left-to-right label is drawn as it is.
+   declare
+      use type Guikit.Bidi.Codepoint_Vectors.Vector;
+      Backward : Boolean;
+      function Points (Language : Books.Localization.Language) return Guikit.Bidi.Codepoint_Vectors.Vector is
+      begin
+         Books.Localization.Select_Language (Language);
+         return Label_Points (Font, Books.Localization.Text ("tool.OPEN_FILE"), Backward);
+      end Points;
+   begin
+      Assert (Points (Books.Localization.Arabic) = Guikit.Bidi.Codepoint_Vectors.To_Vector (16#FEA2#, 1)
+                & 16#FE98# & 16#FED3# and then Backward, "Arabic, joined and right to left");
+      Assert (Points (Books.Localization.Hebrew) = Guikit.Bidi.Codepoint_Vectors.To_Vector (16#5D4#, 1)
+                & 16#5D7# & 16#5D9# & 16#5EA# & 16#5E4# and then Backward, "Hebrew, right to left");
+      Assert (Points (Books.Localization.English) = Guikit.Bidi.Codepoint_Vectors.To_Vector (Character'Pos ('O'), 1)
+                & Character'Pos ('p') & Character'Pos ('e') & Character'Pos ('n') and then not Backward,
+              "English as it is");
+      --  The window drawn in Arabic: its labels laid out right to left, one
+      --  too wide for a narrow window cut at its left end, where it ends.
+      Books.Localization.Select_Language (Books.Localization.Arabic);
+      V.Panel := True;
+      V.Typeset := True;
+      Draw (S'Access, V, Font, Frame);
+      Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index
+                 (To_String (N.Name), Books.Localization.Text ("typeset.FONT_ROW")) > 0), "the panel's rows in Arabic");
+      V.Width := 260;
+      Draw (S'Access, V, Font, Frame);
+      V.Width := 1000;
+      V.Panel := False;
+      V.Typeset := False;
+      Books.Localization.Select_Language (Books.Localization.English);
+   end;
    Assert (Typeset_Value (V, S, Narration_Speed_Row) = "100 %" and then Typeset_Value (V, S, Narration_Volume_Row)
            = "100 %", "the narration rows");
    declare

@@ -373,6 +373,35 @@ package body Books.Rendering is
       return True;
    end Initialize;
 
+   function Label_Points (Font : Textrender.Renderer; Value : String; Backward : out Boolean)
+     return Guikit.Bidi.Codepoint_Vectors.Vector
+   is
+      function Drawable (C : Natural) return Boolean is (Font.Can_Draw (Textrender.Codepoint (C)));
+      Result : Guikit.Bidi.Codepoint_Vectors.Vector;
+      I : Integer := Value'First;
+      C : Natural;
+   begin
+      Backward := False;
+      if Guikit.Bidi.Needs_Layout (Value) then
+         declare
+            Laid : constant Guikit.Bidi.Line := Guikit.Bidi.Lay_Out (Value, Drawable'Access);
+         begin
+            Backward := Laid.Right_To_Left;
+            for Item of Laid.Clusters loop
+               for G in Item.Glyph_First .. Item.Glyph_First + Item.Glyph_Count - 1 loop
+                  Result.Append (Laid.Glyphs (G));
+               end loop;
+            end loop;
+         end;
+      else
+         while I <= Value'Last loop
+            Guikit.Utf8.Decode_Next_Codepoint (Value, I, C);
+            Result.Append (C);
+         end loop;
+      end if;
+      return Result;
+   end Label_Points;
+
    procedure Draw_Once
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
       Batch : out Guikit.Vulkan.Submission_Batch)
@@ -512,7 +541,12 @@ package body Books.Rendering is
          end if;
       end Paint;
 
+      function Drawn (Value : String; Backward : out Boolean) return Guikit.Bidi.Codepoint_Vectors.Vector is
+        (Label_Points (Font, Value, Backward));
+
+
       --  Size is at the display scale unless Scaled is False: book text is laid out at it already.
+      --  A right-to-left label too wide for X .. Right loses its left end, where its text ends.
       procedure Label (Value : String; X, Y, Right : Integer; Color : Render_Color := Text_Color; Size : Float := 15.0;
                        Scaled : Boolean := True)
       is
@@ -521,7 +555,37 @@ package body Books.Rendering is
          C : Natural;
          Scale : constant Float := Size * (if Scaled then V.Scale else 1.0) / Float (Layout.Raster_Size);
       begin
-         while I <= Value'Last and then Y > 0 and then Y <= V.Height loop
+         if Y <= 0 or else Y > V.Height then
+            return;
+         elsif Guikit.Bidi.Needs_Layout (Value) then
+            declare
+               Backward : Boolean;
+               Points : constant Guikit.Bidi.Codepoint_Vectors.Vector := Drawn (Value, Backward);
+               Width : Float := 0.0;
+               First : Positive := 1;
+            begin
+               for Point of Points loop
+                  if Point >= 32 and then Load (Point) then
+                     Width := Width + M.Advance_X * Scale;
+                  end if;
+               end loop;
+               while Backward and then Width > Float (Right - X) and then First <= Points.Last_Index loop
+                  if Points (First) >= 32 and then Load (Points (First)) then
+                     Width := Width - M.Advance_X * Scale;
+                  end if;
+                  First := First + 1;
+               end loop;
+               for K in First .. Points.Last_Index loop
+                  if Points (K) >= 32 and then Load (Points (K)) then
+                     exit when Pos + M.Advance_X * Scale > Float (Right) + 0.5;
+                     Paint (Points (K), Pos, Float (Y), Scale, Color);
+                     Pos := Pos + M.Advance_X * Scale;
+                  end if;
+               end loop;
+            end;
+            return;
+         end if;
+         while I <= Value'Last loop
             Guikit.Utf8.Decode_Next_Codepoint (Value, I, C);
             if C >= 32 and then Load (C) then
                exit when Pos + M.Advance_X * Scale > Float (Right);
@@ -548,7 +612,16 @@ package body Books.Rendering is
          C : Natural;
          Width : Float := 0.0;
          Scale : constant Float := Size * V.Scale / Float (Layout.Raster_Size);
+         Backward : Boolean;
       begin
+         if Guikit.Bidi.Needs_Layout (Value) then
+            for Point of Drawn (Value, Backward) loop
+               if Point >= 32 and then Load (Point) then
+                  Width := Width + M.Advance_X * Scale;
+               end if;
+            end loop;
+            return Width;
+         end if;
          while I <= Value'Last loop
             Guikit.Utf8.Decode_Next_Codepoint (Value, I, C);
             if C >= 32 and then Load (C) then

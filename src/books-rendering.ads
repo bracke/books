@@ -1,3 +1,4 @@
+with Guikit.Bidi;
 with System;
 with Ada.Calendar;
 with Ada.Containers.Vectors;
@@ -213,6 +214,14 @@ package Books.Rendering is
    Atlas_Height : constant := Guikit.Draw.Max_Atlas_Bytes / Atlas_Width - Embedded.Height;
    function Initialize (Font : in out Textrender.Renderer) return Boolean;
    --  The batch borrows Font's atlas or V.Combined until presentation.
+   --  The code points a label of the window is drawn with, left to right:
+   --  Value's own, or for one with right-to-left or Arabic text
+   --  (Guikit.Bidi.Needs_Layout) its runs in display order, mirrored, and its
+   --  Arabic letters in their joining forms where Font's chain draws them.
+   --  Backward tells a right-to-left label.
+   function Label_Points (Font : Textrender.Renderer; Value : String; Backward : out Boolean)
+     return Guikit.Bidi.Codepoint_Vectors.Vector;
+
    procedure Draw
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
       Batch : out Guikit.Vulkan.Submission_Batch);

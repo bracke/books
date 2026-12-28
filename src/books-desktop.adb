@@ -1748,7 +1748,8 @@ package body Books.Desktop is
          elsif E.Alt and then Key in K.Key_1 .. K.Key_9 then
             Invoke (V.Preferences.Bindings (Digit));
          elsif E.Primary and then Key = K.L then
-            V.Preferences.Locale := Language'Val ((Language'Pos (V.Preferences.Locale) + 1) mod 3);
+            V.Preferences.Locale := (if V.Preferences.Locale = Language'Last then Language'First
+                                     else Language'Succ (V.Preferences.Locale));
             Select_Language (V.Preferences.Locale);
             --  The language chooses among a book's renditions too.
             for I in 1 .. V.Count loop

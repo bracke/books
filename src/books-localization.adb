@@ -32,8 +32,7 @@ package body Books.Localization is
    function Text (Key, First, First_Value : String; Second, Second_Value : String := "") return String is
       use type Messages.Result.Render_Status;
       Args : Messages.Arguments.Arguments;
-      Locale : constant String := (case Current is
-                                     when English => "en", when German => "de", when Automatic => Detected);
+      Locale : constant String := Locale_Code;
    begin
       if First /= "" then
          Messages.Arguments.Set (Args, First, First_Value);
@@ -53,8 +52,27 @@ package body Books.Localization is
       end;
    end Text;
 
-   function Locale_Code return String is
-     (case Current is when English => "en", when German => "de", when Automatic => Detected);
+   function Tag (Value : Language) return String is
+     (case Value is
+         when Automatic => "",
+         when English => "en",
+         when German => "de",
+         when Danish => "da",
+         when Swedish => "sv",
+         when Norwegian => "nb",
+         when Finnish => "fi",
+         when Dutch => "nl",
+         when French => "fr",
+         when Spanish => "es",
+         when Italian => "it",
+         when Portuguese => "pt",
+         when Arabic => "ar",
+         when Persian => "fa",
+         when Hebrew => "he",
+         when Urdu => "ur",
+         when Yiddish => "yi");
+
+   function Locale_Code return String is (if Current = Automatic then Detected else Tag (Current));
 
    function Complete return Boolean is
       use Ada.Strings.Fixed;
@@ -63,7 +81,9 @@ package body Books.Localization is
            "help scope title actions welcome open find chapter page empty contents landmarks pages loading "
            & "results partial wrapped unsaved information web enlarge folder "
            & "menu.GO_PAGE goto book_page commands tool.MENU_BUTTON recovered "
-           & "locale.AUTOMATIC locale.ENGLISH locale.GERMAN "
+           & "locale.AUTOMATIC locale.ENGLISH locale.GERMAN locale.DANISH locale.SWEDISH locale.NORWEGIAN "
+           & "locale.FINNISH locale.DUTCH locale.FRENCH locale.SPANISH locale.ITALIAN locale.PORTUGUESE "
+           & "locale.ARABIC locale.PERSIAN locale.HEBREW locale.URDU locale.YIDDISH "
            & "menu.OPEN_BOOK menu.RECENT_BOOKS menu.CLOSE_TAB menu.NEXT_TAB menu.EXPORT_JSON menu.EXPORT_MD "
            & "menu.COPY_TEXT menu.FIND menu.PREVIOUS_HIT menu.NEXT_HIT menu.BOOKMARK menu.HIGHLIGHT menu.ADD_NOTE "
            & "menu.ANNOTATIONS menu.CONTENTS menu.INFORMATION menu.PREVIOUS_CHAPTER menu.NEXT_CHAPTER menu.BACK "
@@ -83,7 +103,7 @@ package body Books.Localization is
                  and then Index (Data, Prefix, Ada.Strings.Backward) = At_Key;
             end Defined;
          begin
-            return Defined ("en") and then Defined ("de") and then Text (Key) /= Key;
+            return (for all L in English .. Language'Last => Defined (Tag (L))) and then Text (Key) /= Key;
          end Present;
       begin
          if not Guikit.Utf8.Is_Valid (Data) then

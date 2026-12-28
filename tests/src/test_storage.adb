@@ -167,6 +167,36 @@ begin
       Assert (Books.Localization.Text ("tool.OPEN_FILE") /= "Open", "German locale override");
       Books.Localization.Select_Language (Books.Localization.English);
       Assert (Books.Localization.Text ("tool.OPEN_FILE") = "Open", "English locale override");
+      --  Every language Files speaks, each in its own words, its plurals
+      --  in the forms CLDR gives it.
+      Assert (Books.Localization.Complete, "every language has every text");
+      for L in Books.Localization.Danish .. Books.Localization.Language'Last loop
+         Books.Localization.Select_Language (L);
+         Assert (Books.Localization.Locale_Code = Books.Localization.Tag (L)
+                 and then Books.Localization.Text ("menu.QUIT") /= "Quit    Ctrl+Q"
+                 and then Books.Localization.Text ("menu.QUIT") /= "menu.QUIT", "translated: " & L'Image);
+      end loop;
+      declare
+         function Streak (L : Books.Localization.Language; Count : String) return String is
+         begin
+            Books.Localization.Select_Language (L);
+            return Books.Localization.Text ("stats.streak", "count", Count);
+         end Streak;
+         use Books.Localization;
+      begin
+         Assert (Streak (Arabic, "0") /= Streak (Arabic, "1") and then Streak (Arabic, "1") /= Streak (Arabic, "2")
+                 and then Streak (Arabic, "3") /= Streak (Arabic, "2")
+                 and then Streak (Arabic, "11") /= Streak (Arabic, "3")
+                 and then Streak (Arabic, "100") /= Streak (Arabic, "11"), "Arabic's six plural forms");
+         Assert (Streak (Hebrew, "1") /= Streak (Hebrew, "2") and then Streak (Hebrew, "2") /= Streak (Hebrew, "5")
+                 and then Ada.Strings.Fixed.Index (Streak (Hebrew, "5"), "5") > 0, "Hebrew's dual");
+         Assert (Streak (French, "1") = "1 jour d'affil" & Character'Val (16#C3#) & Character'Val (16#A9#) & "e"
+                 and then Streak (French, "0")
+                   = "0 jour d'affil" & Character'Val (16#C3#) & Character'Val (16#A9#) & "e",
+                 "French counts 0 as one");
+         Assert (Streak (Finnish, "1") /= Streak (Finnish, "2"), "Finnish");
+      end;
+      Books.Localization.Select_Language (Books.Localization.English);
       Books.Localization.Select_Language (Books.Localization.Automatic);
       Assert (Write (Root & "/settings.toml", "schema = 2", True), "future settings");
       Assert (not Books.Settings.Load (Store, C) and then not Books.Settings.Save (Store, C)
