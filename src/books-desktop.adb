@@ -1166,7 +1166,7 @@ package body Books.Desktop is
                Settings.Go_Page => K.G, Settings.Back => K.Left, Settings.Forward => K.Right,
                Settings.Enlarge => K.Equal,
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
-               Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.D, Settings.Typeset => K.Y,
+               Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.F7, Settings.Typeset => K.Y,
                Settings.View_Picture => K.Z, Settings.Look_Up => K.K, Settings.Read_Aloud => K.R,
                Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
@@ -1781,7 +1781,7 @@ package body Books.Desktop is
          elsif E.Primary and then Key = K.Tab and then V.Count > 0 then
             V.Current := (V.Current - 1 + (if E.Shift then -1 else 1)) mod V.Count + 1;
             V.Panel := False;
-         elsif Key = K.D then
+         elsif Key = K.F7 then
             V.Preferences.Look :=
               (if Settings."=" (V.Preferences.Look, Settings.Appearance'Last) then Settings.Appearance'First
                else Settings.Appearance'Succ (V.Preferences.Look));
@@ -1856,7 +1856,7 @@ package body Books.Desktop is
                      elsif Tool_At (V, BX, BY, Button) then
                         declare
                            Keys : constant array (Tool) of K.Key :=
-                             [K.O, K.T, K.Page_Up, K.Page_Down, K.F, K.B, K.M, K.F6, K.D, K.F11, K.F1];
+                             [K.O, K.T, K.Page_Up, K.Page_Down, K.F, K.B, K.M, K.F6, K.F7, K.F11, K.F1];
                         begin
                            if Tool_Enabled (V, S, Button) then
                               Dispatch ((Key => Keys (Button), Primary => Button in Open_File | Find_Text,
@@ -2675,7 +2675,7 @@ package body Books.Desktop is
          Drain;
          Press (K.P);
          Drain;
-         Press (K.D);
+         Press (K.F7);
          Press (K.B, Shift => True);
          Press (K.Home);
          Press (K.Right);
