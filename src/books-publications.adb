@@ -416,6 +416,24 @@ package body Books.Publications is
               and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "rendition:viewport"
             then
                Parse_Viewport (To_String (E.Content), P.Viewport_Width, P.Viewport_Height);
+            elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
+              and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "media:active-class"
+            then
+               --  One class name; the first word of anything longer.
+               declare
+                  Value : constant String := To_String (E.Content);
+                  First : Positive := Value'First;
+                  Last : Natural;
+               begin
+                  while First <= Value'Last and then Value (First) in ' ' | ASCII.HT | ASCII.LF | ASCII.CR loop
+                     First := First + 1;
+                  end loop;
+                  Last := First - 1;
+                  while Last < Value'Last and then Value (Last + 1) not in ' ' | ASCII.HT | ASCII.LF | ASCII.CR loop
+                     Last := Last + 1;
+                  end loop;
+                  P.Active_Class := To_Unbounded_String (Value (First .. Last));
+               end;
             elsif E.Parent = Manifest and then E.URI = OPF and then E.Name = "item" then
                Add_Item (E);
             end if;

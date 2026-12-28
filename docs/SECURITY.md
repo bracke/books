@@ -35,7 +35,7 @@ for instance, the partial copy is removed and the book read from its file as abo
 |---|---|
 | File | 2 GiB minus one byte, the upstream Natural offset limit |
 | Index | 50,000 entries, 16 MiB central directory, 4,096 bytes per raw or Unicode path; 16 MiB of decoded index kept per book, each entry charged 512 bytes plus its name twice and its format metadata, with comments and display fields dropped; 40 MiB for the entry list Archive builds before Books trims it, by Archive's Zip.Resident_Bytes |
-| Output | 64 MiB per member, 4 GiB declared aggregate, 512 MiB cumulative reads per open, each member counted once when read whole and every failed read counted again |
+| Output | 64 MiB per member, 4 GiB declared aggregate, 512 MiB cumulative reads per open, each member counted once when read whole and every failed read counted again; a member stored without compression is not counted, as it cannot expand; narration audio at most 512 MiB a file |
 | XML and XHTML | 512 KiB per document to bound GNAT UTF conversion scratch space, 20,000 elements, depth 256 |
 | XML names | 256 bytes per name, 64 attributes including bindings per element, 512 bytes per binding URI, one million namespace comparisons |
 | Fallback | Maximum 32 manifest items in a chain |

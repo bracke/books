@@ -144,7 +144,8 @@ begin
         & "<metadata xmlns:dc='http://purl.org/dc/elements/1.1/'><dc:title>Narrated</dc:title>"
         & "<dc:identifier id='id'>urn:example:narrated</dc:identifier><dc:language>en</dc:language>"
         & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta>"
-        & "<meta property='media:duration'>0:01:00</meta></metadata><manifest>"
+        & "<meta property='media:duration'>0:01:00</meta>"
+        & "<meta property='media:active-class'> -epub-media-overlay-active  extra</meta></metadata><manifest>"
         & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
         & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml' media-overlay='s'/>"
         & "<item id='t' href='two.xhtml' media-type='application/xhtml+xml' media-overlay='w'/>"
@@ -154,7 +155,11 @@ begin
         & "<item id='a' href='audio/one.wav' media-type='audio/wav'/>"
         & "</manifest><spine><itemref idref='c'/><itemref idref='t'/><itemref idref='h'/></spine></package>";
       Chapter : Unbounded_String := To_Unbounded_String
-        ("<html xmlns='http://www.w3.org/1999/xhtml'><body>");
+        ("<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+         & ".-epub-media-overlay-active { background-color: #ffff00; color: #000080 }"
+         & " p.-epub-media-overlay-active { color: #800000 }"
+         & " .other .-epub-media-overlay-active { color: #008000 } .-epub-media-overlay-active:first-child"
+         & " { background-color: #00ff00 }</style></head><body>");
       Smil : Unbounded_String := To_Unbounded_String (NS);
       Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
       Font : Textrender.Renderer;
@@ -183,6 +188,45 @@ begin
       Assert (Narration_Path (S) = "smil/one.smil", "its chapter's narration: " & Narration_Path (S));
       Assert (S.Pub.Manifest (To_Unbounded_String ("c")).Overlay = "s", "the manifest's media-overlay");
       Assert (Narrate_From (S, 0) = 0, "nothing narrated before it is loaded");
+      --  The book's active class: its own colours for the element narrated,
+      --  from the rules of that class alone, the more specific one winning.
+      Assert (S.Pub.Active_Class = "-epub-media-overlay-active", "the active class: " & To_String (S.Pub.Active_Class));
+      Assert (S.Doc.Active_Ink = "#800000" and then S.Doc.Active_Paper = "#ffff00",
+              "its colours: " & To_String (S.Doc.Active_Ink) & " " & To_String (S.Doc.Active_Paper));
+      --  Its audio, read in the background as the window reads it.
+      declare
+         use type Sound_Access;
+         Worker : Session;
+      begin
+         Assert (Ask_Sound (S, "audio/one.wav") and then S.Pending = Load_Sound, "the audio asked for");
+         Assert (not Ask_Sound (S, "audio/one.wav"), "not twice while it is pending");
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (S.Pending = Idle and then S.Sound_Status = OK and then S.Sound_Path = "audio/one.wav"
+                 and then S.Sound.Bytes /= null and then S.Sound.Bytes'Length = Silence (3)'Length
+                 and then Worker.Sound.Bytes = null, "its bytes, handed over");
+         for I in S.Sound.Bytes'Range loop
+            if Character'Val (S.Sound.Bytes (I)) /= Silence (3) (Positive (I)) then
+               Assert (False, "the bytes are the file's");
+               exit;
+            end if;
+         end loop;
+         Assert (Ask_Sound (S, "audio/gone.mp3"), "a file the book lacks");
+         Start_Work (S, Worker);
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (S.Sound_Status = Missing and then S.Sound.Bytes = null and then S.Sound_Path = "audio/gone.mp3",
+                 "is missing: " & S.Sound_Status'Image);
+         --  Stopped before it is collected: nothing taken.
+         Assert (Ask_Sound (S, "audio/one.wav"), "asked again");
+         Start_Work (S, Worker);
+         Worker.Stop.Cancel;
+         Process (Worker, Font);
+         Collect (S, Worker);
+         Assert (S.Sound_Path = "audio/gone.mp3", "a stopped read is not taken");
+         S.Pending := Idle;
+      end;
       Load_Narration (S, Stop, Status);
       Assert (Status = OK and then Natural (S.Narration.Length) = 41,
               "41 clips, the one whose audio the book lacks left out:" & S.Narration.Length'Image);

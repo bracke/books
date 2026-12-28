@@ -90,6 +90,8 @@ begin
    V.Preferences.Turns := Books.Settings.Instant_Turn;
    Assert (Typeset_Value (V, S, Turn_Row) = "At once", "the panel row at once");
    V.Preferences.Turns := Books.Settings.System_Turn;
+   Assert (Typeset_Value (V, S, Narration_Speed_Row) = "100 %" and then Typeset_Value (V, S, Narration_Volume_Row)
+           = "100 %", "the narration rows");
    declare
       First : constant Shot := Take;
       Second, Covered, Uncovered, Mirrored : Shot;

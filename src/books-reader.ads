@@ -1,4 +1,6 @@
 with Ada.Containers.Vectors;
+with Ada.Finalization;
+with Ada.Streams;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
 with Books.Containers;
@@ -51,7 +53,15 @@ package Books.Reader is
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
    --  Look_Around lays out the chapter at Destination as a neighbouring Part.
    type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note,
-                      Look_Picture, Count_Words);
+                      Look_Picture, Count_Words, Load_Sound);
+   --  The bytes of an audio file of the book's narration, on the heap: Take
+   --  hands them on without a copy.
+   type Sound_Access is access Ada.Streams.Stream_Element_Array;
+   type Sound_Data is new Ada.Finalization.Limited_Controlled with record
+      Bytes : Sound_Access;
+   end record;
+   overriding procedure Finalize (Item : in out Sound_Data);
+   procedure Take (From, Into : in out Sound_Data);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -152,6 +162,12 @@ package Books.Reader is
       Narration : Overlays.Clips.Vector;
       Narration_In : Types.Occurrence_ID := 1;
       Narrated : Natural := 0;
+      --  The audio file Load_Sound reads (Sound_Wanted), and the one it read
+      --  last: Sound_Path's bytes in Sound (empty once taken), or why it
+      --  could not in Sound_Status.
+      Sound_Wanted, Sound_Path : Ada.Strings.Unbounded.Unbounded_String;
+      Sound : Sound_Data;
+      Sound_Status : Errors.Code := Errors.OK;
       Selection_Start, Selection_End : Natural := 0;
       --  The reading caret, a byte offset in Caret_Chapter's visible text,
       --  which a screen reader moves and reads back; meant only while that
@@ -221,6 +237,11 @@ package Books.Reader is
    --  holds it, else the first one after it, else the last; 0 where the
    --  chapter has no narration loaded.
    function Narrate_From (S : in out Session; From : Natural) return Natural;
+   --  Read the narration's audio file Path in the background: set Load_Sound
+   --  pending and return True; the caller runs it as any operation, and
+   --  Sound_Path is Path once it is collected. False, and nothing pending,
+   --  while another operation is pending or a chapter loads.
+   function Ask_Sound (S : in out Session; Path : String) return Boolean;
    --  Whether the reader has moved away from the sentence spoken, turning
    --  to a page or a chapter that does not hold it.
    function Moved_Away (S : Session) return Boolean;

@@ -1,4 +1,5 @@
 with Ada.Calendar.Formatting;
+with Ada.Unchecked_Deallocation;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Books.CFI;
@@ -820,6 +821,31 @@ package body Books.Reader is
       S.Pending := Look_Note;
       return True;
    end Ask_Note;
+
+   overriding procedure Finalize (Item : in out Sound_Data) is
+      procedure Free is new Ada.Unchecked_Deallocation (Ada.Streams.Stream_Element_Array, Sound_Access);
+   begin
+      Free (Item.Bytes);
+   end Finalize;
+
+   procedure Take (From, Into : in out Sound_Data) is
+   begin
+      if From.Bytes /= Into.Bytes then
+         Into.Finalize;
+         Into.Bytes := From.Bytes;
+         From.Bytes := null;
+      end if;
+   end Take;
+
+   function Ask_Sound (S : in out Session; Path : String) return Boolean is
+   begin
+      if S.Loading or else S.Pending /= Idle then
+         return False;
+      end if;
+      S.Sound_Wanted := To_Unbounded_String (Path);
+      S.Pending := Load_Sound;
+      return True;
+   end Ask_Sound;
 
    function Picture_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural is
       G : constant Natural :=
@@ -1937,6 +1963,8 @@ package body Books.Reader is
       Candidate.Match_End := S.Match_End;
       Candidate.Notes_Wanted := S.Notes_Wanted;
       Candidate.Large_Wanted := S.Large_Wanted;
+      Candidate.Sound_Wanted := S.Sound_Wanted;
+      Candidate.Sound.Finalize;
       Candidate.Word_Counts := S.Word_Counts;
       Candidate.Words_Generation := S.Words_Generation;
       Containers.Move (S.Book, Candidate.Book);
@@ -1961,6 +1989,37 @@ package body Books.Reader is
          when Count_Pages => Measure_Book (Candidate, Font);
          when Look_Note => Load_Notes (Candidate, Candidate.Notes_Wanted);
          when Count_Words => Count_Book (Candidate);
+         when Load_Sound =>
+            --  Read here, not on the window's task: the file can be large.
+            declare
+               Data : constant Containers.Resource :=
+                 Containers.Read (Candidate.Book, To_String (Candidate.Sound_Wanted), Candidate.Stop,
+                                  Limits.Max_Sound);
+            begin
+               Candidate.Sound.Finalize;
+               Candidate.Sound_Status := Data.Status;
+               if Data.Status = OK then
+                  declare
+                     Size : constant Natural := Length (Data.Data);
+                     From : Natural := 1;
+                  begin
+                     Candidate.Sound.Bytes := new Ada.Streams.Stream_Element_Array
+                       (1 .. Ada.Streams.Stream_Element_Offset (Size));
+                     while From <= Size loop
+                        declare
+                           Last : constant Natural := Natural'Min (Size, From + 65_535);
+                           Part : constant String := Slice (Data.Data, From, Last);
+                        begin
+                           for I in Part'Range loop
+                              Candidate.Sound.Bytes (Ada.Streams.Stream_Element_Offset (From + I - Part'First)) :=
+                                Ada.Streams.Stream_Element (Character'Pos (Part (I)));
+                           end loop;
+                           From := Last + 1;
+                        end;
+                     end loop;
+                  end;
+               end if;
+            end;
          when Look_Picture =>
             declare
                Code : Errors.Code;
@@ -2013,6 +2072,11 @@ package body Books.Reader is
             S.Large := Candidate.Large;
          end if;
          Candidate.Large := (others => <>);
+         return;
+      elsif Candidate.Pending = Load_Sound then
+         S.Sound_Path := Candidate.Sound_Wanted;
+         S.Sound_Status := Candidate.Sound_Status;
+         Take (Candidate.Sound, S.Sound);
          return;
       elsif Candidate.Pending = Look_Note then
          --  Notes that cannot be built are not shown; the link is followed.

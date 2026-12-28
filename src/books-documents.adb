@@ -1850,7 +1850,7 @@ package body Books.Documents is
          Generated : Styles.Pseudo_Boxes.Vector;
       begin
          CSS.Compute (Book, Result.Path, Result.Tree, Styled, Stop, Sheet, Faces, Result.Unsupported, Status,
-                      Generated);
+                      Generated, To_String (P.Active_Class), Result.Active_Ink, Result.Active_Paper);
          if Status /= OK then
             Result := (others => <>);
             return;

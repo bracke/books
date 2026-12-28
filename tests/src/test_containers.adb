@@ -59,6 +59,16 @@ begin
          Assert (Read (Book, "one.xhtml", Stop).Status = Integrity_Error, "fails again");
       end loop;
       Assert (Work_Done (Book) = Before + 3 * Chapter_Size, "each failure counted:" & Work_Done (Book)'Image);
+      --  A member stored without compression cannot expand: it is not counted.
+      for Stored in Boolean loop
+         Fixtures.Write ("obj/stored.epub", Fixtures.Build
+           (Binary_Name => "audio/a.wav", Binary => [1 .. 5_000 => 'x'], Store_Binary => Stored));
+         Books.Containers.Open (Book, "obj/stored.epub", Stop, Status);
+         Before := Work_Done (Book);
+         Assert (Status = OK and then Read (Book, "audio/a.wav", Stop).Status = OK, "the member reads");
+         Assert (Work_Done (Book) = Before + (if Stored then 0 else 5_000),
+                 "stored " & Stored'Image & ":" & Work_Done (Book)'Image);
+      end loop;
    end;
    declare
       package Zip renames Archive.Archives.Readers.Zip;

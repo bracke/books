@@ -35,7 +35,8 @@ package body Fixtures is
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
       Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
-      Extra : String := ""; Binary_Name : String := ""; Binary : String := "") return String is
+      Extra : String := ""; Binary_Name : String := ""; Binary : String := "";
+      Store_Binary : Boolean := False) return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
       procedure Add (Entry_Name, Text : String; Deflate : Boolean := False; Outside : Boolean := False) is
@@ -122,7 +123,7 @@ package body Fixtures is
          end loop;
       end;
       if Binary_Name /= "" then
-         Add (Binary_Name, Binary, True);
+         Add (Binary_Name, Binary, not Store_Binary);
       end if;
       if Kind = Duplicate then
          Add ("one.xhtml", "duplicate");

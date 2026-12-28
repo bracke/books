@@ -90,8 +90,25 @@ begin
       C.Turns := Books.Settings.Instant_Turn;
       Assert (C.Reading_Speed = Books.Pace.Default_Speed, "the reading speed starts at the default");
       C.Reading_Speed := 333;
+      Assert (C.Narration_Speed = 100 and then C.Narration_Volume = 100, "narration at its own speed and volume");
+      C.Narration_Speed := 150;
+      C.Narration_Volume := 40;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
       Assert (D.Reading_Speed = 333, "the reading speed learned is kept");
+      Assert (D.Narration_Speed = 150 and then D.Narration_Volume = 40, "the narration's speed and volume are kept");
+      declare
+         Saved : constant String := To_String (Read (Root & "/settings.toml"));
+         At_Speed : constant Natural := Ada.Strings.Fixed.Index (Saved, "narration_speed = 150");
+         At_Volume : constant Natural := Ada.Strings.Fixed.Index (Saved, "narration_volume = 40");
+         E : Books.Settings.Config;
+      begin
+         Assert (At_Speed > 0 and then At_Volume > 0 and then Write (Root & "/settings.toml",
+                 Ada.Strings.Fixed.Replace_Slice
+                   (Ada.Strings.Fixed.Replace_Slice (Saved, At_Volume, At_Volume + 20, "narration_volume = 999"),
+                    At_Speed, At_Speed + 20, "narration_speed = 3"), True)
+                 and then Books.Settings.Load (Store, E) and then E.Narration_Speed = 50
+                 and then E.Narration_Volume = 100, "values outside their ranges are brought within them");
+      end;
       --  A speed written outside those learned is brought within them.
       declare
          Saved : constant String := To_String (Read (Root & "/settings.toml"));

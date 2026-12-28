@@ -239,7 +239,7 @@ package body Books.Containers is
    is
       Buffer : Unbounded_String;
       Expected : Size;
-      Again : Boolean;
+      Again, Plain : Boolean;
       Status : Code := OK;
       Result : Zip.Stream_Result;
       procedure Collect (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
@@ -268,7 +268,12 @@ package body Books.Containers is
       begin
          Expected := Size (Item.Uncompressed.Value);
          Again := Book.Read_Whole.Contains (Name);
-         if Expected > Maximum or else (not Again and then not Fits (Book.Work, Expected, Max_Work)) then
+         --  A member stored without compression cannot expand: its bytes
+         --  are the file's own, so it is not counted against Max_Work.
+         Plain := Item.Method = Entries.Zip_Stored;
+         if Expected > Maximum
+           or else (not Again and then not Plain and then not Fits (Book.Work, Expected, Max_Work))
+         then
             return (Status => Too_Large);
          end if;
          Status := Check (Book, Stop);
@@ -278,7 +283,7 @@ package body Books.Containers is
          if Again then
             --  Read whole before: if it fails now, it counts again.
             Book.Read_Whole.Exclude (Name);
-         else
+         elsif not Plain then
             Book.Work := Book.Work + Expected;
          end if;
          Result := Zip.Stream_Payload_Source (Book.File, Item, Collect'Access);

@@ -28,7 +28,8 @@ package Fixtures is
      (Kind : Variant := Basic; Package_XML : String := OPF; Navigation_XML : String := Nav;
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
       Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
-      Extra : String := ""; Binary_Name : String := ""; Binary : String := "") return String;
+      Extra : String := ""; Binary_Name : String := ""; Binary : String := "";
+      Store_Binary : Boolean := False) return String;
    --  Container_XML, when given, replaces META-INF/container.xml (which lists
    --  book.opf); Second_Package, when given, is written as two.opf. Extra
    --  holds more files, each its name and content after Separator, so none

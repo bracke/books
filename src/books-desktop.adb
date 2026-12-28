@@ -223,6 +223,8 @@ package body Books.Desktop is
       Narrating : Boolean := False;
       Narrator : Audiolib.Playback.Player;
       Narrator_File : Unbounded_String;
+      --  The clip whose audio file is being read in the background, 0 for none.
+      Waiting_Clip : Natural := 0;
       --  Narration is read on the window's task and never cancelled.
       Never : Jobs.Cancellation;
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
@@ -434,7 +436,7 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if Finished.Pending in Reader.Look_Picture | Reader.Count_Words then
+                        if Finished.Pending in Reader.Look_Picture | Reader.Count_Words | Reader.Load_Sound then
                            --  The picture in the viewer, sharper, or the book's
                            --  words counted; nothing else moves.
                            if Win /= null then
@@ -559,6 +561,7 @@ package body Books.Desktop is
          Narrator.Stop;
          Narrator_File := Null_Unbounded_String;
          Narrating := False;
+         Waiting_Clip := 0;
          if Aloud then
             Hostkit.Speech.Stop;
             if Aloud_Tab /= null then
@@ -579,50 +582,45 @@ package body Books.Desktop is
          end if;
       end Say_Spoken;
 
+      --  The narration's speed and volume as chosen.
+      procedure Narrator_Sound is
+      begin
+         Narrator.Set_Speed (Long_Float (V.Preferences.Narration_Speed) / 100.0);
+         Narrator.Set_Volume (Long_Float (V.Preferences.Narration_Volume) / 100.0);
+      end Narrator_Sound;
+
       --  Play clip Index of the narration of S's chapter: its audio file
       --  read from the book into the player where another (or none) is in
       --  it, and the sound moved to where the clip starts.
       procedure Play_Clip (S : Tab; Index : Positive) is
          use type Audiolib.Status_Code;
          use type Audiolib.Playback.Player_State;
+         use type Reader.Sound_Access;
          Clip : constant Overlays.Clip := S.Narration (Index);
          Status : Audiolib.Status_Code := Audiolib.Ok;
       begin
+         Waiting_Clip := 0;
          if Narrator_File /= Clip.Audio or else Narrator.State in Audiolib.Playback.Idle | Audiolib.Playback.Failed
          then
-            declare
-               Data : constant Containers.Resource := Containers.Read (S.Book, To_String (Clip.Audio), Never);
-            begin
-               if Data.Status /= OK then
-                  Stop_Aloud;
-                  S.Notice := Data.Status;
-                  return;
+            if S.Sound_Path /= Clip.Audio or else (S.Sound_Status = OK and then S.Sound.Bytes = null) then
+               --  Read in the background; Follow_Narration plays it once read.
+               Narrator.Stop;
+               Narrator_File := Null_Unbounded_String;
+               Waiting_Clip := Index;
+               Yield_Count;
+               if S = Active and then Reader.Ask_Sound (S.all, To_String (Clip.Audio)) then
+                  Pump;
                end if;
-               --  The bytes on the heap, a part at a time: a file of tens
-               --  of megabytes fits on no stack.
-               declare
-                  type Bytes_Access is access Audiolib.Byte_Array;
-                  procedure Free is new Ada.Unchecked_Deallocation (Audiolib.Byte_Array, Bytes_Access);
-                  Size : constant Natural := Length (Data.Data);
-                  Bytes : Bytes_Access := new Audiolib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Size));
-                  From : Natural := 1;
-               begin
-                  while From <= Size loop
-                     declare
-                        Last : constant Natural := Natural'Min (Size, From + 65_535);
-                        Part : constant String := Slice (Data.Data, From, Last);
-                     begin
-                        for I in Part'Range loop
-                           Bytes (Ada.Streams.Stream_Element_Offset (From + I - Part'First)) :=
-                             Ada.Streams.Stream_Element (Character'Pos (Part (I)));
-                        end loop;
-                        From := Last + 1;
-                     end;
-                  end loop;
-                  Narrator.Play_Memory (Bytes.all, Status, "Books");
-                  Free (Bytes);
-               end;
-            end;
+               return;
+            elsif S.Sound_Status /= OK then
+               Stop_Aloud;
+               S.Notice := S.Sound_Status;
+               S.Sound_Path := Null_Unbounded_String;
+               return;
+            end if;
+            Narrator_Sound;
+            Narrator.Play_Memory (S.Sound.Bytes.all, Status, "Books");
+            S.Sound.Finalize;
             if Status /= Audiolib.Ok then
                Stop_Aloud;
                S.Notice := No_Sound;
@@ -693,7 +691,16 @@ package body Books.Desktop is
          use type Audiolib.Playback.Player_State;
          I : constant Natural := S.Narrated;
       begin
-         if Narrator.State = Audiolib.Playback.Failed then
+         if Waiting_Clip > 0 then
+            --  Its audio file read (or not): play it, or ask again where
+            --  another operation came first.
+            if Waiting_Clip <= S.Narration.Last_Index then
+               Play_Clip (S, Waiting_Clip);
+            else
+               Stop_Aloud;
+            end if;
+            return;
+         elsif Narrator.State = Audiolib.Playback.Failed then
             Stop_Aloud;
             S.Notice := No_Sound;
             return;
@@ -1338,7 +1345,13 @@ package body Books.Desktop is
                   elsif not Forward and then Settings."/=" (P.Turns, Settings.Page_Turn'First) then
                      P.Turns := Settings.Page_Turn'Pred (P.Turns);
                   end if;
+               when Narration_Speed_Row =>
+                  --  In tenths of the recording's speed, heard at once.
+                  P.Narration_Speed := Integer'Max (50, Integer'Min (200, P.Narration_Speed + 10 * Step));
+               when Narration_Volume_Row =>
+                  P.Narration_Volume := Integer'Max (0, Integer'Min (100, P.Narration_Volume + 10 * Step));
             end case;
+            Narrator_Sound;
          end Adjust;
          procedure Prompt (Kind : Mode) is
          begin

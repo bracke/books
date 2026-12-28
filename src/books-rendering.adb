@@ -3,6 +3,7 @@ with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Math;
 with Books.Media;
+with Books.Types;
 with Books.Pace;
 with Books.Storage;
 with Books.Styles;
@@ -112,7 +113,9 @@ package body Books.Rendering is
             when Alignment_Row => Text ("typeset." & P.Align'Image),
             when Hyphenation_Row => Text ("typeset." & P.Hyphenate'Image),
             when Look_Row => Text ("typeset." & P.Look'Image),
-            when Turn_Row => Text ("typeset." & P.Turns'Image));
+            when Turn_Row => Text ("typeset." & P.Turns'Image),
+            when Narration_Speed_Row => Image (P.Narration_Speed) & " %",
+            when Narration_Volume_Row => Image (P.Narration_Volume) & " %");
    end Typeset_Value;
 
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
@@ -1195,8 +1198,15 @@ package body Books.Rendering is
                         X : constant Float := Float (L) + Row.X + G.X;
                         Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                         Link : constant Natural := Doc.Info (G.Node).Link_Node;
-                        Color : constant Render_Color := Colors.Resolve
-                          (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color));
+                        --  The book's narration reads it: its media:active-class colours.
+                        Narrated : constant Boolean :=
+                          Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit)
+                          and then Books.Types."=" (S.Narration_In, Doc.Occurrence) and then not S.Narration.Is_Empty;
+                        Color : constant Render_Color :=
+                          (if Narrated and then Length (Doc.Active_Ink) > 0
+                           then Colors.Resolve (Doc.Active_Ink, V.Theme, Text_Color)
+                           else Colors.Resolve
+                             (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color)));
                      begin
                         if G.Codepoint = Books.Math.Picture and then Doc.Pictures.Contains (G.Node) then
                            --  A picture in a formula (mglyph), its bottom at the piece's rise.
@@ -1248,9 +1258,19 @@ package body Books.Rendering is
                               end if;
                            end loop;
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
-                             or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start)
-                             or else Reader.Speaking_Over (S.all, G.First, G.Limit))
+                             or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                            then
+                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                                   Selection_Color);
+                           elsif Narrated and then (Length (Doc.Active_Ink) > 0 or else Length (Doc.Active_Paper) > 0)
+                           then
+                              --  The book's own look for it, where its class gives one.
+                              if Length (Doc.Active_Paper) > 0 then
+                                 Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance),
+                                       Integer (Row.Height), Colors.Resolve (Doc.Active_Paper, V.Theme, Selection_Color,
+                                                                              True));
+                              end if;
+                           elsif Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit) then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);
                            end if;

@@ -91,6 +91,15 @@ package body Books.Settings is
       if D.Find ("page_turns") /= No_Node then
          Value.Turns := Page_Turn'Value (D.As_String (D.Find ("page_turns")));
       end if;
+      --  Kept within their ranges, whatever was written.
+      if D.Find ("narration_speed") /= No_Node then
+         Value.Narration_Speed := Positive
+           (Long_Long_Integer'Max (50, Long_Long_Integer'Min (200, D.As_Integer (D.Find ("narration_speed")))));
+      end if;
+      if D.Find ("narration_volume") /= No_Node then
+         Value.Narration_Volume := Natural
+           (Long_Long_Integer'Max (0, Long_Long_Integer'Min (100, D.As_Integer (D.Find ("narration_volume")))));
+      end if;
       if D.Find ("hyphenation") /= No_Node then
          Value.Hyphenate := Books.Styles.Hyphenation_Choice'Value (D.As_String (D.Find ("hyphenation")));
       end if;
@@ -197,6 +206,8 @@ package body Books.Settings is
       D.Set (Root, "alignment", D.New_String (Value.Align'Image));
       D.Set (Root, "hyphenation", D.New_String (Value.Hyphenate'Image));
       D.Set (Root, "page_turns", D.New_String (Value.Turns'Image));
+      D.Set (Root, "narration_speed", D.New_Integer (Long_Long_Integer (Value.Narration_Speed)));
+      D.Set (Root, "narration_volume", D.New_Integer (Long_Long_Integer (Value.Narration_Volume)));
       D.Set (Root, "reading_speed", D.New_Integer (Long_Long_Integer (Value.Reading_Speed)));
       D.Set (Root, "locale", D.New_String (Value.Locale'Image));
       for Item of Value.Bindings loop

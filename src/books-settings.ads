@@ -46,6 +46,10 @@ package Books.Settings is
       Align : Books.Styles.Text_Alignment := Books.Styles.Book_Alignment;
       Hyphenate : Books.Styles.Hyphenation_Choice := Books.Styles.Book_Hyphenation;
       Turns : Page_Turn := System_Turn;
+      --  A narrated book's narration: its speed (50 to 200 % of the
+      --  recording's, at its own pitch) and volume (0 to 100 %).
+      Narration_Speed : Positive range 50 .. 200 := 100;
+      Narration_Volume : Natural range 0 .. 100 := 100;
       --  Words per minute, learned from page turns, for the time left.
       Reading_Speed : Books.Pace.Speed := Books.Pace.Default_Speed;
       Mode : Natural range 0 .. 2 := 0;

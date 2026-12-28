@@ -1311,7 +1311,8 @@ package body Books.CSS is
      (Book : in out Containers.Source; Path : Unbounded_String;
       Tree : XML.Elements.Vector; Options : Preferences; Stop : Jobs.Cancellation;
       Sheet : out Styles.Table.Vector; Fonts : out Embedded.Faces.Vector;
-      Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector)
+      Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector;
+      Active : String; Active_Ink, Active_Paper : out Unbounded_String)
    is
       Data : Blocks.Vector;
       --  What pseudo-elements' default styles derive from.
@@ -3059,6 +3060,8 @@ package body Books.CSS is
       Generated.Clear;
       Fonts.Clear;
       Warnings := 0;
+      Active_Ink := Null_Unbounded_String;
+      Active_Paper := Null_Unbounded_String;
       Status := OK;
       if Options.Publisher then
          for I in 1 .. Tree.Last_Index loop
@@ -3133,6 +3136,48 @@ package body Books.CSS is
          Style_Node (I);
          Close_Afters (I);
       end loop;
+      --  The colours of the narration's active class: the rules whose
+      --  selector is that class alone, or an element name with it.
+      if Active /= "" and then Options.Publisher then
+         declare
+            Ink_Rank, Paper_Rank : Natural := 0;
+            Trial : Computed;
+            function Alone (R : Rule) return Boolean is
+              (R.Part = Whole and then R.Chain.Last_Index = 1
+               and then (declare
+                           Piece : constant Compound_Range := Pieces (R.Chain (1).Index);
+                         begin
+                           (for some J in Piece.First .. Piece.Last =>
+                              Pool (J).Kind = Class_Sel and then To_String (Pool (J).Name) = Active)
+                           and then (for all J in Piece.First .. Piece.Last =>
+                                       (Pool (J).Kind = Class_Sel and then To_String (Pool (J).Name) = Active)
+                                       or else Pool (J).Kind = Element_Sel)));
+         begin
+            for R of Selectors loop
+               if Alone (R) then
+                  for D of Data (R.Block) loop
+                     declare
+                        Rank : constant Positive := 1 + R.Specificity + (if D.Important then 100_000_000 else 0);
+                     begin
+                        if D.Key in Ink | Paper and then Rank >= (if D.Key = Ink then Ink_Rank else Paper_Rank)
+                        then
+                           Apply (Trial, Trial, D.Key, To_String (D.Value), Options);
+                           if D.Key = Ink then
+                              Active_Ink := Trial.Foreground;
+                              Ink_Rank := Rank;
+                           else
+                              Active_Paper := Trial.Background;
+                              Paper_Rank := Rank;
+                           end if;
+                        end if;
+                     exception
+                        when Invalid => null;
+                     end;
+                  end loop;
+               end if;
+            end loop;
+         end;
+      end if;
    exception
       when Cancel => Status := Stopped;
       when Stale => Status := Source_Changed;

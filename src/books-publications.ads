@@ -110,6 +110,9 @@ package Books.Publications is
       --  children (6 after metadata and manifest).
       Spine_Step : Positive := 6;
       UUID : Text;  --  The first urn:uuid identifier, the unique one first: Adobe's key.
+      --  The class media:active-class names, given to the element a book's
+      --  narration is reading (EPUB Media Overlays 3.3 §3.4): empty for none.
+      Active_Class : Text;
       --  The DRM protecting some of its resources (manifest items Locked),
       --  never all of its linear spine: that book is refused.
       DRM : DRM_Scheme := No_DRM;
