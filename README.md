@@ -69,12 +69,12 @@ can do nothing. Rest the pointer on one for its name and key.
 | Publication information | I to open, Esc to close. Drag the sidebar edge or press F9 or Shift+F9 to resize |
 | Follow a link or return | Click the text, then Alt+Left or Alt+Right for history |
 | Web link | Click to review the address, then Ctrl+Enter to open it in the default browser or Esc to cancel |
-| Search | Ctrl+F, type, Enter or Shift+Enter, then F3 or Shift+F3. F4 toggles case and F5 toggles accents while typing |
+| Search | Ctrl+F or a click in the toolbar's search box, type, Enter or Shift+Enter, then F3 or Shift+F3; Ctrl+Enter lists every match. While typing, F4 toggles case, F5 accents, F6 whole words and F7 a regular expression (Regexp's syntax, in UTF-8, accents as written); the box's four chips toggle the same. Every match on the page is painted until Escape |
 | List matches | Ctrl+Enter in Find, then arrows and Enter. Results stop at 100 and indicate truncation |
 | Select and copy | Drag over text; hold the pointer above or below the text, or turn the wheel while holding the button, to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter, Ctrl+C to copy |
 | Extend across chapters | Shift+Page Down or Shift+Page Up for a chapter at a time. Shift+arrows extend by cluster |
 | Bookmarks | B toggles the page bookmark, Shift+B jumps to the next |
-| Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color |
+| Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color. With the notes panel (M) open, Ctrl+F filters it by note, quote or "bookmark" as you type (case and accents aside); Enter keeps the filter, an empty one shows all |
 | Browse annotations | M, arrows, Enter to jump, F2 to edit or Delete to remove |
 | Export | Ctrl+E for JSON or Ctrl+Shift+E for Markdown, enter a path, confirm before replacing |
 | Reset position and marks | Ctrl+Shift+Delete, then Enter to confirm |

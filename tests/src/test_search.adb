@@ -1,4 +1,5 @@
 with Books.Limits;
+with Books.Localization;
 with Books.Budgets;
 with Test_CFI;
 with Books.Locations;
@@ -37,11 +38,11 @@ begin
    Assert (Books.Rendering.Initialize (Font), "font");
    Scan (Sample, UTF (16#C9#) & "COLE", 0, False, Token, Hit, Wrap, Status);
    Assert (Status = OK and then Hit = (0, 7), "composed query, decomposed content");
-   Scan (Sample, "ecole", 0, False, Token, Hit, Wrap, Status, (False, False));
+   Scan (Sample, "ecole", 0, False, Token, Hit, Wrap, Status, (False, False, others => <>));
    Assert (Hit = (0, 7), "ignore accents");
    Scan (Sample, "STRASSE", 0, False, Token, Hit, Wrap, Status);
    Assert (Hit = (8, Sample'Length), "case expansion");
-   Scan (Sample, "STRASSE", 0, False, Token, Hit, Wrap, Status, (True, True));
+   Scan (Sample, "STRASSE", 0, False, Token, Hit, Wrap, Status, (True, True, others => <>));
    Assert (Hit = (0, 0), "match case");
    Scan (Sample, "le" & ASCII.LF & "ST", 0, True, Token, Hit, Wrap, Status);
    Assert (Hit = (0, 0) and then Wrap = (5, 10), "backward wrap over newline");
@@ -51,7 +52,53 @@ begin
    Assert (Status = OK and then Hit = (0, 0), "empty");
    Scan ("sample", [1 .. 4097 => 'a'], 0, False, Token, Hit, Wrap, Status);
    Assert (Status = Too_Large, "query limit");
+   --  Whole words: a match between characters that are no letters or
+   --  digits, the text's ends and Books' own NUL bytes counting so.
+   declare
+      Whole : constant Options := (Whole_Word => True, others => <>);
+      Pattern : constant Options := (Regular => True, others => <>);
+      Found : Natural := 0;
+      procedure Count (Value : Span) is
+         pragma Unreferenced (Value);
+      begin
+         Found := Found + 1;
+      end Count;
+   begin
+      Scan ("cat concat cat", "cat", 1, False, Token, Hit, Wrap, Status, Whole);
+      Assert (Status = OK and then Hit = (11, 14) and then Wrap = (0, 3), "whole words pass over concat");
+      Scan ("concatenate", "cat", 0, False, Token, Hit, Wrap, Status, Whole);
+      Assert (Hit = (0, 0) and then Wrap = (0, 0), "none inside a word");
+      Scan ("x" & ASCII.NUL & "cat" & ASCII.NUL, "cat", 0, False, Token, Hit, Wrap, Status, Whole);
+      Assert (Hit = (2, 5), "NUL parts words");
+      Scan (UTF (16#E9#) & "cat cat" & UTF (16#E9#) & " cat", "cat", 0, False, Token, Hit, Wrap, Status, Whole);
+      Assert (Hit = (12, 15), "a letter outside ASCII goes on with the word");
+      --  Regular expressions, case folded unless asked, in UTF-8.
+      Scan ("Chapter 12, chapter 7", "chapter [0-9]+", 0, False, Token, Hit, Wrap, Status, Pattern);
+      Assert (Status = OK and then Hit = (0, 10), "a pattern " & Status'Image & Hit.First'Image & Hit.Limit'Image);
+      Scan ("Chapter 12, chapter 7", "chapter [0-9]+", 0, False, Token, Hit, Wrap, Status,
+            (Regular => True, Match_Case => True, others => <>));
+      Assert (Hit = (12, 21), "a pattern matching case");
+      Scan ("Chapter 12, chapter 7", "chapter [0-9]+", 15, True, Token, Hit, Wrap, Status, Pattern);
+      Assert (Hit = (0, 10) and then Wrap = (12, 21), "a pattern backwards, and its wrap");
+      Scan ("cat concat cat", "c.t", 0, False, Token, Hit, Wrap, Status,
+            (Regular => True, Whole_Word => True, others => <>), Count'Access);
+      Assert (Found = 2, "a whole-word pattern" & Found'Image);
+      Found := 0;
+      Scan ("ab" & ASCII.LF & "ab" & ASCII.NUL & "b", "b.?", 0, False, Token, Hit, Wrap, Status, Pattern,
+            Count'Access);
+      Assert (Found = 3 and then Hit = (1, 2), "a pattern stops at a line and at NUL" & Found'Image);
+      Scan (UTF (16#E9#) & "t" & UTF (16#E9#), "t.", 0, False, Token, Hit, Wrap, Status, Pattern);
+      Assert (Hit = (2, 5), "a dot takes a whole character");
+      Scan ("sample", "(unclosed", 0, False, Token, Hit, Wrap, Status, Pattern);
+      Assert (Status = Invalid_Pattern and then Hit = (0, 0), "an invalid pattern");
+      Scan ("sample", "", 0, False, Token, Hit, Wrap, Status, Pattern);
+      Assert (Status = OK and then Hit = (0, 0), "an empty pattern");
+      Scan ([1 .. 40_000 => 'a'], "b", 0, False, Token, Hit, Wrap, Status, Pattern);
+      Assert (Status = Too_Large, "a paragraph past the limit");
+   end;
    Token.Cancel;
+   Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status, (Regular => True, others => <>));
+   Assert (Status = Stopped, "a pattern cancelled");
    Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status);
    Assert (Status = Stopped, "cancel");
    --  A chapter DRM locks shows its notice, in the reader's words, which
@@ -77,6 +124,97 @@ begin
       Assert (Books.Reader.Find (S, Font, "Gesperrt") and then S.Doc.Occurrence = 2
               and then S.Match = Ada.Strings.Fixed.Index (To_String (S.Doc.Visible), "Gesperrt?") - 1,
               "search passes over the notice");
+      --  Every match of the query in the chapter shown, found again only
+      --  where the chapter, query or options changed.
+      S.Query := To_Unbounded_String ("e");
+      Books.Reader.Refresh_Hits (S);
+      declare
+         Seen : constant String := To_String (S.Doc.Visible);
+         Count : Natural := 0;
+      begin
+         for C of Seen loop
+            if C in 'e' | 'E' then
+               Count := Count + 1;
+            end if;
+         end loop;
+         Assert (Natural (S.Hits.Length) = Count and then Count > 2, "every match" & S.Hits.Length'Image);
+         Assert (Books.Reader.Hit_Over (S, S.Hits (2).First, S.Hits (2).First + 1)
+                 and then not Books.Reader.Hit_Over (S, 0, 1) and then not Books.Reader.Hit_Over (S, Seen'Length,
+                 Seen'Length + 1), "a match met where it is, only");
+         S.Hits.Clear;
+         Books.Reader.Refresh_Hits (S);
+         Assert (S.Hits.Is_Empty, "not found again for the same chapter, query and options");
+         S.Search_Settings.Whole_Word := True;
+         Books.Reader.Refresh_Hits (S);
+         Assert (S.Hits.Is_Empty, "found again for new options: no whole word e");
+         S.Search_Settings.Whole_Word := False;
+         S.Query := To_Unbounded_String ("Second");
+         Books.Reader.Refresh_Hits (S);
+         Assert (Natural (S.Hits.Length) = 1
+                 and then S.Hits (1).First = Ada.Strings.Fixed.Index (Seen, "Second") - 1, "found again for a query");
+         S.Query := Null_Unbounded_String;
+         Books.Reader.Refresh_Hits (S);
+         Assert (S.Hits.Is_Empty, "none for no query");
+      end;
+      --  The notes panel filtered: by note, by quote, by "bookmark", the
+      --  rows counting only those shown.
+      declare
+         use Books.Rendering;
+         V : View;
+         M : Books.Reader.Annotation;
+         FX, FW, CX, CW : Natural;
+      begin
+         M.Note := To_Unbounded_String ("Remember the " & UTF (16#C9#) & "cole");
+         S.Marks.Append (M);
+         M.Note := Null_Unbounded_String;
+         M.Quote := To_Unbounded_String ("a quoted line");
+         S.Marks.Append (M);
+         M.Quote := Null_Unbounded_String;
+         M.Is_Bookmark := True;
+         S.Marks.Append (M);
+         V.Width := 1200;
+         V.Height := 800;
+         V.Selected := 1;
+         Assert ((for all I in 1 .. 3 => Note_Shown (V, S, I)) and then Note_At_Row (V, S, 3) = 3, "no filter");
+         V.Note_Filter := To_Unbounded_String ("ECOLE");
+         Assert (Note_Shown (V, S, 1) and then not Note_Shown (V, S, 2) and then not Note_Shown (V, S, 3)
+                 and then Note_At_Row (V, S, 1) = 1 and then Note_At_Row (V, S, 2) = 0,
+                 "by note, case and accents aside");
+         V.Note_Filter := To_Unbounded_String ("quoted");
+         Assert (Note_At_Row (V, S, 1) = 2, "by quote");
+         V.Input := Filter_Notes;
+         V.Buffer := To_Unbounded_String (Books.Localization.Text ("bookmark"));
+         Assert (Note_At_Row (V, S, 1) = 3 and then Note_At_Row (V, S, 2) = 0, "the filter being typed");
+         V.Input := Reading;
+         S.Marks.Clear;
+         --  The toolbar's search box, after the toolbar's buttons and before
+         --  the menu, its chips at its right end.
+         V.Note_Filter := Null_Unbounded_String;
+         Search_Field (V, FX, FW);
+         Assert (FW > 0 and then FX > Tool_X (V, Fullscreen) + Tool_Width (V)
+                 and then FX + FW < Tool_X (V, Menu_Button), "the box" & FX'Image & FW'Image);
+         Assert (Search_Field_At (V, FX + 4, 20) and then not Search_Field_At (V, FX - 4, 20)
+                 and then not Search_Field_At (V, FX + 4, 100), "on the box only");
+         Assert (Search_Chip_At (V, FX + 4, 20) = 0, "the box's text is no chip");
+         for Chip in 1 .. 4 loop
+            Search_Chip (V, Chip, CX, CW);
+            Assert (CX >= FX and then CX + CW <= FX + FW and then Search_Chip_At (V, CX + CW / 2, 20) = Chip,
+                    "chip" & Chip'Image);
+         end loop;
+         S.Search_Settings := (Regular => True, others => <>);
+         Assert (not Chip_On (S.Search_Settings, 1) and then Chip_On (S.Search_Settings, 2)
+                 and then not Chip_On (S.Search_Settings, 3) and then Chip_On (S.Search_Settings, 4), "chips on");
+         S.Search_Settings := (others => <>);
+         V.Focus_Mode := True;
+         Assert (not Search_Field_At (V, FX + 4, 20), "none in focus mode");
+         V.Focus_Mode := False;
+         V.Input := Commands;
+         Assert (not Search_Field_At (V, FX + 4, 20), "none under the palette");
+         V.Input := Reading;
+         V.Width := 500;
+         Search_Field (V, FX, FW);
+         Assert (FW = 0 and then not Search_Field_At (V, 300, 20), "none in a narrow window");
+      end;
       declare
          Fresh : Books.Jobs.Cancellation;
          Read : constant Books.Containers.Resource := Books.Containers.Read (S.Book, "one.xhtml", Fresh);

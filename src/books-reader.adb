@@ -1637,6 +1637,55 @@ package body Books.Reader is
       when Full => S.Truncated := True;
    end Gather;
 
+   procedure Refresh_Hits (S : in out Session) is
+      Key : constant String :=
+        (if S.Status /= OK or else S.Loading or else S.Query = "" then ""
+         else S.Doc.Occurrence'Image & S.Search_Settings'Image & ":" & To_String (S.Query));
+      Full : exception;
+      procedure Keep (Value : Search.Span) is
+      begin
+         if S.Hits.Last_Index = Max_Hits then
+            raise Full;
+         end if;
+         S.Hits.Append (Value);
+      end Keep;
+      Hit, Other : Search.Span;
+      Status : Errors.Code;
+      Never : Jobs.Cancellation;
+   begin
+      if Key = To_String (S.For_Hits) then
+         return;
+      end if;
+      S.For_Hits := To_Unbounded_String (Key);
+      S.Hits.Clear;
+      if Key /= "" then
+         Search.Scan (Documents.Searchable (S.Doc), To_String (S.Query), 0, False, Never, Hit, Other, Status,
+                      S.Search_Settings, Keep'Access);
+      end if;
+   exception
+      when Full => null;
+   end Refresh_Hits;
+
+   function Hit_Over (S : Session; First, Limit : Natural) return Boolean is
+      Low : Positive := 1;
+      High : Natural := S.Hits.Last_Index;
+   begin
+      --  The first match ending past First, by halves; it meets the range
+      --  when it begins before Limit.
+      while Low <= High loop
+         declare
+            Middle : constant Positive := (Low + High) / 2;
+         begin
+            if S.Hits (Middle).Limit <= First then
+               Low := Middle + 1;
+            else
+               High := Middle - 1;
+            end if;
+         end;
+      end loop;
+      return Low <= S.Hits.Last_Index and then S.Hits (Low).First < Limit;
+   end Hit_Over;
+
    procedure Go_To_Result (S : in out Session; Font : in out Textrender.Renderer; Index : Positive;
                            Defer : Boolean := False) is
    begin

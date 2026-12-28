@@ -1175,17 +1175,25 @@ begin
       S.Selection_End := Length (S.Doc.Visible);
       V.Display := Continuous;
       V.Scroll := Integer (S.Flow.Rows (2).Y) + 3;
+      --  The toolbar, shown while a search is typed, lights its own buttons
+      --  and search box: what is drawn there is passed over. A selection
+      --  past the clip would show between it and the text area's top.
       Draw (S'Access, V, Font, Batch);
       declare
          Pixel_Top : constant Float := Float (Top (V)) / Float (Batch.Height) * 2.0 - 1.0 - 0.001;
          Selected : Natural := 0;
+         function In_Toolbar (Corner : Guikit.Vulkan.Vertex) return Boolean is
+           ((1.0 - Corner.Y) / 2.0 * Float (Batch.Height) <= Float (Books.Rendering.Px (V, 58)));
       begin
+         Assert (Top (V) > Books.Rendering.Px (V, 58), "the text area below the toolbar");
          for I in 1 .. Batch.Rectangle_Vertex_Count loop
             declare
                Corner : Guikit.Vulkan.Vertex renames Batch.Vertices (I);
                use type Guikit.Draw.Render_Color;
             begin
-               if Corner.Color in Guikit.Draw.Selection_Color | Guikit.Draw.Alternate_Row_Color then
+               if Corner.Color in Guikit.Draw.Selection_Color | Guikit.Draw.Alternate_Row_Color
+                 and then not In_Toolbar (Corner)
+               then
                   Selected := Selected + 1;
                   Assert (-Corner.Y >= Pixel_Top, "rectangles clipped to the text area");
                end if;

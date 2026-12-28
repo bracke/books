@@ -7,6 +7,7 @@ with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
 with Books.Reader;
+with Books.Search;
 with Books.Embedded;
 with Books.Chooser;
 with Books.Documents;
@@ -23,7 +24,7 @@ package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing, Settings_Form);
+                 Confirm_Web, Viewing, Settings_Form, Filter_Notes);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -129,6 +130,9 @@ package Books.Rendering is
       Palette : Guikit.Command_Palette.Palette;
       --  The settings, Guikit's panel as Files has it (Settings_Form).
       Form : Guikit.Settings_Panel.Panel;
+      --  The notes panel shows only notes and highlights holding this text
+      --  (case and accents aside); typed in Filter_Notes, "" for all.
+      Note_Filter : Ada.Strings.Unbounded.Unbounded_String;
       --  Whether the pointer has rested half a second, so the panel's
       --  tooltip shows.
       Rested : Boolean := False;
@@ -252,6 +256,23 @@ package Books.Rendering is
    function Zoom_Size_At (V : View; X : Integer) return Positive;
    --  The book's size, in KB and, once counted, in pages.
    function Size_Text (S : Reader.Session) return String;
+   --  The search box at the toolbar's right end, before the menu button,
+   --  as Files' filter field: its place, or W = 0 where the window is too
+   --  narrow; its four option chips (1 case, 2 accents, 3 whole words,
+   --  4 a regular expression) at its right end.
+   procedure Search_Field (V : View; X, W : out Natural);
+   procedure Search_Chip (V : View; Chip : Positive; X, W : out Natural);
+   --  Whether (X, Y) is on the box, and on which chip (0 for none).
+   function Search_Field_At (V : View; X, Y : Integer) return Boolean;
+   function Search_Chip_At (V : View; X, Y : Integer) return Natural;
+   --  Chip's option, and whether it is on in Settings.
+   function Chip_On (Settings : Search.Options; Chip : Positive) return Boolean;
+   --  Whether the notes panel shows mark I: its note, quote or (for a
+   --  bookmark) its name holds the filter, or the filter being typed.
+   function Note_Shown (V : View; S : Reader.Session; I : Positive) return Boolean;
+   --  The mark on row Row of the notes panel, counted from its first row
+   --  shown; 0 past the last.
+   function Note_At_Row (V : View; S : Reader.Session; Row : Positive) return Natural;
    --  The settings, Guikit's settings panel as Files has it, in sections:
    --  reading, appearance, read aloud, language and the Alt shortcuts. Each
    --  field's Key names its setting and its Value is the setting's own

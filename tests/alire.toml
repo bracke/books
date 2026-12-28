@@ -23,6 +23,7 @@ messages = "*"
 i18n = "*"
 httpclient = "*"
 audiolib = "*"
+regexp = "*"
 
 [[pins]]
 jpeglib = { path = "../../jpeglib" }
@@ -43,6 +44,7 @@ messages = { path = "../../messages" }
 i18n = { path = "../../i18n" }
 httpclient = { path = "../../httpclient" }
 audiolib = { path = "../../audiolib" }
+regexp = { path = "../../regexp" }
 ssllib = { path = "../../ssllib" }
 truststores = { path = "../../truststores" }
 

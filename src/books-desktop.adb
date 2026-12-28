@@ -17,6 +17,7 @@ with Books.Navigation;
 with Books.Budgets;
 with Books.Limits;
 with Books.Reader;
+with Books.Search;
 with Books.Files;
 with Books.Pace;
 with Books.Statistics;
@@ -858,6 +859,9 @@ package body Books.Desktop is
          Wanted : Styles.Preferences := (if Active = null then (others => <>) else Active.Options);
       begin
          Reading_Options (Wanted);
+         if Active /= null and then Active.Show_Hits and then Active.Pending = Reader.Idle then
+            Reader.Refresh_Hits (Active.all);
+         end if;
          if Active /= null and then not Active.Loading and then Active.Status = OK
            and then Active.Pending in Reader.Idle | Reader.Paginate
            and then V.Input not in Results_List | Page_Number
@@ -1314,6 +1318,29 @@ package body Books.Desktop is
                Queue_Operation (Reader.Restyle);
             end if;
          end Zoom_To;
+         --  A search option turned over: F4 case, F5 accents, F6 whole words,
+         --  F7 a regular expression.
+         procedure Toggle_Option (Key : K.Key) is
+            O : Search.Options renames S.Search_Settings;
+         begin
+            case Key is
+               when K.F4 => O.Match_Case := not O.Match_Case;
+               when K.F5 => O.Match_Accents := not O.Match_Accents;
+               when K.F6 => O.Whole_Word := not O.Whole_Word;
+               when others => O.Regular := not O.Regular;
+            end case;
+         end Toggle_Option;
+         --  The From-th note the panel shows selected, or the first shown.
+         procedure Select_Shown_Note (From : Positive) is
+         begin
+            for I in From .. S.Marks.Last_Index loop
+               if Note_Shown (V, S.all, I) then
+                  V.Selected := I;
+                  return;
+               end if;
+            end loop;
+            V.Selected := 1;
+         end Select_Shown_Note;
          procedure Change_Language (To : Language) is
          begin
             V.Preferences.Locale := To;
@@ -1690,12 +1717,20 @@ package body Books.Desktop is
                      V.Input := Reading;
                   end if;
                end if;
-            elsif V.Input = Searching and then Key in K.F4 | K.F5 then
-               if Key = K.F4 then
-                  S.Search_Settings.Match_Case := not S.Search_Settings.Match_Case;
-               else
-                  S.Search_Settings.Match_Accents := not S.Search_Settings.Match_Accents;
-               end if;
+            elsif V.Input = Searching and then E.Click and then not E.Dragging then
+               --  A chip of the toolbar's search box turns its option over.
+               declare
+                  Chip : constant Natural := Search_Chip_At (V, Scaled (E.X, True), Scaled (E.Y, False));
+               begin
+                  if Chip > 0 then
+                     Toggle_Option ((case Chip is when 1 => K.F4, when 2 => K.F5,
+                                                  when 3 => K.F6, when others => K.F7));
+                     S.Match := 0;
+                     S.Match_End := 0;
+                  end if;
+               end;
+            elsif V.Input = Searching and then Key in K.F4 | K.F5 | K.F6 | K.F7 then
+               Toggle_Option (Key);
                S.Match := 0;
                S.Match_End := 0;
             elsif V.Input = Results_List then
@@ -1787,6 +1822,10 @@ package body Books.Desktop is
                                   then OK else Save_Error);
                      V.Input := Reading;
                   end if;
+               elsif V.Input = Filter_Notes then
+                  V.Note_Filter := V.Buffer;
+                  V.Input := Reading;
+                  Select_Shown_Note (1);
                elsif V.Input = Confirm_Clear then
                   Reader.Start_Over (S.all, Font, Defer => True);
                   Changed (True, Reset => True);
@@ -1800,6 +1839,7 @@ package body Books.Desktop is
                   S.Matches.Clear;
                   Books.Budgets.Release (S.Matches_Charge);
                   S.Backwards := E.Shift;
+                  S.Show_Hits := True;
                   V.Input := Reading;
                   Queue_Operation (if E.Primary then Reader.List_Matches else Reader.Look_Up);
                end if;
@@ -1924,6 +1964,14 @@ package body Books.Desktop is
          elsif Key = K.F8 then
             V.Column := Integer'Max (320, Integer'Min (1400, V.Column + (if E.Shift then -40 else 40)));
             V.Preferences.Column := V.Column;
+         elsif S /= null and then S.Status = OK and then not S.Loading and then E.Primary and then Key = K.F
+           and then V.Panel and then V.Notes
+         then
+            --  The notes panel open: its notes filtered as the text is typed.
+            Prompt (Filter_Notes);
+            V.Buffer := V.Note_Filter;
+            V.Caret := Length (V.Buffer);
+            V.Origin := V.Caret;
          elsif S /= null and then S.Status = OK and then not S.Loading and then E.Primary and then Key = K.F then
             Prompt (Searching);
          elsif E.Click and then Zoom_At (V, S, Scaled (E.Start_X, True), Scaled (E.Start_Y, False)) then
@@ -1985,6 +2033,28 @@ package body Books.Desktop is
                            Drag_Tab := 0;
                         end if;
                         return;
+                     elsif E.Click and then S /= null and then S.Status = OK and then not S.Loading
+                       and then Search_Field_At (V, Integer (BX), Integer (BY))
+                       and then Search_Field_At (V, Integer (AX), Integer (AY))
+                     then
+                        --  The toolbar's search box: a chip turns its option over,
+                        --  the box itself starts typing a search there.
+                        declare
+                           Chip : constant Natural := Search_Chip_At (V, Integer (BX), Integer (BY));
+                        begin
+                           if Chip > 0 then
+                              Toggle_Option ((case Chip is when 1 => K.F4, when 2 => K.F5,
+                                                           when 3 => K.F6, when others => K.F7));
+                              S.Match := 0;
+                              S.Match_End := 0;
+                           elsif V.Input /= Searching then
+                              Prompt (Searching);
+                              V.Buffer := S.Query;
+                              V.Caret := Length (V.Buffer);
+                              V.Origin := 0;
+                           end if;
+                        end;
+                        return;
                      elsif Tool_At (V, BX, BY, Button) then
                         declare
                            Keys : constant array (Tool) of K.Key :=
@@ -2016,11 +2086,13 @@ package body Books.Desktop is
                      elsif V.Panel and then BX < Float (Sidebar (V)) then
                         if not V.Info and then BY in Float (Px (V, 102)) .. Float (V.Height - Px (V, 40)) then
                            declare
-                              Index : constant Positive := First_Row (V) + (Integer (BY) - Px (V, 102)) / Px (V, 28);
+                              Row : constant Natural := (Integer (BY) - Px (V, 102)) / Px (V, 28);
+                              Index : constant Natural :=
+                                (if V.Notes then Note_At_Row (V, S.all, Row + 1) else First_Row (V) + Row);
                               Last : constant Natural := (if V.Notes then S.Marks.Last_Index
                                                          else S.Guide.Lists (V.Section).Last_Index);
                            begin
-                              if Index <= Last then
+                              if Index in 1 .. Last then
                                  V.Selected := Index;
                                  Dispatch ((Key => K.Enter, others => <>));
                               end if;
@@ -2138,22 +2210,37 @@ package body Books.Desktop is
                Prompt (Searching);
             else
                S.Backwards := E.Shift;
+               S.Show_Hits := True;
                Queue_Operation (Reader.Look_Up);
             end if;
          elsif Key = K.F9 then
             V.Panel_Width := Integer'Max (160, Integer'Min (560, V.Panel_Width + (if E.Shift then -20 else 20)));
          elsif Key in K.T | K.M | K.I | K.Escape then
+            if Key = K.Escape then
+               --  The query's matches no longer painted.
+               S.Show_Hits := False;
+            end if;
             V.Panel := Key /= K.Escape and then
               (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I));
             V.Notes := Key = K.M;
             V.Info := Key = K.I;
             V.Selected := 1;
          elsif V.Panel and then V.Notes then
-            if Key = K.Up and then V.Selected > 1 then
-               V.Selected := V.Selected - 1;
-            elsif Key = K.Down and then V.Selected < S.Marks.Last_Index then
-               V.Selected := V.Selected + 1;
-            elsif V.Selected <= S.Marks.Last_Index then
+            if Key in K.Up | K.Down then
+               --  To the next note shown, past those the filter hides.
+               declare
+                  I : Integer := V.Selected;
+               begin
+                  loop
+                     I := I + (if Key = K.Down then 1 else -1);
+                     exit when I < 1 or else I > S.Marks.Last_Index;
+                     if Note_Shown (V, S.all, I) then
+                        V.Selected := I;
+                        exit;
+                     end if;
+                  end loop;
+               end;
+            elsif V.Selected <= S.Marks.Last_Index and then Note_Shown (V, S.all, V.Selected) then
                if Key = K.Enter then
                   Reader.Jump_To (S.all, Font, S.Marks.Element (V.Selected).First, V.Selected, Defer => True);
                   Changed;

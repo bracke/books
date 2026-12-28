@@ -9,6 +9,7 @@ with Books.Storage;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
+with Books.Jobs;
 with Guikit.Utf8;
 with Guikit.Shared_Bytes;
 with Hostkit.Resources;
@@ -267,6 +268,94 @@ package body Books.Rendering is
       Palette_Region (V, PX, PY, PW, PH);
       return Closes (V, PX, PY, PW, PH, X, Y);
    end Palette_Close_At;
+
+   function Note_Shown (V : View; S : Reader.Session; I : Positive) return Boolean is
+      Filter : constant String := To_String (if V.Input = Filter_Notes then V.Buffer else V.Note_Filter);
+      M : Reader.Annotation renames S.Marks (I);
+      Hit, Other : Search.Span;
+      Status : Errors.Code;
+      Never : Jobs.Cancellation;
+   begin
+      if Filter = "" then
+         return True;
+      end if;
+      Search.Scan (To_String (M.Note) & ASCII.LF & To_String (M.Quote)
+                   & (if M.Is_Bookmark then ASCII.LF & Text ("bookmark") else ""),
+                   Filter, 0, False, Never, Hit, Other, Status, (Match_Case => False, Match_Accents => False,
+                                                                 others => <>));
+      return Hit.Limit > 0 or else Other.Limit > 0;
+   end Note_Shown;
+
+   function Note_At_Row (V : View; S : Reader.Session; Row : Positive) return Natural is
+      Count : Natural := 0;
+   begin
+      for I in First_Row (V) .. S.Marks.Last_Index loop
+         if Note_Shown (V, S, I) then
+            Count := Count + 1;
+            if Count = Row then
+               return I;
+            end if;
+         end if;
+      end loop;
+      return 0;
+   end Note_At_Row;
+
+   Chips : constant := 4;
+
+   procedure Search_Field (V : View; X, W : out Natural) is
+      Tools_End : constant Natural := Tool_X (V, Fullscreen) + Tool_Width (V) + Px (V, 12);
+      Right : constant Integer := Tool_X (V, Menu_Button) - Px (V, 12);
+   begin
+      W := Natural'Max (0, Integer'Min (Px (V, 300), Right - Tools_End));
+      if W < Px (V, 120) + Chips * Px (V, 28) then
+         W := 0;
+      end if;
+      X := Natural'Max (0, Right - W);
+   end Search_Field;
+
+   procedure Search_Chip (V : View; Chip : Positive; X, W : out Natural) is
+      FX, FW : Natural;
+   begin
+      Search_Field (V, FX, FW);
+      W := Px (V, 26);
+      X := FX + FW - Px (V, 3) - (Chips - Chip + 1) * (W + Px (V, 2));
+   end Search_Chip;
+
+   function Search_Field_At (V : View; X, Y : Integer) return Boolean is
+      FX, FW : Natural;
+   begin
+      Search_Field (V, FX, FW);
+      return FW > 0 and then not V.Focus_Mode and then V.Input in Reading | Searching
+        and then X >= FX and then X < FX + FW and then Y >= Px (V, 13) and then Y < Px (V, 45);
+   end Search_Field_At;
+
+   function Search_Chip_At (V : View; X, Y : Integer) return Natural is
+      CX, CW : Natural;
+   begin
+      if Search_Field_At (V, X, Y) then
+         for Chip in 1 .. Chips loop
+            Search_Chip (V, Chip, CX, CW);
+            if X >= CX and then X < CX + CW then
+               return Chip;
+            end if;
+         end loop;
+      end if;
+      return 0;
+   end Search_Chip_At;
+
+   function Chip_On (Settings : Search.Options; Chip : Positive) return Boolean is
+     (case Chip is
+         when 1 => Settings.Match_Case,
+         when 2 => Settings.Match_Accents,
+         when 3 => Settings.Whole_Word,
+         when others => Settings.Regular);
+
+   function Search_Field_Wide (V : View) return Boolean is
+      FX, FW : Natural;
+   begin
+      Search_Field (V, FX, FW);
+      return FW > 0;
+   end Search_Field_Wide;
 
    function Bar_Top (V : View) return Natural is (Natural'Max (0, V.Height - Px (V, 38)));
 
@@ -1703,6 +1792,14 @@ package body Books.Rendering is
                                           when Reader.Purple => Accent_Purple_Color));
                               end if;
                            end loop;
+                           --  The query's other matches on the page, lighter than
+                           --  the one found.
+                           if Own and then Markable and then S.Show_Hits
+                             and then Reader.Hit_Over (S.all, G.First, G.Limit)
+                           then
+                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                                    Match_Color);
+                           end if;
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
                              or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                            then
@@ -1815,6 +1912,97 @@ package body Books.Rendering is
       --  their text muted, and the zoom slider at the right end, lit under
       --  the pointer, a thin track filled up to the zoom and a knob there.
       --  A field that does not fit is left out, the book's name first cut.
+      --  The search box, as Files draws its filter field: recessed, its
+      --  text or a muted placeholder, the caret and selection while typing
+      --  in it, a focus ring then; the option chips raised, lit while on.
+      procedure Search_Box is
+         FX, FW : Natural;
+         Top_Y : constant Natural := P (13);
+         Tall : constant Natural := P (32);
+         Typing : constant Boolean := V.Input = Searching;
+         Ready : constant Boolean := Shown (S);
+         Value : constant String :=
+           (if Typing then To_String (V.Buffer) elsif Ready then To_String (S.Query) else "");
+         Chip_X, Chip_W : Natural;
+         Text_X : Natural;
+         Text_Right : Natural;
+         Skip : Natural := 0;
+      begin
+         Search_Field (V, FX, FW);
+         if FW = 0 then
+            return;
+         end if;
+         Search_Chip (V, 1, Chip_X, Chip_W);
+         Text_X := FX + P (8);
+         Text_Right := Chip_X - P (4);
+         Box (FX, Top_Y, FW, Tall, Input_Color);
+         Box (FX, Top_Y, FW, 1, (if Typing then Selection_Color else Border_Color));
+         Box (FX, Top_Y + Tall - 1, FW, 1, (if Typing then Selection_Color else Border_Color));
+         Box (FX, Top_Y, 1, Tall, (if Typing then Selection_Color else Border_Color));
+         Box (FX + FW - 1, Top_Y, 1, Tall, (if Typing then Selection_Color else Border_Color));
+         if Value = "" then
+            Label (Text ("search.placeholder"), Text_X, Top_Y + Tall / 2 + P (5), Text_Right,
+                   (if Ready then Muted_Text_Color else Disabled_Text_Color));
+         else
+            --  A long query shown from where the caret stays in view.
+            if Typing then
+               while Skip < V.Caret
+                 and then Measure (Value (Value'First + Skip .. Value'First + V.Caret - 1))
+                   > Float (Text_Right - Text_X)
+               loop
+                  Skip := Skip + 1;
+                  while Skip < V.Caret and then Character'Pos (Value (Value'First + Skip)) in 128 .. 191 loop
+                     Skip := Skip + 1;
+                  end loop;
+               end loop;
+            end if;
+            declare
+               Seen : constant String := Value (Value'First + Skip .. Value'Last);
+               function At_Byte (B : Natural) return Integer is
+                 (Text_X + Integer (Measure (Seen (Seen'First .. Seen'First + Natural'Max (0, B - Skip) - 1))));
+               Low : constant Natural := Natural'Min (V.Caret, V.Origin);
+               High : constant Natural := Natural'Max (V.Caret, V.Origin);
+            begin
+               if Typing and then High > Low and then High > Skip then
+                  Box (At_Byte (Natural'Max (Low, Skip)), Top_Y + P (6),
+                       Integer'Min (Text_Right, At_Byte (High)) - At_Byte (Natural'Max (Low, Skip)), Tall - P (12),
+                       Selection_Color);
+               end if;
+               Label (Seen, Text_X, Top_Y + Tall / 2 + P (5), Text_Right);
+               if Typing then
+                  Box (Integer'Min (Text_Right, At_Byte (V.Caret)), Top_Y + P (7), Natural'Max (1, P (1)),
+                       Tall - P (14), Text_Color);
+               end if;
+            end;
+         end if;
+         Describe (Role_Text_Input, Text ("search.placeholder"), FX, Top_Y, FW, Tall, Typing,
+                   More => (Has_Content => True, Content => To_Unbounded_String (Value),
+                            Caret => (if Typing then V.Caret else -1), others => <>),
+                   Enabled => Ready);
+         for Chip in 1 .. Chips loop
+            Search_Chip (V, Chip, Chip_X, Chip_W);
+            declare
+               On : constant Boolean := Ready and then Chip_On (S.Search_Settings, Chip);
+               Over : constant Boolean := Ready and then Search_Chip_At (V, V.Hover_X, V.Hover_Y) = Chip;
+               Caption : constant String :=
+                 (case Chip is
+                     when 1 => "Aa",
+                     when 2 => Character'Val (16#C3#) & Character'Val (16#A9#),
+                     when 3 => "W",
+                     when others => ".*");
+               Wide : constant Integer := Integer (Measure (Caption, 13.0));
+            begin
+               Box (Chip_X, Top_Y + P (4), Chip_W, Tall - P (8),
+                    (if On then Selection_Color
+                     elsif Over and then V.Pointer_Down then Pressed_Color
+                     elsif Over then Hover_Color else Pane_Color));
+               Label (Caption, Chip_X + (Chip_W - Wide) / 2, Top_Y + Tall / 2 + P (5), Chip_X + Chip_W,
+                      (if not Ready then Disabled_Text_Color elsif On then Text_Color else Muted_Text_Color), 13.0);
+               Describe (Role_Button, Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left)),
+                         Chip_X, Top_Y + P (4), Chip_W, Tall - P (8), Selected => On, Enabled => Ready);
+            end;
+         end loop;
+      end Search_Box;
       procedure Bottom_Bar is
          Top_Y : constant Natural := Bar_Top (V);
          Base : constant Integer := V.Height - P (14);
@@ -1899,8 +2087,9 @@ package body Books.Rendering is
          Box (0, V.Height - P (38), V.Width, P (38), Bottom_Bar_Color);
          Box (0, V.Height - P (38), V.Width, 1, Border_Color);
       end if;
-      if V.Input = Reading then
+      if V.Input = Reading or else (V.Input = Searching and then not V.Focus_Mode and then Search_Field_Wide (V)) then
          if not V.Focus_Mode then
+            Search_Box;
             --  Files' toolbar buttons: an icon, the box only while pressed,
             --  on or hovered, the icon dimmed while the tool can do nothing.
             declare
@@ -1959,6 +2148,7 @@ package body Books.Rendering is
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
                          when Commands => "commands", when Settings_Form => "settings.tabs",
+                         when Filter_Notes => "notes_filter",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
                          when Confirm_Clear => "reset", when Viewing => "viewer.keys", when others => "recent")
@@ -1967,6 +2157,8 @@ package body Books.Rendering is
                  elsif V.Input = Searching and then S /= null then
                    "   F4 " & Text (if S.Search_Settings.Match_Case then "exact_case" else "any_case")
                    & "   F5 " & Text (if S.Search_Settings.Match_Accents then "exact_marks" else "any_marks")
+                   & "   F6 " & Text (if S.Search_Settings.Whole_Word then "whole_words" else "any_words")
+                   & "   F7 " & Text (if S.Search_Settings.Regular then "pattern" else "plain")
                  elsif V.Input in New_Note | Edit_Note then "   " & Text ("ink." & V.Ink'Image)
                  else "")
               & "  " & To_String (V.Buffer);
@@ -2289,25 +2481,36 @@ package body Books.Rendering is
                end;
             elsif V.Panel and then V.Notes then
                Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
-               Label (Text ("marks"), P (12), P (88), Sidebar (V));
+               declare
+                  Filter : constant String :=
+                    To_String (if V.Input = Filter_Notes then V.Buffer else V.Note_Filter);
+               begin
+                  Label (Text ("marks") & (if Filter = "" then "" else "  " & Character'Val (16#E2#)
+                         & Character'Val (16#80#) & Character'Val (16#9C#) & Filter & Character'Val (16#E2#)
+                         & Character'Val (16#80#) & Character'Val (16#9D#)), P (12), P (88), Sidebar (V));
+               end;
                declare
                   Y : Natural := P (122);
                begin
                   for I in First_Row (V) .. S.Marks.Last_Index loop
                      exit when Y > V.Height - P (40);
-                     if I = V.Selected then
-                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
-                     end if;
-                     declare
-                        M : Reader.Annotation renames S.Marks (I);
-                        Caption : constant String := (if M.Resolved then "" else "? ") & M.First.Spine'Image & "  " &
-                               (if M.Note /= "" then To_String (M.Note) elsif M.Is_Bookmark then Text ("bookmark")
+                     if Note_Shown (V, S.all, I) then
+                        if I = V.Selected then
+                           Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
+                        end if;
+                        declare
+                           M : Reader.Annotation renames S.Marks (I);
+                           Caption : constant String :=
+                             (if M.Resolved then "" else "? ") & M.First.Spine'Image & "  "
+                             & (if M.Note /= "" then To_String (M.Note) elsif M.Is_Bookmark then Text ("bookmark")
                                 else To_String (M.Quote));
-                     begin
-                        Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28), Selected => I = V.Selected);
-                        Label (Caption, P (12), Y, Sidebar (V) - P (6));
-                     end;
-                     Y := Y + P (28);
+                        begin
+                           Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28),
+                                     Selected => I = V.Selected);
+                           Label (Caption, P (12), Y, Sidebar (V) - P (6));
+                        end;
+                        Y := Y + P (28);
+                     end if;
                   end loop;
                end;
             elsif V.Panel then

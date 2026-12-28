@@ -23,6 +23,7 @@ messages = "*"
 i18n = "*"
 httpclient = "*"
 audiolib = "*"
+regexp = "*"
 
 [[pins]]
 jpeglib = { path = "../jpeglib" }
@@ -44,6 +45,7 @@ httpclient = { path = "../httpclient" }
 ssllib = { path = "../ssllib" }
 truststores = { path = "../truststores" }
 audiolib = { path = "../audiolib" }
+regexp = { path = "../regexp" }
 
 [build-profiles]
 "*" = "development"

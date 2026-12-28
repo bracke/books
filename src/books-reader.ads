@@ -46,6 +46,7 @@ package Books.Reader is
       Snippet : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    package Results is new Ada.Containers.Vectors (Positive, Result_Item);
+   package Spans is new Ada.Containers.Vectors (Positive, Search.Span, Search."=");
    type Segment is record
       First, Limit : Locations.Anchor;
       Content : Ada.Strings.Unbounded.Unbounded_String;
@@ -155,6 +156,12 @@ package Books.Reader is
       --  their rendition is read again; Marks and Aside hold 256 at most.
       Aside : Annotations.Vector;
       Match, Match_End : Natural := 0;
+      --  Every match of the query in the chapter shown, in order, painted
+      --  while Show_Hits holds (Refresh_Hits finds them); For_Hits names
+      --  the chapter, query and options they were found for.
+      Hits : Spans.Vector;
+      For_Hits : Ada.Strings.Unbounded.Unbounded_String;
+      Show_Hits : Boolean := False;
       --  Read aloud: the sentence being spoken, bytes [Spoken, Spoken_End)
       --  of chapter Spoken_In's Visible; none while Spoken_End is 0.
       Spoken, Spoken_End : Natural := 0;
@@ -218,6 +225,12 @@ package Books.Reader is
    function Reading_Start (S : Session) return Natural;
    --  The sentence spoken; "" for none.
    function Spoken_Text (S : Session) return String;
+   --  Find the query's matches in the chapter shown again where the
+   --  chapter, the query or its options changed: at most Max_Hits.
+   Max_Hits : constant := 5_000;
+   procedure Refresh_Hits (S : in out Session);
+   --  Whether bytes [First, Limit) of the chapter shown meet a match.
+   function Hit_Over (S : Session; First, Limit : Natural) return Boolean;
    --  Whether bytes [First, Limit) of the chapter shown meet the sentence spoken.
    function Speaking_Over (S : Session; First, Limit : Natural) return Boolean is
      (S.Spoken_End > 0 and then Types."=" (S.Spoken_In, S.Doc.Occurrence)

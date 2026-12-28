@@ -8,6 +8,7 @@ with "jsonlib";
 with "tomllib";
 with "imagelib";
 with "hostkit";
+with "regexp";
 with "guikit";
 with "textrender";
 with "shaping";

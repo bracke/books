@@ -2,9 +2,15 @@ with Books.Errors;
 with Books.Jobs;
 
 package Books.Search is
+   --  Whole_Word: a match must stand between characters that are no
+   --  letters or digits. Regular: the query is a regular expression
+   --  (Regexp's syntax), read in UTF-8 and limited in the steps a match
+   --  takes; accents then match as written.
    type Options is record
       Match_Case : Boolean := False;
       Match_Accents : Boolean := True;
+      Whole_Word : Boolean := False;
+      Regular : Boolean := False;
    end record;
    type Span is record
       First, Limit : Natural := 0;
