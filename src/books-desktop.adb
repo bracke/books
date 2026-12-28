@@ -3037,6 +3037,84 @@ package body Books.Desktop is
          Drain;
          Press (K.F3, Shift => True);
          Drain;
+         --  Whole words and patterns while typing; the toolbar's search box,
+         --  a click in it typing a search there, its chips turning options
+         --  over both while typing and while reading.
+         declare
+            FX, FW, CX, CW : Natural;
+            Mid : constant Float := Float (Px (V, 29));
+         begin
+            Press (K.F, True);
+            Press (K.F6);
+            Press (K.F7);
+            Drain;
+            if not Active.Search_Settings.Whole_Word or else not Active.Search_Settings.Regular then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.F6);
+            Press (K.F7);
+            Press (K.Escape);
+            Drain;
+            Search_Field (V, FX, FW);
+            if FW = 0 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Click (Float (FX + Px (V, 6)), Mid);
+            Drain;
+            if V.Input /= Searching or else V.Buffer /= Active.Query then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Search_Chip (V, 3, CX, CW);
+            Click (Float (CX + CW / 2), Mid);
+            Drain;
+            if not Active.Search_Settings.Whole_Word or else V.Input /= Searching then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            Click (Float (CX + CW / 2), Mid);
+            Drain;
+            if Active.Search_Settings.Whole_Word or else V.Input /= Reading then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+         end;
+         --  The bottom bar's zoom: a press on the slider's right end asks for
+         --  the largest size, the wheel over it a step smaller; a press
+         --  where the size was sets it back.
+         declare
+            TX, TW : Natural;
+            Was : constant Positive := Active.Options.Base_Size;
+            Bar : constant Float := Float (V.Height - Px (V, 19));
+         begin
+            Zoom_Track (V, TX, TW);
+            if not Zoom_At (V, Active, TX + TW - 1, Integer (Bar)) then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Click (Float (TX + TW - 1), Bar);
+            Drain;
+            if Active.Options.Base_Size /= 72 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            V.Hover_X := TX + 1;
+            V.Hover_Y := Integer (Bar);
+            Enqueue (Win, (Key => K.Down, Wheel => -1.0, others => <>));
+            Drain;
+            if Active.Options.Base_Size /= 70 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            for X in TX .. TX + TW - 1 loop
+               if Zoom_Size_At (V, X) = Was then
+                  Click (Float (X), Bar);
+                  exit;
+               end if;
+            end loop;
+            Drain;
+            V.Hover_X := -1;
+            V.Hover_Y := -1;
+            if Active.Options.Base_Size /= Was then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+         end;
          Press (K.F, True);
          Character_Entered (Win, 'e');
          Press (K.Enter, True);
@@ -3061,6 +3139,34 @@ package body Books.Desktop is
          Press (K.Enter);
          Drain;
          if Active.Marks.First_Element.Note /= "x" then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The notes panel filtered as typed: "zz" hides the note, "x"
+         --  shows it, and an empty filter shows all again.
+         Press (K.F, True);
+         Character_Entered (Win, 'z');
+         Character_Entered (Win, 'z');
+         Press (K.Enter);
+         Press (K.Down);
+         Press (K.Up);
+         Drain;
+         if V.Input /= Reading or else V.Note_Filter /= "zz" or else Note_Shown (V, Active.all, 1) then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.F, True);
+         Press (K.A, True);
+         Character_Entered (Win, 'x');
+         Press (K.Enter);
+         Drain;
+         if V.Note_Filter /= "x" or else not Note_Shown (V, Active.all, 1) or else V.Selected /= 1 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.F, True);
+         Press (K.A, True);
+         Press (K.Backspace);
+         Press (K.Enter);
+         Drain;
+         if V.Note_Filter /= "" or else not V.Panel or else not V.Notes then
             return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Enter);
