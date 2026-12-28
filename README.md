@@ -79,6 +79,7 @@ can do nothing. Rest the pointer on one for its name and key.
 | Export | Ctrl+E for JSON or Ctrl+Shift+E for Markdown, enter a path, confirm before replacing |
 | Reset position and marks | Ctrl+Shift+Delete, then Enter to confirm |
 | Recent paths | Ctrl+R, arrows and Enter. Delete forgets one, Shift+Delete clears the list |
+| Bottom bar | Drawn like Files': the book and its tab, the time left, where you are, and the book's size in KB and in pages once counted. The zoom slider at its right end sets the text size from 8 to 72 px (44–400 %): click or drag along it, or turn the mouse wheel over it. It is hidden for fixed-layout pages and in focus mode |
 | Text and styles | Ctrl+= or Ctrl+-, P toggles publisher CSS, Ctrl+S saves these defaults, Ctrl+0 reapplies them. The text settings' font, spacing, alignment, hyphenation and theme are kept for every book |
 | Layout | F6 cycles single, spread and continuous. F8 adjusts the column width, Shift+F8 narrows it. The margin is set in the settings |
 | Settings | Ctrl+, or Y opens Files' settings panel over the page, in sections: reading (font, size, line and paragraph spacing, alignment, hyphenation, page layout, margin, column width, page turns), appearance (theme), read aloud (voice speed, narration speed and volume), language, and the Alt+1–9 shortcuts. Up and Down or Tab move between fields, Ctrl+Tab between sections, Left and Right change a field, Enter opens its list, or click. A change applies at once and is saved. Ctrl+S saves the book's text size as the default |

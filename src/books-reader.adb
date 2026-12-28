@@ -1,3 +1,4 @@
+with Ada.Directories;
 with Ada.Calendar.Formatting;
 with Ada.Unchecked_Deallocation;
 with Ada.Strings.Fixed;
@@ -323,10 +324,43 @@ package body Books.Reader is
       end if;
    end Apply_Defaults;
 
+   --  The bytes of the file at Path, or of the files in the folder there
+   --  and those below it; -1 when it cannot be read.
+   function Size_On_Disk (Path : String) return Long_Long_Integer is
+      use Ada.Directories;
+      Total : Long_Long_Integer := 0;
+      procedure Walk (Folder : String; Depth : Natural) is
+         Search : Search_Type;
+         Item : Directory_Entry_Type;
+      begin
+         Start_Search (Search, Folder, "", [Ordinary_File | Directory => True, others => False]);
+         while More_Entries (Search) loop
+            Get_Next_Entry (Search, Item);
+            if Kind (Item) = Ordinary_File then
+               Total := Total + Long_Long_Integer (Size (Item));
+            elsif Depth < 32 and then Simple_Name (Item) not in "." | ".." then
+               Walk (Full_Name (Item), Depth + 1);
+            end if;
+         end loop;
+         End_Search (Search);
+      end Walk;
+   begin
+      case Kind (Path) is
+         when Ordinary_File => return Long_Long_Integer (Size (Path));
+         when Directory =>
+            Walk (Path, 0);
+            return Total;
+         when others => return -1;
+      end case;
+   exception
+      when others => return -1;
+   end Size_On_Disk;
+
    procedure Prepare (S : in out Session; Path : String; Width, Height : Positive;
                       Defaults : Styles.Preferences := (others => <>)) is
    begin
       S.Path := To_Unbounded_String (Path);
+      S.Bytes := Size_On_Disk (Path);
       S.Query := Null_Unbounded_String;
       S.Pending := Idle;
       S.Page_Totals.Clear;

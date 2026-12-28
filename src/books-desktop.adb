@@ -1292,6 +1292,28 @@ package body Books.Desktop is
             Changed (C = Reader.Bookmark);
          end Do_Action;
          --  Change a row of the text settings panel one step on or back.
+         --  A coordinate of the event in the frame's pixels: X when Wide.
+         function Scaled (Value : Float; Wide : Boolean) return Integer is
+            X, Y : Glfw.Size;
+         begin
+            if Headless or else E.Framebuffer or else Win = null then
+               return Integer (Value);
+            end if;
+            Win.Get_Size (X, Y);
+            if X = 0 or else Y = 0 then
+               return Integer (Value);
+            end if;
+            return Integer (if Wide then Value * Float (V.Width) / Float (X) else Value * Float (V.Height) / Float (Y));
+         end Scaled;
+         --  The book's text size set to Size, as the zoom slider asks.
+         procedure Zoom_To (Size : Positive) is
+         begin
+            if Size /= (if S.Pending = Reader.Restyle then S.Target_Options.Base_Size else S.Options.Base_Size) then
+               S.Target_Options := S.Options;
+               S.Target_Options.Base_Size := Size;
+               Queue_Operation (Reader.Restyle);
+            end if;
+         end Zoom_To;
          procedure Change_Language (To : Language) is
          begin
             V.Preferences.Locale := To;
@@ -1904,6 +1926,13 @@ package body Books.Desktop is
             V.Preferences.Column := V.Column;
          elsif S /= null and then S.Status = OK and then not S.Loading and then E.Primary and then Key = K.F then
             Prompt (Searching);
+         elsif E.Click and then Zoom_At (V, S, Scaled (E.Start_X, True), Scaled (E.Start_Y, False)) then
+            --  The zoom slider: a press or a drag sets the text size where it
+            --  is, laid out again at once, a step superseding the last.
+            Zoom_To (Zoom_Size_At (V, Scaled (E.X, True)));
+         elsif E.Wheel /= 0.0 and then Zoom_At (V, S, V.Hover_X, V.Hover_Y) then
+            Zoom_To (Integer'Max (8, Integer'Min (72, (if S.Pending = Reader.Restyle then S.Target_Options.Base_Size
+                                                       else S.Options.Base_Size) + (if E.Wheel > 0.0 then 2 else -2))));
          elsif S /= null and then (S.Pending /= Reader.Idle or else
              (Work /= null and then S.Request = Running and then Work.Pending /= Reader.Idle))
            --  Continuous scrolling goes on while a neighbouring chapter is laid out ahead.
@@ -2269,6 +2298,7 @@ package body Books.Desktop is
                Was_X : constant Integer := V.Hover_X;
                Was_Y : constant Integer := V.Hover_Y;
                Was_Rested : constant Boolean := V.Rested;
+               Was_Zoom : constant Boolean := Zoom_At (V, Active, V.Hover_X, V.Hover_Y);
                Full : constant Boolean := W.Full_Screen.Is_Full_Screen (Native);
             begin
                V.Hover_X := (if HX in 0 .. V.Width - 1 and then HY in 0 .. V.Height - 1 then HX else -1);
@@ -2289,6 +2319,7 @@ package body Books.Desktop is
                  or else Was_Tip /= V.Show_Tip or else Full /= V.Full_Screen
                  or else (V.Input in Commands | Settings_Form
                           and then (Was_X /= V.Hover_X or else Was_Y /= V.Hover_Y or else Was_Rested /= V.Rested))
+                 or else Was_Zoom /= Zoom_At (V, Active, V.Hover_X, V.Hover_Y)
                then
                   V.Full_Screen := Full;
                   Win.Dirty := True;

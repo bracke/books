@@ -139,6 +139,9 @@ package Books.Reader is
       Status : Errors.Code := Errors.OK;
       Notice : Errors.Code := Errors.OK;
       Path : Ada.Strings.Unbounded.Unbounded_String;
+      --  The book's size on disk in bytes (a folder's files together), -1
+      --  when it cannot be read; found as it opens.
+      Bytes : Long_Long_Integer := -1;
       --  An EPUB CFI to go to once the book is open (given with its path).
       Open_At : Ada.Strings.Unbounded.Unbounded_String;
       --  The reader's language (a BCP 47 tag, "" for none), which chooses

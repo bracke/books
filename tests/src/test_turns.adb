@@ -169,6 +169,53 @@ begin
       V.Hover_X := -1;
       Assert (not Hovered (V, Found), "not hovered");
    end;
+   --  The bottom bar as Files': the zoom slider at its right end setting
+   --  the text size from 8 to 72 px, gone in focus mode and on a fixed
+   --  page; the book's size in KB and pages; both drawn and named.
+   declare
+      TX, TW, ZX, ZW : Natural;
+      Saved_Bytes : constant Long_Long_Integer := S.Bytes;
+   begin
+      Assert (Zoom_Percent (18) = 100 and then Zoom_Percent (36) = 200, "zoom in percent of 18 px");
+      Zoom_Track (V, TX, TW);
+      Zoom_Field (V, ZX, ZW);
+      Assert (ZX + ZW = V.Width and then TX > ZX and then TX + TW < ZX + ZW, "the slider at the right end");
+      Assert (Zoom_Size_At (V, TX - 5) = 8 and then Zoom_Size_At (V, TX + TW + 5) = 72
+              and then Zoom_Size_At (V, TX + TW / 2) = 40, "the sizes along the track");
+      Assert (Zoom_At (V, S'Access, TX, V.Height - 5) and then not Zoom_At (V, S'Access, TX, V.Height - 100)
+              and then not Zoom_At (V, S'Access, 5, V.Height - 5), "the slider takes the pointer");
+      V.Focus_Mode := True;
+      Assert (not Zoom_At (V, S'Access, TX, V.Height - 5), "none in focus mode");
+      V.Focus_Mode := False;
+      S.Bytes := 2_048;
+      Assert (Size_Text (S) = "2 KB" or else not S.Page_Totals.Is_Empty, "in KB");
+      S.Page_Totals.Clear;
+      Assert (Size_Text (S) = "2 KB", "in KB, the pages not yet counted: " & Size_Text (S));
+      S.Page_Totals.Append (312);
+      Assert (Size_Text (S) = "2 KB " & Character'Val (16#C2#) & Character'Val (16#B7#) & " 312 pages",
+              "and in pages: " & Size_Text (S));
+      S.Bytes := 1_025;
+      S.Page_Totals.Replace_Element (S.Page_Totals.Last_Index, 1);
+      Assert (Size_Text (S) = "2 KB " & Character'Val (16#C2#) & Character'Val (16#B7#) & " 1 page", "one page");
+      S.Bytes := -1;
+      Assert (Size_Text (S) = "1 page", "the pages alone");
+      S.Bytes := 2_048;
+      S.Page_Totals.Replace_Element (S.Page_Totals.Last_Index, 312);
+      V.Hover_X := TX + 1;
+      V.Hover_Y := V.Height - 5;
+      Draw (S'Access, V, Font, Frame);
+      Assert ((for some N of V.Access_Tree => To_String (N.Name) = "Zoom" & Zoom_Percent (S.Options.Base_Size)'Image
+                 & " %"), "the slider named with its zoom");
+      Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index (To_String (N.Name), "312 pages") > 0),
+              "the size shown");
+      V.Width := 300;
+      Draw (S'Access, V, Font, Frame);
+      V.Width := 1000;
+      V.Hover_X := -1;
+      V.Hover_Y := -1;
+      S.Page_Totals.Clear;
+      S.Bytes := Saved_Bytes;
+   end;
    --  The command palette, Guikit's as in Files: every command listed with
    --  its key, typing filters them, the highlighted one is the choice; drawn
    --  with its rows named for a screen reader; a click outside closes it.

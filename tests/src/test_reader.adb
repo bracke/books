@@ -257,6 +257,7 @@ begin
         "<html xmlns='http://www.w3.org/1999/xhtml'><body><h2>Two</h2><p>" & Long & "</p></body></html>"));
       Open (R, Book, Font, 200, 400);
       Assert (R.Status = OK and then R.Flow.Pages = 1, "a book for the screen reader" & R.Flow.Pages'Image);
+      Assert (R.Bytes = Long_Long_Integer (Ada.Directories.Size (Book)), "its size on disk" & R.Bytes'Image);
       V.Display := Single;
       V.Spoken := Null_Unbounded_String;
       V.Announcement := Null_Unbounded_String;
@@ -1807,7 +1808,10 @@ begin
               & "<p style='margin:0'>one</p><p style='margin:0'>two</p><p style='margin:0'>three</p>"
               & "<p style='margin:0'>four</p></div></div></body></html>"));
             Open (S, File, Font, 300, 600);
+            --  The page alone: the bars' fields vary with the book.
+            V.Focus_Mode := True;
             Draw (S'Access, V, Font, Batch);
+            V.Focus_Mode := False;
             return Batch.Rectangle_Vertex_Count;
          end Rectangles;
          Bounded : constant String := "height:" & Integer'Image (Integer (2.5 * L)) & "px";
@@ -2044,7 +2048,10 @@ begin
               ("column-count:" & Ada.Strings.Fixed.Trim (Count'Image, Ada.Strings.Both) & ";column-gap:20px"
                & Box_Style, "<div style='margin:0" & Inner_Style & "'>" & Paragraphs (6) & "</div>")));
             Open (S, File, Font, 300, 600);
+            --  The page alone: the bars' fields vary with the book.
+            V.Focus_Mode := True;
             Draw (S'Access, V, Font, Batch);
+            V.Focus_Mode := False;
             return Batch.Rectangle_Vertex_Count;
          end Rectangles;
          One : constant Integer := Rectangles ("", ";background:#0f0", 1) - Rectangles ("", "", 1);

@@ -235,6 +235,23 @@ package Books.Rendering is
    function Palette_Choice (V : View) return Settings.Action;
    --  Whether (X, Y) is on the palette's close button, or outside it.
    function Palette_Close_At (V : View; X, Y : Integer) return Boolean;
+   --  The bottom bar, drawn as Files draws its own: fields parted by
+   --  dividers -- the book and its tab, the time left, where it is, its
+   --  size -- and at its right end a zoom slider for the text size.
+   --  Zoom is the text size in percent of the default 18 px; the slider
+   --  runs from 8 to 72 px in the steps Ctrl+plus takes.
+   function Bar_Top (V : View) return Natural;
+   function Zoom_Percent (Size : Positive) return Natural is (Size * 100 / 18);
+   procedure Zoom_Field (V : View; X, W : out Natural);
+   procedure Zoom_Track (V : View; X, W : out Natural);
+   --  Whether the slider is shown and takes the pointer: a book open and
+   --  reflowable (a fixed page has no text size), the bars shown.
+   function Zoom_Shown (V : View; S : access constant Reader.Session) return Boolean;
+   function Zoom_At (V : View; S : access constant Reader.Session; X, Y : Integer) return Boolean;
+   --  The text size a press at X on the slider asks for.
+   function Zoom_Size_At (V : View; X : Integer) return Positive;
+   --  The book's size, in KB and, once counted, in pages.
+   function Size_Text (S : Reader.Session) return String;
    --  The settings, Guikit's settings panel as Files has it, in sections:
    --  reading, appearance, read aloud, language and the Alt shortcuts. Each
    --  field's Key names its setting and its Value is the setting's own

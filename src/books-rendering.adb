@@ -268,6 +268,64 @@ package body Books.Rendering is
       return Closes (V, PX, PY, PW, PH, X, Y);
    end Palette_Close_At;
 
+   function Bar_Top (V : View) return Natural is (Natural'Max (0, V.Height - Px (V, 38)));
+
+   procedure Zoom_Field (V : View; X, W : out Natural) is
+   begin
+      W := Natural'Min (Px (V, 180), V.Width / 4);
+      X := V.Width - W;
+   end Zoom_Field;
+
+   procedure Zoom_Track (V : View; X, W : out Natural) is
+      FX, FW : Natural;
+   begin
+      Zoom_Field (V, FX, FW);
+      X := FX + Natural'Min (FW, Px (V, 66));
+      W := Natural'Max (0, FX + FW - Px (V, 14) - X);
+   end Zoom_Track;
+
+   function Zoom_Shown (V : View; S : access constant Reader.Session) return Boolean is
+     (not V.Focus_Mode and then V.Input = Reading and then S /= null and then S.Status = OK
+      and then not S.Loading and then not S.Doc.Fixed);
+
+   function Zoom_At (V : View; S : access constant Reader.Session; X, Y : Integer) return Boolean is
+      FX, FW : Natural;
+   begin
+      Zoom_Field (V, FX, FW);
+      return Zoom_Shown (V, S) and then X >= FX and then X < FX + FW and then Y >= Bar_Top (V) and then Y < V.Height;
+   end Zoom_At;
+
+   function Zoom_Size_At (V : View; X : Integer) return Positive is
+      TX, TW : Natural;
+   begin
+      Zoom_Track (V, TX, TW);
+      if TW = 0 then
+         return 18;
+      end if;
+      declare
+         Steps : constant Integer := (72 - 8) / 2;
+         Step : constant Integer :=
+           Integer'Max (0, Integer'Min (Steps, Integer (Float (X - TX) * Float (Steps) / Float (TW))));
+      begin
+         return 8 + 2 * Step;
+      end;
+   end Zoom_Size_At;
+
+   function Size_Text (S : Reader.Session) return String is
+      function Image (N : Long_Long_Integer) return String is
+        (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+      KB : constant String := Image ((S.Bytes + 1023) / 1024);
+      Pages : constant Natural := (if S.Page_Totals.Is_Empty then 0 else S.Page_Totals.Last_Element);
+   begin
+      if S.Bytes < 0 then
+         return (if Pages = 0 then "" else Text ("status.pages", "pages", Image (Long_Long_Integer (Pages))));
+      elsif Pages = 0 then
+         return Text ("status.size", "kb", KB);
+      else
+         return Text ("status.size_pages", "kb", KB, "pages", Image (Long_Long_Integer (Pages)));
+      end if;
+   end Size_Text;
+
    function Setting_Fields
      (V : View; S : access constant Reader.Session) return Guikit.Settings_Panel.Field_Vectors.Vector
    is
@@ -1753,6 +1811,77 @@ package body Books.Rendering is
             Paint_Layer (Layer);
          end loop;
       end Page;
+      --  The bottom bar, as Files draws its own: fields parted by dividers,
+      --  their text muted, and the zoom slider at the right end, lit under
+      --  the pointer, a thin track filled up to the zoom and a knob there.
+      --  A field that does not fit is left out, the book's name first cut.
+      procedure Bottom_Bar is
+         Top_Y : constant Natural := Bar_Top (V);
+         Base : constant Integer := V.Height - P (14);
+         Ready : constant Boolean := S.Status = OK and then not S.Loading;
+         Title : constant String :=
+           V.Current'Image & " /" & V.Count'Image & "    " & To_String (if Ready then S.Pub.Title else S.Path);
+         Where : constant String := (if Ready then (if Reader.Mark_At_Page (S.all) > 0 then "* " else "")
+                                                   & Position_Of (S.all) else "");
+         Left_Time : constant String := (if Ready then Time_Left (V, S.all) else "");
+         Size : constant String := (if Ready then Size_Text (S.all) else "");
+         Pad : constant Natural := P (12);
+         ZX, ZW : Natural;
+         Right : Integer;
+         procedure Divider (X : Integer) is
+         begin
+            Box (X, Top_Y, 1, V.Height - Top_Y, Border_Color);
+         end Divider;
+         --  A field of Value ending at Right, if the bar has room for it
+         --  beside the book's name; Right moves to its start.
+         procedure Field (Value : String; Text_Size : Float := 13.0) is
+            Wide : constant Integer := Integer (Measure (Value, Text_Size)) + 2 * Pad;
+         begin
+            if Value /= "" and then Right - Wide >= P (160) then
+               Right := Right - Wide;
+               Divider (Right);
+               Label (Value, Right + Pad, Base, Right + Wide, Muted_Text_Color, Text_Size);
+               Describe (Role_Status, Value, Right, Top_Y, Wide, V.Height - Top_Y);
+            end if;
+         end Field;
+      begin
+         Zoom_Field (V, ZX, ZW);
+         Right := (if Zoom_Shown (V, S) then ZX else V.Width);
+         if Zoom_Shown (V, S) then
+            declare
+               TX, TW : Natural;
+               Over : constant Boolean := Zoom_At (V, S, V.Hover_X, V.Hover_Y);
+               Zoom : constant Natural := Zoom_Percent (S.Options.Base_Size);
+               Mid : constant Integer := Top_Y + (V.Height - Top_Y) / 2;
+               Track_H : constant Positive := Positive'Max (2, P (2));
+               Knob_W : constant Positive := Positive'Max (4, P (6));
+               Knob_H : constant Positive := Positive'Max (4, P (16));
+               Knob_X : Integer;
+               Caption : constant String := Ada.Strings.Fixed.Trim (Zoom'Image, Ada.Strings.Left) & " %";
+            begin
+               Zoom_Track (V, TX, TW);
+               if Over then
+                  Box (ZX, Top_Y + 1, ZW, V.Height - Top_Y - 1,
+                       (if V.Pointer_Down then Pressed_Color else Hover_Color));
+               end if;
+               Divider (ZX);
+               Label (Caption, ZX + Pad, Base, TX, Muted_Text_Color, 13.0);
+               if TW > 0 then
+                  Knob_X := TX + (S.Options.Base_Size - 8) * TW / (72 - 8);
+                  Box (TX, Mid - Track_H / 2, TW, Track_H, Border_Color);
+                  Box (TX, Mid - Track_H / 2, Knob_X - TX, Track_H, Selection_Color);
+                  Box (Knob_X - Knob_W / 2, Mid - Knob_H / 2, Knob_W, Knob_H, Selection_Color);
+               end if;
+               Describe (Role_Button, Text ("status.zoom") & " " & Caption, ZX, Top_Y, ZW, V.Height - Top_Y,
+                         More => (Value => To_Unbounded_String (Caption), others => <>));
+            end;
+         end if;
+         Field (Size);
+         Field (Where, 15.0);
+         Field (Left_Time);
+         Label (Title, P (16), Base, Right - P (8));
+         Describe (Role_Status, Title, 0, Top_Y, Natural'Max (0, Right), V.Height - Top_Y);
+      end Bottom_Bar;
    begin
       --  The face of last resort, where layout has asked for it, at the same
       --  place in this renderer's chain as in layout's.
@@ -2030,9 +2159,9 @@ package body Books.Rendering is
          Label (Text ("title"), P (42), P (138), V.Width, Text_Color, 28.0);
          Label (Text ("welcome"), P (42), P (184), V.Width);
       else
-         Label (V.Current'Image & " /" & V.Count'Image & "    " &
-                To_String (if S.Status = OK and then not S.Loading then S.Pub.Title else S.Path),
-                P (16), V.Height - P (14), V.Width - P (265));
+         if not V.Focus_Mode then
+            Bottom_Bar;
+         end if;
          if S.Loading then
             Label (Text ("loading"), P (40), P (120), V.Width);
          elsif S.Status /= OK then
@@ -2354,11 +2483,6 @@ package body Books.Rendering is
             elsif S.Flow.Items.Is_Empty then
                Label (Text ("empty"), Left (V), P (130), V.Width);
             end if;
-            Label ((if Reader.Mark_At_Page (S.all) > 0 then "* " else "") & Position_Of (S.all),
-                   Integer'Max (0, V.Width - P (255)), V.Height - P (14), V.Width);
-            --  How long the rest of the chapter, and of the book, takes to read.
-            Label (Time_Left (V, S.all), P (20), V.Height - P (14), Integer'Max (0, V.Width - P (270)),
-                   Muted_Text_Color, 13.0);
             --  A page or chapter turned: the screen reader hears where to.
             --  Keyed by chapter and page: page totals arriving are no turn.
             declare
