@@ -92,10 +92,13 @@ begin
       C.Reading_Speed := 333;
       Assert (C.Narration_Speed = 100 and then C.Narration_Volume = 100, "narration at its own speed and volume");
       C.Narration_Speed := 150;
+      Assert (C.Voice_Speed = 100, "the system's voice at its own speed");
+      C.Voice_Speed := 180;
       C.Narration_Volume := 40;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
       Assert (D.Reading_Speed = 333, "the reading speed learned is kept");
       Assert (D.Narration_Speed = 150 and then D.Narration_Volume = 40, "the narration's speed and volume are kept");
+      Assert (D.Voice_Speed = 180, "the voice's speed is kept");
       declare
          Saved : constant String := To_String (Read (Root & "/settings.toml"));
          At_Speed : constant Natural := Ada.Strings.Fixed.Index (Saved, "narration_speed = 150");

@@ -96,6 +96,10 @@ package body Books.Settings is
          Value.Narration_Speed := Positive
            (Long_Long_Integer'Max (50, Long_Long_Integer'Min (200, D.As_Integer (D.Find ("narration_speed")))));
       end if;
+      if D.Find ("voice_speed") /= No_Node then
+         Value.Voice_Speed := Positive
+           (Long_Long_Integer'Max (50, Long_Long_Integer'Min (200, D.As_Integer (D.Find ("voice_speed")))));
+      end if;
       if D.Find ("narration_volume") /= No_Node then
          Value.Narration_Volume := Natural
            (Long_Long_Integer'Max (0, Long_Long_Integer'Min (100, D.As_Integer (D.Find ("narration_volume")))));
@@ -207,6 +211,7 @@ package body Books.Settings is
       D.Set (Root, "hyphenation", D.New_String (Value.Hyphenate'Image));
       D.Set (Root, "page_turns", D.New_String (Value.Turns'Image));
       D.Set (Root, "narration_speed", D.New_Integer (Long_Long_Integer (Value.Narration_Speed)));
+      D.Set (Root, "voice_speed", D.New_Integer (Long_Long_Integer (Value.Voice_Speed)));
       D.Set (Root, "narration_volume", D.New_Integer (Long_Long_Integer (Value.Narration_Volume)));
       D.Set (Root, "reading_speed", D.New_Integer (Long_Long_Integer (Value.Reading_Speed)));
       D.Set (Root, "locale", D.New_String (Value.Locale'Image));

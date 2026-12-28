@@ -49,6 +49,8 @@ package Books.Settings is
       --  A narrated book's narration: its speed (50 to 200 % of the
       --  recording's, at its own pitch) and volume (0 to 100 %).
       Narration_Speed : Positive range 50 .. 200 := 100;
+      --  Read-aloud by the system's voice: its speed, 50 to 200 % of the voice's own.
+      Voice_Speed : Positive range 50 .. 200 := 100;
       Narration_Volume : Natural range 0 .. 100 := 100;
       --  Words per minute, learned from page turns, for the time left.
       Reading_Speed : Books.Pace.Speed := Books.Pace.Default_Speed;

@@ -114,6 +114,7 @@ package body Books.Rendering is
             when Hyphenation_Row => Text ("typeset." & P.Hyphenate'Image),
             when Look_Row => Text ("typeset." & P.Look'Image),
             when Turn_Row => Text ("typeset." & P.Turns'Image),
+            when Voice_Speed_Row => Image (P.Voice_Speed) & " %",
             when Narration_Speed_Row => Image (P.Narration_Speed) & " %",
             when Narration_Volume_Row => Image (P.Narration_Volume) & " %");
    end Typeset_Value;

@@ -573,10 +573,13 @@ package body Books.Desktop is
          Aloud_Wanted := 0;
       end Stop_Aloud;
 
-      --  Speak the sentence of S to speak, in its book's language.
+      --  Speak the sentence of S to speak, in its book's language, at the
+      --  speed chosen: a change is heard from the next sentence.
       procedure Say_Spoken (S : Tab) is
       begin
-         if not Hostkit.Speech.Speak (Reader.Spoken_Text (S.all), To_String (S.Pub.Language)) then
+         if not Hostkit.Speech.Speak (Reader.Spoken_Text (S.all), To_String (S.Pub.Language),
+                                      V.Preferences.Voice_Speed)
+         then
             Stop_Aloud;
             S.Notice := No_Speech;
          end if;
@@ -1345,6 +1348,8 @@ package body Books.Desktop is
                   elsif not Forward and then Settings."/=" (P.Turns, Settings.Page_Turn'First) then
                      P.Turns := Settings.Page_Turn'Pred (P.Turns);
                   end if;
+               when Voice_Speed_Row =>
+                  P.Voice_Speed := Integer'Max (50, Integer'Min (200, P.Voice_Speed + 10 * Step));
                when Narration_Speed_Row =>
                   --  In tenths of the recording's speed, heard at once.
                   P.Narration_Speed := Integer'Max (50, Integer'Min (200, P.Narration_Speed + 10 * Step));

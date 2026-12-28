@@ -153,7 +153,8 @@ package Books.Rendering is
    procedure Follow_Turn (W : in out Turn_Watch; V : in out View; S : access constant Reader.Session;
                           Slides : Boolean; Now : Ada.Calendar.Time);
    type Typeset_Row is (Font_Row, Size_Row, Spacing_Row, Paragraph_Row, Alignment_Row, Hyphenation_Row,
-                        Look_Row, Turn_Row, Narration_Speed_Row, Narration_Volume_Row);
+                        Look_Row, Turn_Row, Voice_Speed_Row, Narration_Speed_Row,
+                        Narration_Volume_Row);
    --  What a row of the text settings panel shows: the reading font, the
    --  book's text size, the line and paragraph spacing, the alignment,
    --  hyphenation, or the appearance, each "as the book has it" where none
