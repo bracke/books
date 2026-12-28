@@ -117,6 +117,13 @@ package Books.Rendering is
       --  The display pool's charges (Budgets.Display): Combined while the
       --  view keeps it, and the image rows the last frame cut to fit.
       Combined_Charge, Frame_Charge : Budgets.Lease;
+      --  The pointer over the window, in framebuffer pixels (negative: not
+      --  over it), whether a button is held down, and whether the tool
+      --  under it shows its tooltip: Files' toolbar states.
+      Hover_X, Hover_Y : Integer := -1;
+      Pointer_Down : Boolean := False;
+      Show_Tip : Boolean := False;
+      Full_Screen : Boolean := False;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;
@@ -189,7 +196,24 @@ package Books.Rendering is
    procedure Viewer_Area (V : View; X, Y : out Integer; W, H : out Natural);
    --  Whether the window is wider than tall, for rendition:spread landscape.
    function Landscape (V : View) return Boolean;
-   function Button_Width (V : View) return Positive;
+   --  The toolbar, drawn like Files': icon buttons in groups (open and
+   --  contents; previous and next; find, bookmark and notes; view, theme
+   --  and full screen) from the left, the menu at the right end.
+   --  Tool_Width is a button's width, Tool_X where Action's starts.
+   function Tool_Width (V : View) return Natural;
+   function Tool_X (V : View; Action : Tool) return Natural;
+   --  The button at framebuffer (X, Y), if any.
+   function Tool_At (V : View; X, Y : Float; Action : out Tool) return Boolean;
+   --  The tool hovered (Tool_At at the pointer).
+   function Hovered (V : View; Action : out Tool) return Boolean;
+   --  Whether Action does something now, with S the book shown (null:
+   --  none): the book's tools need one, previous and next a page to go to.
+   function Tool_Enabled (V : View; S : access constant Reader.Session; Action : Tool) return Boolean;
+   --  Whether Action's button shows as on: the contents or notes shown,
+   --  the page bookmarked, the window full screen.
+   function Tool_On (V : View; S : access constant Reader.Session; Action : Tool) return Boolean;
+   --  Action's tooltip: what it does and its key, in the interface language.
+   function Tool_Tip (Action : Tool) return String;
    --  A click at X on the page facing this one in a spread of fixed pages
    --  makes that page the session's own (Reader.Adopt), laid out already,
    --  so its links and text are reached; the spread shown stays the same.

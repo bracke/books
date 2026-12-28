@@ -1243,7 +1243,10 @@ begin
          Count : Natural := 0;
       begin
          S.Page := Page;
+         --  Without the window's chrome, whose bars have border lines too.
+         V.Focus_Mode := True;
          Draw (S'Access, V, Font, Batch);
+         V.Focus_Mode := False;
          for I in 1 .. Batch.Rectangle_Vertex_Count loop
             declare
                use type Guikit.Draw.Render_Color;
@@ -1261,7 +1264,11 @@ begin
          Seen : Boolean := False;
       begin
          S.Page := Page;
+         --  Without the window's chrome, whose toolbar and bottom bar have
+         --  border lines too.
+         V.Focus_Mode := True;
          Draw (S'Access, V, Font, Batch);
+         V.Focus_Mode := False;
          for I in 1 .. Batch.Rectangle_Vertex_Count loop
             declare
                use type Guikit.Draw.Render_Color;

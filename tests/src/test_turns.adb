@@ -7,6 +7,7 @@ with Books.Errors; use Books.Errors;
 with Books.Localization;
 with Books.Reader; use Books.Reader;
 with Books.Rendering; use Books.Rendering;
+with Books.Rendering.Icons;
 with Books.Settings;
 with Guikit.Draw;
 with Guikit.Vulkan;
@@ -92,6 +93,81 @@ begin
    Assert (Typeset_Value (V, S, Turn_Row) = "At once", "the panel row at once");
    V.Preferences.Turns := Books.Settings.System_Turn;
    Assert (Typeset_Value (V, S, Voice_Speed_Row) = "100 %", "the voice's speed row");
+   --  The toolbar drawn like Files': icon buttons in groups, the menu at
+   --  the right end, each found again where it is drawn, with its state
+   --  and tooltip.
+   declare
+      Found : Tool;
+      Node : Natural := 0;
+   begin
+      for T in Tool loop
+         declare
+            Icon : constant Guikit.Draw.Icon_Asset := Books.Rendering.Icons.Shape (T);
+         begin
+            Assert (Icon.Valid and then not (Icon.Rectangles.Is_Empty and then Icon.Triangles.Is_Empty),
+                    "an icon for " & T'Image);
+         end;
+         Assert (Tool_At (V, Float (Tool_X (V, T) + Tool_Width (V) / 2), 29.0, Found) and then Found = T,
+                 "the button of " & T'Image & " where it is drawn");
+         if T /= Tool'Last then
+            Assert (Tool_X (V, Tool'Succ (T)) >= Tool_X (V, T) + Tool_Width (V), "the buttons apart");
+         end if;
+      end loop;
+      Assert (Tool_Width (V) = 40 and then Tool_X (V, Open_File) = 8
+              and then Tool_X (V, Menu_Button) = 1000 - 8 - 40, "Files' sizes, the menu at the right end");
+      Assert (not Tool_At (V, Float (Tool_X (V, Prev)) - 6.0, 29.0, Found), "no button between groups");
+      Assert (not Tool_At (V, 500.0, 29.0, Found), "nor between the tools and the menu");
+      Assert (not Tool_At (V, 20.0, 70.0, Found), "nor below the bar");
+      V.Focus_Mode := True;
+      Assert (not Tool_At (V, 20.0, 29.0, Found), "nor with the bar hidden");
+      V.Focus_Mode := False;
+      V.Width := 300;
+      Assert (Tool_X (V, Fullscreen) + Tool_Width (V) <= Tool_X (V, Menu_Button)
+              and then Tool_X (V, Menu_Button) + Tool_Width (V) <= 300, "a narrow window's buttons fit");
+      V.Width := 1000;
+      --  What each can do: the book's tools need a book, previous a page
+      --  before this one, the first.
+      Assert (Tool_Enabled (V, null, Open_File) and then Tool_Enabled (V, null, Menu_Button)
+              and then not Tool_Enabled (V, null, Find_Text) and then not Tool_Enabled (V, null, Next),
+              "without a book");
+      Assert (Tool_Enabled (V, S'Access, Find_Text) and then Tool_Enabled (V, S'Access, Next)
+              and then not Tool_Enabled (V, S'Access, Prev), "on the first page");
+      Assert (not Tool_On (V, S'Access, Notes_List) and then not Tool_On (V, S'Access, Fullscreen), "none on");
+      V.Panel := True;
+      V.Notes := True;
+      Assert (Tool_On (V, S'Access, Notes_List) and then not Tool_On (V, S'Access, Table_Of_Contents), "the notes");
+      V.Notes := False;
+      Assert (Tool_On (V, S'Access, Table_Of_Contents), "the contents");
+      V.Panel := False;
+      V.Full_Screen := True;
+      Assert (Tool_On (V, S'Access, Fullscreen), "full screen");
+      V.Full_Screen := False;
+      Assert (Tool_Tip (Table_Of_Contents) = "Contents (T)" and then Tool_Tip (Open_File) = "Open (Ctrl+O)"
+              and then Tool_Tip (Prev) = "Previous (Page Up)", "the tooltips");
+      --  Drawn: each button named, with its tooltip, previous disabled;
+      --  hovered, pressed and with its tooltip shown.
+      Draw (S'Access, V, Font, Frame);
+      for I in V.Access_Tree.First_Index .. V.Access_Tree.Last_Index loop
+         if V.Access_Tree (I).Role = Guikit.Draw.Role_Button
+           and then To_String (V.Access_Tree (I).Name) = "Previous"
+         then
+            Node := I;
+         end if;
+      end loop;
+      Assert (Node > 0 and then not V.Access_Tree (Node).Enabled
+              and then To_String (V.Access_Tree (Node).Description) = "Previous (Page Up)", "previous drawn");
+      V.Hover_X := Tool_X (V, Next) + 4;
+      V.Hover_Y := 20;
+      Assert (Hovered (V, Found) and then Found = Next, "hovered");
+      V.Show_Tip := True;
+      Draw (S'Access, V, Font, Frame);
+      V.Pointer_Down := True;
+      Draw (S'Access, V, Font, Frame);
+      V.Pointer_Down := False;
+      V.Show_Tip := False;
+      V.Hover_X := -1;
+      Assert (not Hovered (V, Found), "not hovered");
+   end;
    --  A label of a right-to-left language drawn right to left, its Arabic
    --  letters joined: "Open" in Arabic is feh, teh, hah, drawn as hah's
    --  final form, teh's medial and feh's initial; in Hebrew, its letters

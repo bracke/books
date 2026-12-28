@@ -1826,6 +1826,7 @@ package body Books.Desktop is
                      BX : Float := E.X * Float (V.Width) / Float (X);
                      BY : Float := E.Y * Float (V.Height) / Float (Y);
                      A, B : Positive;
+                     Button : Tool;
                      Address : Unbounded_String;
                   begin
                      if E.Dragging then
@@ -1852,16 +1853,19 @@ package body Books.Desktop is
                            Drag_Tab := 0;
                         end if;
                         return;
-                     elsif not V.Focus_Mode and then BY in 0.0 .. Float (Px (V, 58)) - 1.0 and then BX >= 0.0
-                       and then BX < Float (Button_Width (V) * (Tool'Pos (Tool'Last) + 1))
-                     then
+                     elsif Tool_At (V, BX, BY, Button) then
                         declare
-                           Button : constant Tool := Tool'Val (Integer (Float'Floor (BX)) / Button_Width (V));
                            Keys : constant array (Tool) of K.Key :=
                              [K.O, K.T, K.Page_Up, K.Page_Down, K.F, K.B, K.M, K.F6, K.D, K.F11, K.F1];
                         begin
-                           Dispatch ((Key => Keys (Button), Primary => Button in Open_File | Find_Text, others => <>));
+                           if Tool_Enabled (V, S, Button) then
+                              Dispatch ((Key => Keys (Button), Primary => Button in Open_File | Find_Text,
+                                         others => <>));
+                           end if;
                         end;
+                        return;
+                     elsif not V.Focus_Mode and then V.Input = Reading and then BY in 0.0 .. Float (Px (V, 58)) - 1.0
+                     then
                         return;
                      elsif not V.Focus_Mode and then V.Count > 1
                        and then BY in Float (Px (V, 58)) .. Float (Top (V)) - 1.0
@@ -2163,6 +2167,11 @@ package body Books.Desktop is
       --  The hand over a link, an element's or one a drawing draws, the
       --  arrow elsewhere: set only when it changes.
       Pointer_Over_Link : Boolean := False;
+      --  The tool the pointer was last over, and since when: its tooltip
+      --  shows once the pointer has rested there half a second, as Files'.
+      Tip_Tool : Tool := Tool'First;
+      Tip_Over : Boolean := False;
+      Tip_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
       procedure Update_Pointer is
          X, Y : Glfw.Size;
          Over : Boolean := False;
@@ -2171,6 +2180,37 @@ package body Books.Desktop is
             return;
          end if;
          Win.Get_Size (X, Y);
+         if X > 0 and then Y > 0 then
+            declare
+               Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+               HX : constant Integer := Integer (Float'Floor (Win.X * Float (V.Width) / Float (X)));
+               HY : constant Integer := Integer (Float'Floor (Win.Y * Float (V.Height) / Float (Y)));
+               Under : Tool;
+               Now_Over : Boolean;
+               Was : constant Boolean := Hovered (V, Under);
+               Was_Tool : constant Tool := Under;
+               Was_Down : constant Boolean := V.Pointer_Down;
+               Was_Tip : constant Boolean := V.Show_Tip;
+               Full : constant Boolean := W.Full_Screen.Is_Full_Screen (Native);
+            begin
+               V.Hover_X := (if HX in 0 .. V.Width - 1 and then HY in 0 .. V.Height - 1 then HX else -1);
+               V.Hover_Y := (if V.Hover_X >= 0 then HY else -1);
+               V.Pointer_Down := Win.Pressed;
+               Now_Over := Hovered (V, Under);
+               if Now_Over /= Tip_Over or else (Now_Over and then Under /= Tip_Tool) or else V.Pointer_Down then
+                  Tip_Over := Now_Over;
+                  Tip_Tool := Under;
+                  Tip_Since := Now;
+               end if;
+               V.Show_Tip := Now_Over and then not V.Pointer_Down and then Now - Tip_Since >= 0.5;
+               if Was /= Now_Over or else (Now_Over and then Was_Tool /= Under) or else Was_Down /= V.Pointer_Down
+                 or else Was_Tip /= V.Show_Tip or else Full /= V.Full_Screen
+               then
+                  V.Full_Screen := Full;
+                  Win.Dirty := True;
+               end if;
+            end;
+         end if;
          if X > 0 and then Y > 0 and then Active /= null and then not Active.Loading and then Active.Status = OK
            and then V.Input = Reading and then not Win.Pressed
          then

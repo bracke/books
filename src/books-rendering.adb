@@ -19,6 +19,7 @@ with Books.Limits;
 with Books.Last_Resort;
 
 with Books.Online;
+with Books.Rendering.Icons;
 package body Books.Rendering is
    use type Settings.Action;
    use type Limits.Size;
@@ -134,7 +135,54 @@ package body Books.Rendering is
    function Height (V : View) return Positive is (Integer'Max (1, V.Height - Top (V) - Px (V, 60)));
    function Left (V : View) return Natural is
      (Sidebar (V) + (V.Width - Sidebar (V) - (if Two (V) then 2 * Width (V) + 32 else Width (V))) / 2);
-   function Button_Width (V : View) return Positive is (Integer'Max (1, V.Width / (Tool'Pos (Tool'Last) + 1)));
+   --  Files' toolbar at the display scale: buttons up to 40 wide, a gap of
+   --  12 between groups, 8 at either end; narrower buttons where the
+   --  window is too narrow for that.
+   function Tool_Width (V : View) return Natural is
+     (Integer'Max (1, Integer'Min (Px (V, 40), (V.Width - Px (V, 16) - 4 * Px (V, 12)) / (Tool'Pos (Tool'Last) + 1))));
+   function Group_Of (Action : Tool) return Natural is
+     (case Action is
+         when Open_File | Table_Of_Contents => 0,
+         when Prev | Next => 1,
+         when Find_Text | Mark | Notes_List => 2,
+         when Page_Mode | Theme | Fullscreen => 3,
+         when Menu_Button => 4);
+   function Tool_X (V : View; Action : Tool) return Natural is
+     (if Action = Menu_Button then Integer'Max (0, V.Width - Px (V, 8) - Tool_Width (V))
+      else Px (V, 8) + Tool'Pos (Action) * Tool_Width (V) + Group_Of (Action) * Px (V, 12));
+   function Tool_At (V : View; X, Y : Float; Action : out Tool) return Boolean is
+   begin
+      Action := Tool'First;
+      if V.Focus_Mode or else V.Input /= Reading or else Y < 0.0 or else Y >= Float (Px (V, 58)) then
+         return False;
+      end if;
+      for T in Tool loop
+         if X >= Float (Tool_X (V, T)) and then X < Float (Tool_X (V, T) + Tool_Width (V)) then
+            Action := T;
+            return True;
+         end if;
+      end loop;
+      return False;
+   end Tool_At;
+   function Hovered (V : View; Action : out Tool) return Boolean is
+     (V.Hover_X >= 0 and then V.Hover_Y >= 0
+      and then Tool_At (V, Float (V.Hover_X) + 0.5, Float (V.Hover_Y) + 0.5, Action));
+   function Shown (S : access constant Reader.Session) return Boolean is
+     (S /= null and then not S.Loading and then S.Status = OK);
+   function Tool_Enabled (V : View; S : access constant Reader.Session; Action : Tool) return Boolean is
+     (case Action is
+         when Open_File | Page_Mode | Theme | Fullscreen | Menu_Button => True,
+         when Prev => Shown (S) and then (S.Page > 1 or else V.Scroll > 0 or else Reader.Neighbour (S.all, False) > 0),
+         when Next => Shown (S) and then not Reader.At_Book_End (S.all, (if V.Display = Spread then 2 else 1)),
+         when Table_Of_Contents | Find_Text | Mark | Notes_List => Shown (S));
+   function Tool_On (V : View; S : access constant Reader.Session; Action : Tool) return Boolean is
+     (case Action is
+         when Table_Of_Contents => V.Panel and then not (V.Notes or else V.Info or else V.Typeset),
+         when Notes_List => V.Panel and then V.Notes,
+         when Mark => Shown (S) and then Reader.Mark_At_Page (S.all) > 0,
+         when Fullscreen => V.Full_Screen,
+         when others => False);
+   function Tool_Tip (Action : Tool) return String is (Text ("tip." & Action'Image));
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
    function Landscape (V : View) return Boolean is (V.Width > V.Height);
@@ -407,6 +455,7 @@ package body Books.Rendering is
       Batch : out Guikit.Vulkan.Submission_Batch)
    is
       Background, Overlay : Rectangle_Command_Vectors.Vector;
+      Shapes : Triangle_Command_Vectors.Vector;
       Icons : Icon_Command_Vectors.Vector;
       Images : Image_Quad_Vectors.Vector;
       Run : Text_Render_Result;
@@ -597,14 +646,50 @@ package body Books.Rendering is
 
       procedure Describe (Role : Accessibility_Role; Name : String; X, Y, W, H : Natural;
                           Focused : Boolean := False; Selected : Boolean := False;
-                          More : Accessibility_Detail := (others => <>)) is
+                          More : Accessibility_Detail := (others => <>); Enabled : Boolean := True;
+                          Description : String := "") is
       begin
          V.Access_Tree.Append (Accessibility_Node'
            (Role => Role, Name => To_Unbounded_String (Name), X => X, Y => Y, Width => W, Height => H,
-            Focused => Focused, Selected => Selected, others => <>));
+            Focused => Focused, Selected => Selected, Enabled => Enabled,
+            Description => To_Unbounded_String (Description)));
          V.Access_Details.Append (More);
          V.Access_Spans.Append (Documents.Text_Span'(First => 0, Limit => 0));
       end Describe;
+
+      --  A rectangle's outline, one pixel wide.
+      procedure Outline (X, Y, W, H : Integer; Color : Render_Color) is
+      begin
+         Box (X, Y, W, 1, Color);
+         Box (X, Y + H - 1, W, 1, Color);
+         Box (X, Y, 1, H, Color);
+         Box (X + W - 1, Y, 1, H, Color);
+      end Outline;
+
+      --  An icon's shapes Size square at (X, Y), as triangles at sub-pixel
+      --  precision in one colour, as Files draws its toolbar's.
+      procedure Paint_Icon (Asset : Icon_Asset; X, Y, Size : Natural; Color : Render_Color) is
+         function GX (G : Natural) return Float is (Float (X) + Float (Size) * Float (G) / Float (Asset.Grid));
+         function GY (G : Natural) return Float is (Float (Y) + Float (Size) * Float (G) / Float (Asset.Grid));
+      begin
+         if not Asset.Valid or else Size = 0 or else X + Size > V.Width or else Y + Size > V.Height then
+            return;
+         end if;
+         for R of Asset.Rectangles loop
+            declare
+               X1 : constant Float := GX (R.Grid_X);
+               Y1 : constant Float := GY (R.Grid_Y);
+               X2 : constant Float := GX (R.Grid_X + R.Grid_W);
+               Y2 : constant Float := GY (R.Grid_Y + R.Grid_H);
+            begin
+               Shapes.Append (Triangle_Command'(X1, Y1, X2, Y1, X2, Y2, Color));
+               Shapes.Append (Triangle_Command'(X1, Y1, X2, Y2, X1, Y2, Color));
+            end;
+         end loop;
+         for T of Asset.Triangles loop
+            Shapes.Append (Triangle_Command'(GX (T.X1), GY (T.Y1), GX (T.X2), GY (T.Y2), GX (T.X3), GY (T.Y3), Color));
+         end loop;
+      end Paint_Icon;
 
       --  How wide Value is drawn by Label at Size.
       function Measure (Value : String; Size : Float := 15.0) return Float is
@@ -1452,19 +1537,49 @@ package body Books.Rendering is
       Box (0, 0, V.Width, V.Height, Main_Color);
       if not V.Focus_Mode then
          Box (0, 0, V.Width, P (58), Toolbar_Color);
+         Box (0, P (58) - 1, V.Width, 1, Border_Color);
          Box (0, V.Height - P (38), V.Width, P (38), Bottom_Bar_Color);
+         Box (0, V.Height - P (38), V.Width, 1, Border_Color);
       end if;
       if V.Input = Reading then
          if not V.Focus_Mode then
-            for Action in Tool loop
-               declare
-                  X : constant Natural := Tool'Pos (Action) * Button_Width (V);
-                  Caption : constant String := Text ("tool." & Action'Image);
-               begin
-                  Describe (Role_Button, Caption, X, 0, Button_Width (V), P (58));
-                  Label (Caption, X + P (8), P (35), X + Button_Width (V) - P (3));
-               end;
-            end loop;
+            --  Files' toolbar buttons: an icon, the box only while pressed,
+            --  on or hovered, the icon dimmed while the tool can do nothing.
+            declare
+               Under : Tool;
+               Pointed : constant Boolean := Hovered (V, Under);
+               W : constant Natural := Tool_Width (V);
+               Pad : constant Natural := Integer'Min (P (2), W / 6);
+               Button_Y : constant Natural := P (9);
+               Button_H : constant Natural := P (40);
+               Size : constant Natural := Integer'Max (0, Integer'Min (P (24), W - 2 * Pad));
+               Divider : constant Natural := Integer'Max (1, P (58) / 3);
+            begin
+               for Action in Tool loop
+                  declare
+                     X : constant Natural := Tool_X (V, Action);
+                     Caption : constant String := Text ("tool." & Action'Image);
+                     Enabled : constant Boolean := Tool_Enabled (V, S, Action);
+                     On : constant Boolean := Tool_On (V, S, Action);
+                     Over_It : constant Boolean := Pointed and then Under = Action and then Enabled;
+                  begin
+                     if Action in Prev | Find_Text | Page_Mode then
+                        Box (X - P (6), (P (58) - Divider) / 2, 1, Divider, Border_Color);
+                     end if;
+                     if W > 2 * Pad and then (On or else Over_It) then
+                        Box (X + Pad, Button_Y, W - 2 * Pad, Button_H,
+                             (if Over_It and then V.Pointer_Down then Pressed_Color
+                              elsif On then Selection_Color else Hover_Color));
+                        Outline (X + Pad, Button_Y, W - 2 * Pad, Button_H, Border_Color);
+                     end if;
+                     Paint_Icon (Books.Rendering.Icons.Shape (Action), X + (W - Size) / 2,
+                                 Button_Y + (Button_H - Size) / 2, Size,
+                                 (if Enabled then Text_Color else Disabled_Text_Color));
+                     Describe (Role_Button, Caption, X, 0, W, P (58), Selected => On, Enabled => Enabled,
+                               Description => Tool_Tip (Action));
+                  end;
+               end loop;
+            end;
             if V.Count > 1 then
                for I in 1 .. V.Count loop
                   declare
@@ -2038,6 +2153,27 @@ package body Books.Rendering is
       elsif V.Overflow then
          Label (Text ("error.limit"), P (12), V.Height - P (46), V.Width, Error_Text_Color);
       end if;
+      --  The tooltip of the tool the pointer rests on, over everything,
+      --  under its button and inside the window.
+      declare
+         Under : Tool;
+      begin
+         if V.Show_Tip and then not V.Pointer_Down and then Hovered (V, Under) then
+            declare
+               Tip : constant String := Tool_Tip (Under);
+               Tip_W : constant Integer := Integer'Min (V.Width, Integer (Measure (Tip, 13.0)) + P (16));
+               Tip_X : constant Integer :=
+                 Integer'Max (0, Integer'Min (Tool_X (V, Under) + (Tool_Width (V) - Tip_W) / 2, V.Width - Tip_W));
+               Tip_Y : constant Integer := P (54);
+            begin
+               Over := True;
+               Box (Tip_X, Tip_Y, Tip_W, P (26), Pane_Color);
+               Outline (Tip_X, Tip_Y, Tip_W, P (26), Border_Color);
+               Label (Tip, Tip_X + P (8), Tip_Y + P (18), Tip_X + Tip_W - P (4), Size => 13.0);
+               Over := False;
+            end;
+         end if;
+      end;
       V.Version := V.Version mod (Natural'Last - 1) + 1;
       Run.Status := Text_Render_Success;
       Run.Atlas_Width := Font.Atlas_Width;
@@ -2053,7 +2189,7 @@ package body Books.Rendering is
       Run.Atlas_Dirty := True;
       Run.Atlas_Version := V.Version;
       Batch := Guikit.Vulkan.Build_Submission
-        (Background, Triangle_Command_Vectors.Empty_Vector, Icons,
+        (Background, Shapes, Icons,
          Overlay,
          (Width => V.Width, Height => V.Height, Main_Width => Width (V), Main_Height => Height (V), others => <>),
          V.Theme, Run, Images);

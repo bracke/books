@@ -53,6 +53,9 @@ Drop files on the window or press Ctrl+O to browse folders. Click a row or use U
 You can also type or paste a path relative to the displayed folder or an absolute path.
 Ctrl+Tab switches tabs, Ctrl+W closes
 one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
+The toolbar looks like Files': icon buttons in groups, the menu at its right end. A button
+lights up under the pointer, shows as on while its panel or full screen is, and dims while it
+can do nothing. Rest the pointer on one for its name and key.
 
 | Action | Controls |
 |---|---|
