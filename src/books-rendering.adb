@@ -1949,7 +1949,13 @@ package body Books.Rendering is
             Over := False;
             for N of Nodes loop
                V.Access_Tree.Append (N);
-               V.Access_Details.Append (Accessibility_Detail'(others => <>));
+               --  A setting's list or field tells a screen reader its value,
+               --  which the panel gives only as the node's description.
+               V.Access_Details.Append
+                 (Accessibility_Detail'
+                    (Value => (if V.Input = Settings_Form and then N.Role in Role_Combo_Box | Role_Text_Input
+                               then N.Description else Null_Unbounded_String),
+                     others => <>));
                V.Access_Spans.Append (Documents.Text_Span'(First => 0, Limit => 0));
             end loop;
          end;

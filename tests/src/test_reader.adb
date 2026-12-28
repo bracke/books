@@ -357,6 +357,8 @@ begin
          use Guikit.Settings_Panel;
          Fields : constant Field_Vectors.Vector := Setting_Fields (V, R'Access);
          Sections : Natural := 0;
+         Lists : Natural := 0;
+         Spacing_Seen : Boolean := False;
       begin
          for F of Fields loop
             if F.Kind = Section then
@@ -377,6 +379,20 @@ begin
          Draw (R'Access, V, Font, Batch);
          Assert ((for some N of V.Access_Tree => Ada.Strings.Fixed.Index
                     (To_String (N.Name), Books.Localization.Text ("typeset.SPACING_ROW")) > 0), "its fields named");
+         --  Each list a screen reader reaches tells it its value: the line
+         --  spacing the book's own.
+         for I in V.Access_Tree.First_Index .. V.Access_Tree.Last_Index loop
+            if V.Access_Tree (I).Role = Guikit.Draw.Role_Combo_Box then
+               Lists := Lists + 1;
+               Assert (Length (V.Access_Details (I).Value) > 0, "a value: " & To_String (V.Access_Tree (I).Name));
+               if To_String (V.Access_Tree (I).Name) = Books.Localization.Text ("typeset.SPACING_ROW") then
+                  Assert (To_String (V.Access_Details (I).Value) = Books.Localization.Text ("typeset.book"),
+                          "the spacing's value");
+                  Spacing_Seen := True;
+               end if;
+            end if;
+         end loop;
+         Assert (Lists > 3 and then Spacing_Seen, "lists drawn" & Lists'Image);
          Assert (Settings_Close_At (V, 1, V.Height - 1), "closed by a click outside");
          V.Input := Reading;
          V.Announcement := Null_Unbounded_String;
