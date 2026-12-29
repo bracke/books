@@ -5,7 +5,7 @@ package Books.Errors with Pure is
                  Unsupported_Method, Too_Large, Stopped, Source_Changed, Missing,
                  Invalid_Mimetype, Invalid_URI, Invalid_XML, Invalid_Package, Unsupported_Content,
                  Save_Error, Layout_Error, Window_Error, No_Selection, No_Match, No_Speech,
-                 No_Sound, Invalid_Pattern);
+                 No_Sound, Invalid_Pattern, Plain_Copy);
 
    --  Stable catalogue keys are independent of ordinal positions.
    function Key (Value : Code) return String is
@@ -38,7 +38,8 @@ package Books.Errors with Pure is
          when No_Match => "error.no_match",
          when No_Speech => "error.speech",
          when No_Sound => "error.sound",
-         when Invalid_Pattern => "error.pattern");
+         when Invalid_Pattern => "error.pattern",
+         when Plain_Copy => "error.plain_copy");
 
    function Kind (Value : Code) return Category is
      (case Value is
@@ -51,6 +52,6 @@ package Books.Errors with Pure is
          when Source_Changed => Stale,
          when Save_Error => Persistence,
          when Layout_Error | Window_Error => Renderer,
-         when No_Speech | No_Sound => Unsupported,
+         when No_Speech | No_Sound | Plain_Copy => Unsupported,
          when others => Malformed);
 end Books.Errors;

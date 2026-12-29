@@ -44,7 +44,7 @@ See [task status](docs/TASK_STATUS.md), [supported formats](docs/FORMAT_SUPPORT.
 defines the V1 acceptance criteria.
 
 Licensed under MIT OR Apache-2.0 WITH LLVM-exception. Font terms are in
-[DejaVu-NOTICE](share/fonts/DejaVu-NOTICE).
+[DejaVu-NOTICE](share/fonts/DejaVu-NOTICE) and [Noto-NOTICE](share/fonts/Noto-NOTICE).
 
 ## Reading controls
 
@@ -60,7 +60,7 @@ can do nothing. Rest the pointer on one for its name and key.
 | Action | Controls |
 |---|---|
 | Command palette | Ctrl+P, F1 or Menu opens Files' command palette: type to filter the commands, arrows and Enter or a click to run one. Alt+1–9 assigns Alt+digit to the highlighted command, Alt+Backspace removes it |
-| Language | Ctrl+L cycles the system's language and the 16 languages Books speaks. Labels in Arabic, Persian, Hebrew, Urdu and Yiddish are drawn right to left, Arabic letters joined; the window itself is not mirrored |
+| Language | Ctrl+L cycles the system's language and the 16 languages Books speaks. In Arabic, Persian, Hebrew, Urdu and Yiddish the window is mirrored as Files' is: toolbar, panels, menus and bars reflected, the arrows turned, the sidebar on the right; the page moves beside it but keeps the book's direction, as do text fields. Labels are drawn right to left, Arabic letters joined, Urdu's with the bundled Noto Sans Arabic UI |
 | Go to a page | Ctrl+G counts pages in linear chapters for the current layout. Type a page number and press Enter |
 | Turn pages | Arrows, wheel, Page Up, Page Down or Space |
 | Move between linear chapters | Ctrl+Page Up or Ctrl+Page Down |
@@ -71,7 +71,7 @@ can do nothing. Rest the pointer on one for its name and key.
 | Web link | Click to review the address, then Ctrl+Enter to open it in the default browser or Esc to cancel |
 | Search | Ctrl+F or a click in the toolbar's search box, type, Enter or Shift+Enter, then F3 or Shift+F3; Ctrl+Enter lists every match. While typing, F4 toggles case, F5 accents, F6 whole words and F7 a regular expression (Regexp's syntax, in UTF-8, accents as written); the box's four chips toggle the same. Every match on the page is painted until Escape |
 | List matches | Ctrl+Enter in Find, then arrows and Enter. Results stop at 100 and indicate truncation |
-| Select and copy | Drag over text; hold the pointer above or below the text, or turn the wheel while holding the button, to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter, Ctrl+C to copy |
+| Select and copy | Drag over text; hold the pointer above or below the text, or turn the wheel while holding the button, to cross pages or chapters. Shift+Left or Shift+Right to extend, Ctrl+A for the chapter. A double click selects a word, a triple click its paragraph. Ctrl+C copies plain text; Ctrl+Shift+C copies formatted text (HTML with headings, bold, italic, underline, strike and web links) beside it, on Windows and macOS; Linux's clipboard tools hold one type, so there it copies plain text and says so. A right click, Shift+F10 or the Menu key opens the text's menu: copy, copy formatted, select all, highlight, note, look up, read aloud |
 | Extend across chapters | Shift+Page Down or Shift+Page Up for a chapter at a time. Shift+arrows extend by cluster |
 | Bookmarks | B toggles the page bookmark, Shift+B jumps to the next |
 | Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color. With the notes panel (M) open, Ctrl+F filters it by note, quote or "bookmark" as you type (case and accents aside); Enter keeps the filter, an empty one shows all |

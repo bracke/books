@@ -11,6 +11,8 @@ with Books.Localization; use Books.Localization;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Guikit.Utf8;
+with Guikit.Widgets;
+with Guikit.Mirroring;
 with Guikit.Shared_Bytes;
 with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
@@ -330,18 +332,28 @@ package body Books.Rendering is
    end Search_Field_At;
 
    function Search_Chip_At (V : View; X, Y : Integer) return Natural is
-      CX, CW : Natural;
+      CX, CW, FX, FW : Natural;
+      In_Box : Integer := X;
    begin
       if Search_Field_At (V, X, Y) then
+         --  A mirrored frame moves the box without reflecting it.
+         Search_Field (V, FX, FW);
+         if V.Mirrored then
+            In_Box := 2 * FX + FW - 1 - X;
+         end if;
          for Chip in 1 .. Chips loop
             Search_Chip (V, Chip, CX, CW);
-            if X >= CX and then X < CX + CW then
+            if In_Box >= CX and then In_Box < CX + CW then
                return Chip;
             end if;
          end loop;
       end if;
       return 0;
    end Search_Chip_At;
+
+   function Chip_Tip (Chip : Positive) return String is
+     (Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left)) & " (F"
+      & Ada.Strings.Fixed.Trim (Natural'Image (Chip + 3), Ada.Strings.Left) & ")");
 
    function Chip_On (Settings : Search.Options; Chip : Positive) return Boolean is
      (case Chip is
@@ -356,6 +368,51 @@ package body Books.Rendering is
       Search_Field (V, FX, FW);
       return FW > 0;
    end Search_Field_Wide;
+
+   function Context_Height (V : View; Row : Positive) return Positive is
+     (if Settings."=" (Context_Items (Row), Settings.Unassigned) then Px (V, 9) else Px (V, 28));
+
+   procedure Context_Region (V : View; X, Y, W, H : out Natural) is
+   begin
+      W := Natural'Min (V.Width, Px (V, 320));
+      H := 2 * Px (V, 4);
+      for Row in Context_Items'Range loop
+         H := H + Context_Height (V, Row);
+      end loop;
+      H := Natural'Min (V.Height, H);
+      X := Natural'Min (V.Menu_X, V.Width - W);
+      --  Below the pointer where it fits, else above it.
+      Y := (if V.Menu_Y + H <= V.Height then V.Menu_Y else Natural'Max (0, V.Menu_Y - H));
+   end Context_Region;
+
+   function Context_Row_At (V : View; X, Y : Integer) return Natural is
+      MX, MY, MW, MH : Natural;
+      Row_Y : Integer;
+   begin
+      Context_Region (V, MX, MY, MW, MH);
+      if V.Input /= Context_Menu or else X < MX or else X >= MX + MW then
+         return 0;
+      end if;
+      Row_Y := MY + Px (V, 4);
+      for Row in Context_Items'Range loop
+         if Y >= Row_Y and then Y < Row_Y + Context_Height (V, Row) then
+            return (if Settings."=" (Context_Items (Row), Settings.Unassigned) then 0 else Row);
+         end if;
+         Row_Y := Row_Y + Context_Height (V, Row);
+      end loop;
+      return 0;
+   end Context_Row_At;
+
+   function Context_Enabled (S : access constant Reader.Session; Row : Positive) return Boolean is
+      Item : constant Settings.Action := Context_Items (Row);
+   begin
+      if Item = Settings.Unassigned or else not Shown (S) then
+         return False;
+      elsif Item in Settings.Select_All | Settings.Read_Aloud then
+         return True;
+      end if;
+      return S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty;
+   end Context_Enabled;
 
    function Bar_Top (V : View) return Natural is (Natural'Max (0, V.Height - Px (V, 38)));
 
@@ -710,9 +767,18 @@ package body Books.Rendering is
       end if;
    end Follow_Turn;
 
+   --  A pointer X in a mirrored view's reflected frame as the page counts it:
+   --  pages move by the sidebar's width rather than being reflected.
+   function Page_X (V : View; X : Float) return Float is
+     (if V.Mirrored then Float (V.Width) - X + Float (Sidebar (V)) else X);
+
+   function Pointer_X (V : View; Page_X : Float) return Float is
+     (if V.Mirrored then Float (V.Width) - Page_X + Float (Sidebar (V)) else Page_X);
+
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive) is
       Second : Boolean := False;
    begin
+      X := Page_X (V, X);
       Y := Y - Float (Top (V));
       if Two (V) then
          Second := S.Pub.RTL xor
@@ -738,11 +804,12 @@ package body Books.Rendering is
    end Locate;
    procedure Face (V : View; S : in out Reader.Session; X : Float) is
       Index : constant Natural := Natural (S.Doc.Occurrence);
+      On_Page : constant Float := Page_X (V, X);
    begin
       if Two (V) and then S.Doc.Fixed and then Reader.In_Spreads (S, Index, Landscape (V)) then
          declare
             Pair : constant Reader.Spread_Pages := Reader.Spread_Of (S, Index, Landscape (V));
-            Second : constant Boolean := S.Pub.RTL xor (X >= Float (Area_Origin (V, False, True) - 16));
+            Second : constant Boolean := S.Pub.RTL xor (On_Page >= Float (Area_Origin (V, False, True) - 16));
          begin
             if Second and then Pair.First = Index and then Pair.Second /= 0 and then Reader.Ready (S, True) then
                Reader.Adopt (S, True);
@@ -768,12 +835,22 @@ package body Books.Rendering is
       --  A full atlas is emptied and packed again rather than drawing U+FFFD:
       --  layout keeps only advances, and Draw takes a frame's glyphs again.
       Font.Set_Atlas_Eviction (True);
+      --  Arabic script in every form first, bundled: DejaVu Sans lacks the
+      --  Urdu letters heh goal and yeh barree and their joined forms, which a
+      --  host may have no font for either.
+      declare
+         Status : constant Textrender.Status_Code := Font.Add_Fallback_Font
+           (Hostkit.Resources.Beside_Executable ("share/fonts/" & Arabic_Face));
+         pragma Unreferenced (Status);
+      begin
+         null;
+      end;
       for Path of Guikit.Fonts.Fallback_Font_Paths (Primary) loop
          declare
             Bytes : Limits.Size := Limits.Max_Fallback_Fonts + 1;
          begin
             Bytes := Limits.Size (Ada.Directories.Size (Path));
-            if Ada.Directories.Simple_Name (Path) not in "DejaVuSans.ttf" | Books.Math.Face_File
+            if Ada.Directories.Simple_Name (Path) not in "DejaVuSans.ttf" | Books.Math.Face_File | Arabic_Face
               and then Limits.Fits (Used, Bytes, Limits.Max_Fallback_Fonts)
               and then Font.Add_Fallback_Font (Path) = Textrender.Success
             then
@@ -846,8 +923,39 @@ package body Books.Rendering is
       Used_Embedded : Boolean := False;
       Frame_Bytes : Limits.Size := 0;
       Checked, Room : Boolean := False;
-      Kept : Boolean with Unreferenced;
+      Kept_Room : Boolean with Unreferenced;
       function P (N : Integer) return Integer is (Px (V, N));
+
+      --  What a mirrored frame keeps unreflected: the commands drawn between
+      --  Keep and Kept, moved as their box (X0 .. X1) is reflected, so what
+      --  is inside it keeps its own direction: a page, a text field.
+      type Counts is array (1 .. 8) of Natural;
+      type Keep_Span is record
+         Shift : Integer := 0;
+         From, To : Counts := [others => 0];
+      end record;
+      package Keep_Vectors is new Ada.Containers.Vectors (Positive, Keep_Span);
+      Keeps : Keep_Vectors.Vector;
+      --  The glyphs of one label, reflected as one line.
+      type Glyph_Run is record
+         Over : Boolean := False;
+         First, Last : Natural := 0;
+      end record;
+      package Run_Vectors is new Ada.Containers.Vectors (Positive, Glyph_Run);
+      Runs : Run_Vectors.Vector;
+      function Now return Counts;
+      procedure Keep (X0, X1 : Integer) is
+      begin
+         if V.Mirrored then
+            Keeps.Append (Keep_Span'(Shift => V.Width - X0 - X1, From => Now, To => [others => Natural'Last]));
+         end if;
+      end Keep;
+      procedure Kept is
+      begin
+         if V.Mirrored and then not Keeps.Is_Empty then
+            Keeps (Keeps.Last_Index).To := Now;
+         end if;
+      end Kept;
 
       --  Whether the chapter's book fonts may be drawn: their atlas joins
       --  the renderer's in V.Combined, charged against the display pool
@@ -892,6 +1000,118 @@ package body Books.Rendering is
          return Load (C, Italic);
       end Load_Document;
 
+      --  The frame reflected for a right-to-left language: each command's
+      --  box reflected across the window, a label's glyphs as one line, a
+      --  triangle point by point (so an arrow turns); what Keep kept moved
+      --  by its span's shift instead.
+      procedure Mirror_Frame is
+         Wt : constant Integer := V.Width;
+         --  The shift of the kept span holding item I of list K, if any.
+         function Kept_Shift (K : Positive; I : Positive; Shift : out Integer) return Boolean is
+         begin
+            for Span of Keeps loop
+               if I > Span.From (K) and then I <= Span.To (K) then
+                  Shift := Span.Shift;
+                  return True;
+               end if;
+            end loop;
+            Shift := 0;
+            return False;
+         end Kept_Shift;
+         function Clamped (X : Integer) return Natural is (Natural'Max (0, X));
+         procedure Rectangles (Items : in out Rectangle_Command_Vectors.Vector; K : Positive) is
+            D : Integer;
+         begin
+            for I in 1 .. Items.Last_Index loop
+               declare
+                  R : Rectangle_Command renames Items (I);
+               begin
+                  R.X := Clamped (if Kept_Shift (K, I, D) then R.X + D else Wt - R.X - R.Width);
+               end;
+            end loop;
+         end Rectangles;
+         procedure Glyphs (Items : in out Glyph_Command_Vectors.Vector; K : Positive; Over_List : Boolean) is
+            Done : array (1 .. Natural (Items.Length)) of Boolean := [others => False];
+            D : Integer;
+         begin
+            for R of Runs loop
+               if R.Over = Over_List and then R.Last <= Items.Last_Index then
+                  declare
+                     Low : Float := Float'Last;
+                     High : Float := Float'First;
+                     Move : Float;
+                  begin
+                     if Kept_Shift (K, R.First, D) then
+                        Move := Float (D);
+                     else
+                        for I in R.First .. R.Last loop
+                           Low := Float'Min (Low, Items (I).X);
+                           High := Float'Max (High, Items (I).X + Items (I).Width);
+                        end loop;
+                        Move := Float (Wt) - Low - High;
+                     end if;
+                     for I in R.First .. R.Last loop
+                        if not Done (I) then
+                           Items (I).X := Items (I).X + Move;
+                           Done (I) := True;
+                        end if;
+                     end loop;
+                  end;
+               end if;
+            end loop;
+            for I in 1 .. Items.Last_Index loop
+               if not Done (I) then
+                  Items (I).X := (if Kept_Shift (K, I, D) then Items (I).X + Float (D)
+                                  else Float (Wt) - Items (I).X - Items (I).Width);
+               end if;
+            end loop;
+         end Glyphs;
+         D : Integer;
+      begin
+         Rectangles (Background, 1);
+         Rectangles (Overlay, 2);
+         for I in 1 .. Shapes.Last_Index loop
+            declare
+               T : Triangle_Command renames Shapes (I);
+            begin
+               if Kept_Shift (3, I, D) then
+                  T.X1 := T.X1 + Float (D);
+                  T.X2 := T.X2 + Float (D);
+                  T.X3 := T.X3 + Float (D);
+               else
+                  T.X1 := Float (Wt) - T.X1;
+                  T.X2 := Float (Wt) - T.X2;
+                  T.X3 := Float (Wt) - T.X3;
+               end if;
+            end;
+         end loop;
+         for I in 1 .. Icons.Last_Index loop
+            declare
+               C : Icon_Command renames Icons (I);
+            begin
+               C.X := Clamped (if Kept_Shift (4, I, D) then C.X + D else Wt - C.X - C.Size);
+            end;
+         end loop;
+         for I in 1 .. Images.Last_Index loop
+            declare
+               Q : Image_Quad renames Images (I);
+               Keep_It : constant Boolean := Kept_Shift (5, I, D);
+            begin
+               Q.Destination.X := (if Keep_It then Q.Destination.X + D else Wt - Q.Destination.X - Q.Destination.Width);
+               Q.Clip.X := (if Keep_It then Q.Clip.X + D else Wt - Q.Clip.X - Q.Clip.Width);
+            end;
+         end loop;
+         Glyphs (Run.Glyphs, 6, False);
+         Glyphs (Run.Overlay_Glyphs, 7, True);
+         for I in 1 .. V.Access_Tree.Last_Index loop
+            declare
+               N : Accessibility_Node renames V.Access_Tree (I);
+            begin
+               N.X := Clamped (if Kept_Shift (8, I, D) then N.X + D else Wt - N.X - N.Width);
+            end;
+         end loop;
+      end Mirror_Frame;
+
       procedure Combine is
          type Buffer is access Textrender.Alpha_Buffer;
          procedure Free is new Ada.Unchecked_Deallocation (Textrender.Alpha_Buffer, Buffer);
@@ -917,6 +1137,11 @@ package body Books.Rendering is
             Free (Temp);
             raise;
       end Combine;
+
+      function Now return Counts is
+        ([Natural (Background.Length), Natural (Overlay.Length), Natural (Shapes.Length), Natural (Icons.Length),
+          Natural (Images.Length), Natural (Run.Glyphs.Length), Natural (Run.Overlay_Glyphs.Length),
+          Natural (V.Access_Tree.Length)]);
 
       procedure Box (X, Y, W, H : Integer; Color : Render_Color) is
       begin
@@ -972,8 +1197,8 @@ package body Books.Rendering is
 
       --  Size is at the display scale unless Scaled is False: book text is laid out at it already.
       --  A right-to-left label too wide for X .. Right loses its left end, where its text ends.
-      procedure Label (Value : String; X, Y, Right : Integer; Color : Render_Color := Text_Color; Size : Float := 15.0;
-                       Scaled : Boolean := True)
+      procedure Label_Glyphs (Value : String; X, Y, Right : Integer; Color : Render_Color; Size : Float;
+                              Scaled : Boolean)
       is
          I : Integer := Value'First;
          Pos : Float := Float (X);
@@ -1018,6 +1243,22 @@ package body Books.Rendering is
                Pos := Pos + M.Advance_X * Scale;
             end if;
          end loop;
+      end Label_Glyphs;
+
+      --  A mirrored frame reflects a label's glyphs as one line, so its
+      --  text reads as it did, against its box's other edge.
+      procedure Label (Value : String; X, Y, Right : Integer; Color : Render_Color := Text_Color; Size : Float := 15.0;
+                       Scaled : Boolean := True)
+      is
+         First : constant Positive :=
+           Natural (if Over then Run.Overlay_Glyphs.Length else Run.Glyphs.Length) + 1;
+         Last : Natural;
+      begin
+         Label_Glyphs (Value, X, Y, Right, Color, Size, Scaled);
+         Last := Natural (if Over then Run.Overlay_Glyphs.Length else Run.Glyphs.Length);
+         if V.Mirrored and then Last >= First then
+            Runs.Append (Glyph_Run'(Over, First, Last));
+         end if;
       end Label;
 
       procedure Describe (Role : Accessibility_Role; Name : String; X, Y, W, H : Natural;
@@ -1044,8 +1285,15 @@ package body Books.Rendering is
 
       --  An icon's shapes Size square at (X, Y), as triangles at sub-pixel
       --  precision in one colour, as Files draws its toolbar's.
-      procedure Paint_Icon (Asset : Icon_Asset; X, Y, Size : Natural; Color : Render_Color) is
-         function GX (G : Natural) return Float is (Float (X) + Float (Size) * Float (G) / Float (Asset.Grid));
+      --  A mirrored frame moves it but keeps its picture, Turned (an arrow
+      --  for the reading direction) aside: drawn flipped here, so the frame's
+      --  reflection draws it the right way round.
+      procedure Paint_Icon
+        (Asset : Icon_Asset; X, Y, Size : Natural; Color : Render_Color; Turned : Boolean := False)
+      is
+         Flip : constant Boolean := V.Mirrored and then not Turned;
+         function GX (G : Natural) return Float is
+           (Float (X) + Float (Size) * Float (if Flip then Asset.Grid - G else G) / Float (Asset.Grid));
          function GY (G : Natural) return Float is (Float (Y) + Float (Size) * Float (G) / Float (Asset.Grid));
       begin
          if not Asset.Valid or else Size = 0 or else X + Size > V.Width or else Y + Size > V.Height then
@@ -1194,8 +1442,8 @@ package body Books.Rendering is
       --  for a neighbouring chapter shown ahead: the session's marks,
       --  selection and match belong to its own chapter, and so do the
       --  publisher fonts in the atlas.
-      procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
-                      Own : Boolean := True; Shift : Natural := 0) is
+      procedure Page_Drawn (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
+                            Own : Boolean; Shift : Natural) is
          use type Styles.Display_Mode;
          --  Shift: moved right by that much, while a page turn slides.
          L : constant Natural :=
@@ -1260,7 +1508,7 @@ package body Books.Rendering is
                if not Budgets.Reserve (V.Frame_Charge, Budgets.Display, Frame_Bytes + Rest) then
                   V.Overflow := True;
                   if Frame_Bytes > 0 then
-                     Kept := Budgets.Reserve (V.Frame_Charge, Budgets.Display, Frame_Bytes);
+                     Kept_Room := Budgets.Reserve (V.Frame_Charge, Budgets.Display, Frame_Bytes);
                   end if;
                   return;
                end if;
@@ -1907,6 +2155,15 @@ package body Books.Rendering is
          for Layer of Layers loop
             Paint_Layer (Layer);
          end loop;
+      end Page_Drawn;
+      --  A page is moved, not reflected, in a mirrored frame: it keeps the
+      --  book's direction.
+      procedure Page (Second : Boolean; Doc : Documents.Chapter; Flow : Layout.Flow; Number : Positive;
+                      Own : Boolean := True; Shift : Natural := 0) is
+      begin
+         Keep (Sidebar (V), V.Width);
+         Page_Drawn (Second, Doc, Flow, Number, Own, Shift);
+         Kept;
       end Page;
       --  The bottom bar, as Files draws its own: fields parted by dividers,
       --  their text muted, and the zoom slider at the right end, lit under
@@ -1999,7 +2256,8 @@ package body Books.Rendering is
                Label (Caption, Chip_X + (Chip_W - Wide) / 2, Top_Y + Tall / 2 + P (5), Chip_X + Chip_W,
                       (if not Ready then Disabled_Text_Color elsif On then Text_Color else Muted_Text_Color), 13.0);
                Describe (Role_Button, Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left)),
-                         Chip_X, Top_Y + P (4), Chip_W, Tall - P (8), Selected => On, Enabled => Ready);
+                         Chip_X, Top_Y + P (4), Chip_W, Tall - P (8), Selected => On, Enabled => Ready,
+                         Description => Chip_Tip (Chip));
             end;
          end loop;
       end Search_Box;
@@ -2087,9 +2345,18 @@ package body Books.Rendering is
          Box (0, V.Height - P (38), V.Width, P (38), Bottom_Bar_Color);
          Box (0, V.Height - P (38), V.Width, 1, Border_Color);
       end if;
-      if V.Input = Reading or else (V.Input = Searching and then not V.Focus_Mode and then Search_Field_Wide (V)) then
+      if V.Input in Reading | Context_Menu
+        or else (V.Input = Searching and then not V.Focus_Mode and then Search_Field_Wide (V))
+      then
          if not V.Focus_Mode then
-            Search_Box;
+            declare
+               FX, FW : Natural;
+            begin
+               Search_Field (V, FX, FW);
+               Keep (FX, FX + FW);
+               Search_Box;
+               Kept;
+            end;
             --  Files' toolbar buttons: an icon, the box only while pressed,
             --  on or hovered, the icon dimmed while the tool can do nothing.
             declare
@@ -2121,7 +2388,8 @@ package body Books.Rendering is
                      end if;
                      Paint_Icon (Books.Rendering.Icons.Shape (Action), X + (W - Size) / 2,
                                  Button_Y + (Button_H - Size) / 2, Size,
-                                 (if Enabled then Text_Color else Disabled_Text_Color));
+                                 (if Enabled then Text_Color else Disabled_Text_Color),
+                                 Turned => Action in Prev | Next);
                      Describe (Role_Button, Caption, X, 0, W, P (58), Selected => On, Enabled => Enabled,
                                Description => Tool_Tip (Action));
                   end;
@@ -2699,9 +2967,13 @@ package body Books.Rendering is
                end if;
             end;
             if V.Input = Reading and then Length (V.Note) > 0 then
+               Keep (Sidebar (V), V.Width);
                Note_Box;
+               Kept;
             elsif V.Input = Reading and then Lookups."/=" (V.Lookup.Status, Lookups.Idle) then
+               Keep (Sidebar (V), V.Width);
                Lookup_Box;
+               Kept;
             end if;
          end if;
       end if;
@@ -2733,6 +3005,93 @@ package body Books.Rendering is
             end;
          end if;
       end;
+      --  The text's right-click menu, over everything, drawn with Guikit's
+      --  menu panel and rows as Files draws its context menu.
+      if V.Input = Context_Menu and then Shown (S) then
+         declare
+            MX, MY, MW, MH : Natural;
+            Rects : Rectangle_Command_Vectors.Vector;
+            Texts : Text_Command_Vectors.Vector;
+            Row_Y : Natural;
+            Pad : constant Natural := P (4);
+            Under : constant Natural := Context_Row_At (V, V.Hover_X, V.Hover_Y);
+         begin
+            Context_Region (V, MX, MY, MW, MH);
+            Guikit.Widgets.Draw_Drop_Shadow (Rects, V.Width, V.Height, MX, MY, MW, MH, P (20));
+            Guikit.Widgets.Draw_Menu_Panel (Rects, V.Width, V.Height, MX, MY, MW, MH);
+            Describe (Role_List, Text ("context.title"), MX, MY, MW, MH);
+            Row_Y := MY + Pad;
+            for Row in Context_Items'Range loop
+               declare
+                  Item : constant Settings.Action := Context_Items (Row);
+                  Divider : constant Boolean := Settings."=" (Item, Settings.Unassigned);
+                  Tall : constant Positive := Context_Height (V, Row);
+                  Whole : constant String := (if Divider then "" else Text ("menu." & Item'Image));
+                  Cut : constant Natural := Ada.Strings.Fixed.Index (Whole, "    ");
+                  Name : constant String := (if Cut = 0 then Whole else Whole (Whole'First .. Cut - 1));
+                  Keys : constant String :=
+                    (if Cut = 0 then "" else Ada.Strings.Fixed.Trim (Whole (Cut .. Whole'Last), Ada.Strings.Both));
+                  Enabled : constant Boolean := Context_Enabled (S, Row);
+                  Keys_W : constant Natural := Natural (Measure (Keys)) + P (8);
+                  Row_W : constant Natural := MW - 2 * Pad;
+               begin
+                  Guikit.Widgets.Draw_Menu_Row
+                    (Rectangles => Rects, Text => Texts, Clip_Width => V.Width, Clip_Height => V.Height,
+                     Row_X => MX + Pad, Row_Y => Row_Y, Row_Width => Row_W, Row_Height => Tall,
+                     Is_Separator => Divider, Separator_X => MX + 2 * Pad, Separator_Y => Row_Y + Tall / 2,
+                     Separator_Width => MW - 4 * Pad,
+                     Highlight => not Divider and then (Row = V.Menu_Row or else (Enabled and then Under = Row)),
+                     Label_X => MX + Pad + P (8), Label_Y => Row_Y + (Tall - P (20)) / 2,
+                     Label_Width => Natural'Max (1, Row_W - P (16) - Keys_W), Label_Height => P (20),
+                     Label_Text => To_Unbounded_String (Name), Label_Truncated => False,
+                     Shortcut_X => MX + Pad + Row_W - P (8) - Keys_W, Shortcut_Width => Keys_W,
+                     Shortcut_Text => To_Unbounded_String (Keys),
+                     Pressed => Enabled and then Under = Row and then V.Pointer_Down, Enabled => Enabled);
+                  if not Divider then
+                     Describe (Role_Button, Name, MX + Pad, Row_Y, Row_W, Tall, Selected => Row = V.Menu_Row,
+                               Enabled => Enabled, Description => Keys);
+                  end if;
+                  Row_Y := Row_Y + Tall;
+               end;
+            end loop;
+            Over := True;
+            for R of Rects loop
+               Box (R.X, R.Y, R.Width, R.Height, R.Color);
+            end loop;
+            for T of Texts loop
+               declare
+                  Value : constant String := To_String (T.Text);
+                  Wide : constant Integer := Integer (Measure (Value));
+                  Left : constant Integer := (if T.Align_End then T.X + T.Width - Wide else T.X);
+               begin
+                  Label (Value, Left, T.Y + T.Height / 2 + P (5), T.X + T.Width, T.Color);
+               end;
+            end loop;
+            Over := False;
+         end;
+      end if;
+      --  A search chip's tooltip: its option and the key that turns it
+      --  over while a search is typed.
+      declare
+         Chip : constant Natural := Search_Chip_At (V, V.Hover_X, V.Hover_Y);
+         CX, CW : Natural;
+      begin
+         if Chip > 0 and then V.Rested and then not V.Pointer_Down and then Shown (S) then
+            Search_Chip (V, Chip, CX, CW);
+            declare
+               Tip : constant String := Chip_Tip (Chip);
+               Tip_W : constant Integer := Integer'Min (V.Width, Integer (Measure (Tip, 13.0)) + P (16));
+               Tip_X : constant Integer := Integer'Max (0, Integer'Min (CX + (CW - Tip_W) / 2, V.Width - Tip_W));
+               Tip_Y : constant Integer := P (54);
+            begin
+               Over := True;
+               Box (Tip_X, Tip_Y, Tip_W, P (26), Pane_Color);
+               Outline (Tip_X, Tip_Y, Tip_W, P (26), Border_Color);
+               Label (Tip, Tip_X + P (8), Tip_Y + P (18), Tip_X + Tip_W - P (4), Size => 13.0);
+               Over := False;
+            end;
+         end if;
+      end;
       V.Version := V.Version mod (Natural'Last - 1) + 1;
       Run.Status := Text_Render_Success;
       Run.Atlas_Width := Font.Atlas_Width;
@@ -2747,6 +3106,9 @@ package body Books.Rendering is
       end if;
       Run.Atlas_Dirty := True;
       Run.Atlas_Version := V.Version;
+      if V.Mirrored then
+         Mirror_Frame;
+      end if;
       Batch := Guikit.Vulkan.Build_Submission
         (Background, Shapes, Icons,
          Overlay,
@@ -2772,6 +3134,10 @@ package body Books.Rendering is
       if S /= null and then not S.Loading and then S.Status = OK then
          Reader.Update_Pace (S.all);
       end if;
+      --  Mirrored in a right-to-left language, as Files' window is; Guikit's
+      --  text fields then place their carets for it.
+      V.Mirrored := Books.Localization.Right_To_Left;
+      Guikit.Mirroring.Set_Mirrored_Layout (V.Mirrored);
       Draw_Once (S, V, Font, Batch);
       --  The atlas was emptied while the frame took its glyphs, so those
       --  taken before point at pixels since packed over. Drawing again takes

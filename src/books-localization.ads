@@ -14,4 +14,7 @@ package Books.Localization is
    --  The language the reader reads in, as a BCP 47 tag: the one chosen, or
    --  the host's. Called by the UI thread only.
    function Locale_Code return String;
+   --  Whether that language is written right to left (Arabic, Persian,
+   --  Hebrew, Urdu, Yiddish): the window is then drawn mirrored.
+   function Right_To_Left return Boolean;
 end Books.Localization;

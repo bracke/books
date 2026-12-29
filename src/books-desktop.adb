@@ -60,6 +60,7 @@ with Guikit.Utf8;
 with Guikit.Vulkan;
 with Hostkit.Host;
 with Hostkit.Speech;
+with Hostkit.Rich_Clipboard;
 with Hostkit.Appearance;
 with Textrender;
 
@@ -91,6 +92,10 @@ package body Books.Desktop is
       Dragging, First_Drag, Last_Drag : Boolean := False;
       Wheel : Float := 0.0;
       X, Y, Start_X, Start_Y : Float := 0.0;
+      --  A click's count: 2 for a double click, 3 for a triple one.
+      Clicks : Positive := 1;
+      --  A right click, at (X, Y): the text's menu asked for.
+      Context : Boolean := False;
    end record;
    type Queue is array (1 .. 128) of Event;
    type Window is new W.Window with record
@@ -103,6 +108,13 @@ package body Books.Desktop is
       Pressed : Boolean := False;
       Turned : Boolean := False;
       Dirty : Boolean := True;
+      --  Whether the pointer is over the window: off it, nothing is hovered.
+      Inside : Boolean := True;
+      --  Whether the pointer is reflected: the view is drawn mirrored.
+      Mirrored : Boolean := False;
+      --  The last press, for counting a double or triple click.
+      Last_Press : Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
+      Presses : Positive := 1;
    end record;
    type Handle is access all Window;
    overriding procedure Character_Entered (Object : not null access Window; Char : Wide_Wide_Character);
@@ -113,6 +125,7 @@ package body Books.Desktop is
      (Object : not null access Window; Button : Glfw.Input.Mouse.Button;
       State : Glfw.Input.Button_State; Mods : K.Modifiers);
    overriding procedure Mouse_Scrolled (Object : not null access Window; X, Y : Glfw.Input.Mouse.Scroll_Offset);
+   overriding procedure Mouse_Entered (Object : not null access Window; Action : Glfw.Input.Mouse.Enter_Action);
    overriding procedure Refresh (Object : not null access Window);
 
    procedure Enqueue (Object : not null access Window; E : Event) is
@@ -143,9 +156,16 @@ package body Books.Desktop is
       end if;
    end Key_Changed;
 
+   --  A mirrored view's pointer is reflected here, once, so every hit test
+   --  meets the frame as it was laid out (Rendering.View.Mirrored).
    overriding procedure Mouse_Position_Changed (Object : not null access Window; X, Y : Glfw.Input.Mouse.Coordinate) is
+      W, H : Glfw.Size;
    begin
       Object.X := Float (X);
+      if Object.Mirrored then
+         Object.Get_Size (W, H);
+         Object.X := Float (W) - Float (X);
+      end if;
       Object.Y := Float (Y);
    end Mouse_Position_Changed;
 
@@ -155,9 +175,23 @@ package body Books.Desktop is
    is
       pragma Unreferenced (Mods);
    begin
-      if Button /= Glfw.Input.Mouse.Left_Button then
+      if Button = Glfw.Input.Mouse.Right_Button and then State = Glfw.Input.Released then
+         Enqueue (Object, (Context => True, X => Object.X, Y => Object.Y, others => <>));
+         return;
+      elsif Button /= Glfw.Input.Mouse.Left_Button then
          return;
       elsif State = Glfw.Input.Pressed then
+         declare
+            use type Ada.Calendar.Time;
+            Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+         begin
+            --  Within 0.4 s and 4 pixels of the last press: one more click.
+            Object.Presses :=
+              (if Now - Object.Last_Press <= 0.4 and then abs (Object.X - Object.Start_X) <= 4.0
+                 and then abs (Object.Y - Object.Start_Y) <= 4.0 and then Object.Presses < 3
+               then Object.Presses + 1 else 1);
+            Object.Last_Press := Now;
+         end;
          Object.Pressed := True;
          Object.Turned := False;
          Object.Start_X := Object.X;
@@ -166,9 +200,17 @@ package body Books.Desktop is
          Object.Pressed := False;
          Enqueue (Object, (Click => True, Dragging => Object.Turned, Last_Drag => True,
                            X => Object.X, Y => Object.Y, Start_X => Object.Start_X,
-                           Start_Y => Object.Start_Y, others => <>));
+                           Start_Y => Object.Start_Y, Clicks => (if Object.Turned then 1 else Object.Presses),
+                           others => <>));
       end if;
    end Mouse_Button_Changed;
+
+   overriding procedure Mouse_Entered (Object : not null access Window; Action : Glfw.Input.Mouse.Enter_Action) is
+      use type Glfw.Input.Mouse.Enter_Action;
+   begin
+      Object.Inside := Action = Glfw.Input.Mouse.Entering;
+      Object.Dirty := True;
+   end Mouse_Entered;
 
    overriding procedure Mouse_Scrolled (Object : not null access Window; X, Y : Glfw.Input.Mouse.Scroll_Offset) is
       pragma Unreferenced (X);
@@ -1158,6 +1200,9 @@ package body Books.Desktop is
          Follow_Aloud;
          Follow_Turn;
          Draw (Active, V, Font, Batch);
+         if Win /= null then
+            Win.Mirrored := V.Mirrored;
+         end if;
       end Render;
 
       procedure Dispatch (E : Event);
@@ -1170,7 +1215,8 @@ package body Books.Desktop is
             Keys : constant array (Settings.Menu_Item) of K.Key :=
               [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
                Settings.Next_Tab => K.Tab, Settings.Export_JSON | Settings.Export_MD => K.E,
-               Settings.Copy_Text => K.C, Settings.Find => K.F, Settings.Previous_Hit | Settings.Next_Hit => K.F3,
+               Settings.Copy_Text | Settings.Copy_Formatted => K.C, Settings.Select_All => K.A, Settings.Find => K.F,
+               Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
                Settings.Annotations => K.M, Settings.Contents => K.T, Settings.Information => K.I,
                Settings.Previous_Chapter => K.Page_Up, Settings.Next_Chapter => K.Page_Down,
@@ -1190,7 +1236,8 @@ package body Books.Desktop is
                             | Settings.Previous_Chapter | Settings.Next_Chapter | Settings.Go_Page
                             | Settings.Enlarge .. Settings.Reset_Size
                             | Settings.Defaults | Settings.Locale .. Settings.Quit,
-                          Shift => Item in Settings.Export_MD | Settings.Previous_Hit | Settings.Reset_Book,
+                          Shift => Item in Settings.Export_MD | Settings.Copy_Formatted | Settings.Previous_Hit
+                            | Settings.Reset_Book,
                           Alt => Item in Settings.Back | Settings.Forward, others => <>));
             end if;
          end Invoke;
@@ -1330,6 +1377,75 @@ package body Books.Desktop is
                when others => O.Regular := not O.Regular;
             end case;
          end Toggle_Option;
+         --  The highlight to the next row that can run, Step rows a time.
+         procedure Move_Context (Step : Integer) is
+            Row : Integer := V.Menu_Row;
+         begin
+            for Tried in Context_Items'Range loop
+               Row := (if Row + Step > Context_Items'Last then Context_Items'First
+                       elsif Row + Step < Context_Items'First then Context_Items'Last else Row + Step);
+               if Context_Enabled (S, Row) then
+                  V.Menu_Row := Row;
+                  return;
+               end if;
+            end loop;
+         end Move_Context;
+         --  The text's menu, opened at the pointer by a right click, else
+         --  over the page with its first row highlighted. Nothing selected,
+         --  the word under the pointer is.
+         procedure Open_Context_Menu is
+            X : constant Integer := (if E.Context then Scaled (E.X, True) else Left (V) + Width (V) / 3);
+            Y : constant Integer := (if E.Context then Scaled (E.Y, False) else Top (V) + Height (V) / 3);
+            B : Positive;
+            BX : Float := Float (X);
+            BY : Float := Float (Y);
+         begin
+            if E.Context and then S.Selection_End <= S.Selection_Start and then S.Completed.Is_Empty
+              and then Y >= Top (V) and then Y < Top (V) + Height (V)
+              and then not (V.Panel and then X < Sidebar (V))
+            then
+               Face (V, S.all, BX);
+               Locate (V, S.all, BX, BY, B);
+               Reader.Select_Around (S.all, BX, BY, B);
+            end if;
+            V.Menu_X := Natural'Max (0, X);
+            V.Menu_Y := Natural'Max (0, Y);
+            V.Menu_Row := 0;
+            V.Input := Context_Menu;
+            if not E.Context then
+               Move_Context (1);
+            end if;
+         end Open_Context_Menu;
+         procedure Context_Input (E : Event) is
+         begin
+            if E.Click and then not E.Dragging then
+               declare
+                  X : constant Integer := Scaled (E.X, True);
+                  Y : constant Integer := Scaled (E.Y, False);
+                  Row : constant Natural := Context_Row_At (V, X, Y);
+                  MX, MY, MW, MH : Natural;
+               begin
+                  Context_Region (V, MX, MY, MW, MH);
+                  if Row > 0 and then Context_Enabled (S, Row) then
+                     Invoke (Context_Items (Row));
+                  elsif X < MX or else X >= MX + MW or else Y < MY or else Y >= MY + MH then
+                     V.Input := Reading;
+                  end if;
+               end;
+            elsif E.Context then
+               V.Input := Reading;
+               Open_Context_Menu;
+            elsif Key in K.Up | K.Down then
+               Move_Context (if Key = K.Down then 1 else -1);
+            elsif Key in K.Home | K.Key_End then
+               V.Menu_Row := (if Key = K.Home then Context_Items'Last else Context_Items'First);
+               Move_Context (if Key = K.Home then 1 else -1);
+            elsif Key in K.Enter | K.Space | K.Numpad_Enter then
+               if V.Menu_Row > 0 and then Context_Enabled (S, V.Menu_Row) then
+                  Invoke (Context_Items (V.Menu_Row));
+               end if;
+            end if;
+         end Context_Input;
          --  The From-th note the panel shows selected, or the first shown.
          procedure Select_Shown_Note (From : Positive) is
          begin
@@ -1556,6 +1672,8 @@ package body Books.Desktop is
                V.Input := Reading;
             elsif V.Input = Viewing then
                Viewer_Input (E);
+            elsif V.Input = Context_Menu then
+               Context_Input (E);
             elsif V.Input = Confirm_Web then
                if Key = K.Enter and then E.Primary and then not E.Repeated and then V.Web_Shown then
                   V.Input := Reading;
@@ -1954,6 +2072,10 @@ package body Books.Desktop is
               (if Settings."=" (V.Preferences.Look, Settings.Appearance'Last) then Settings.Appearance'First
                else Settings.Appearance'Succ (V.Preferences.Look));
             V.Theme := Looks.Apply (V.Preferences.Look);
+         elsif S /= null and then S.Status = OK and then not S.Loading and then V.Input = Reading
+           and then (E.Context or else Key = K.Menu or else (Key = K.F10 and then E.Shift))
+         then
+            Open_Context_Menu;
          elsif Key = K.F10 then
             V.Focus_Mode := not V.Focus_Mode;
             V.Panel := False;
@@ -2111,6 +2233,11 @@ package body Books.Desktop is
                         --  A click closes the note shown.
                         V.Note := Null_Unbounded_String;
                         V.Box_Scroll := 0;
+                     elsif E.Clicks > 1 and then abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0 then
+                        --  A double click selects the word, a triple one the
+                        --  paragraph.
+                        Reader.Select_Around (S.all, BX, BY, B, Paragraph => E.Clicks > 2);
+                        Changed;
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
                        and then Reader.Note_At (S.all, BX, BY, B) = "" and then Reader.Ask_Note (S.all, BX, BY, B)
                      then
@@ -2200,6 +2327,15 @@ package body Books.Desktop is
             else
                Reader.Annotate (S.all, "", V.Ink);
                Changed (True);
+            end if;
+         elsif E.Primary and then E.Shift and then Key = K.C and then
+           (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
+         then
+            --  Formatted, where the host's clipboard takes HTML; else plain,
+            --  and said so.
+            if not Hostkit.Rich_Clipboard.Put (Reader.Selected_HTML (S.all), Reader.Selected_Text (S.all)) then
+               W.Clipboard.Set (Win, Reader.Selected_Text (S.all));
+               S.Notice := Books.Errors.Plain_Copy;
             end if;
          elsif E.Primary and then Key = K.C and then
            (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
@@ -2388,7 +2524,8 @@ package body Books.Desktop is
                Was_Zoom : constant Boolean := Zoom_At (V, Active, V.Hover_X, V.Hover_Y);
                Full : constant Boolean := W.Full_Screen.Is_Full_Screen (Native);
             begin
-               V.Hover_X := (if HX in 0 .. V.Width - 1 and then HY in 0 .. V.Height - 1 then HX else -1);
+               V.Hover_X := (if Win.Inside and then HX in 0 .. V.Width - 1 and then HY in 0 .. V.Height - 1 then HX
+                             else -1);
                V.Hover_Y := (if V.Hover_X >= 0 then HY else -1);
                V.Pointer_Down := Win.Pressed;
                Now_Over := Hovered (V, Under);
@@ -2404,9 +2541,11 @@ package body Books.Desktop is
                V.Rested := Now - Rest_Since >= 0.5;
                if Was /= Now_Over or else (Now_Over and then Was_Tool /= Under) or else Was_Down /= V.Pointer_Down
                  or else Was_Tip /= V.Show_Tip or else Full /= V.Full_Screen
-                 or else (V.Input in Commands | Settings_Form
+                 or else (V.Input in Commands | Settings_Form | Context_Menu
                           and then (Was_X /= V.Hover_X or else Was_Y /= V.Hover_Y or else Was_Rested /= V.Rested))
                  or else Was_Zoom /= Zoom_At (V, Active, V.Hover_X, V.Hover_Y)
+                 or else Search_Chip_At (V, Was_X, Was_Y) /= Search_Chip_At (V, V.Hover_X, V.Hover_Y)
+                 or else (Search_Chip_At (V, V.Hover_X, V.Hover_Y) > 0 and then Was_Rested /= V.Rested)
                then
                   V.Full_Screen := Full;
                   Win.Dirty := True;
@@ -2498,10 +2637,10 @@ package body Books.Desktop is
          begin
             Key_Changed (Win, Key, 0, K.Press, (Shift, Primary, Alt, Primary));
          end Press;
-         procedure Click (X, Y : Float; Start : Float := -1.0) is
+         procedure Click (X, Y : Float; Start : Float := -1.0; Count : Positive := 1) is
          begin
             Enqueue (Win, (Click => True, X => X, Start_X => (if Start < 0.0 then X else Start),
-                           Y => Y, Start_Y => Y, Framebuffer => True, others => <>));
+                           Y => Y, Start_Y => Y, Framebuffer => True, Clicks => Count, others => <>));
          end Click;
          --  A step that went wrong, named by its line for the log.
          function Failed (Line : Positive) return Boolean is
@@ -2947,7 +3086,7 @@ package body Books.Desktop is
             for Row in 0 .. Height (V) / 3 loop
                for Column in 0 .. Width (V) / 5 loop
                   declare
-                     LX : Float := Float (Left (V) + 5 * Column);
+                     LX : Float := Pointer_X (V, Float (Left (V) + 5 * Column));
                      LY : Float := Float (Top (V) + 3 * Row);
                      WX : constant Float := LX;
                      WY : constant Float := LY;
@@ -3171,6 +3310,114 @@ package body Books.Desktop is
          end if;
          Press (K.Enter);
          Press (K.Escape);
+         Drain;
+         --  The text's menu: Shift+F10 opens it on the first row that can
+         --  run (nothing selected: Select all), the arrows pass over those
+         --  that cannot, Enter runs one; a right click on the text opens it
+         --  at the pointer, a click outside closes it.
+         Reader.Clear_Selection (Active.all);
+         Press (K.F10, Shift => True);
+         Drain;
+         if V.Input /= Context_Menu or else V.Menu_Row /= 4 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Down);
+         Drain;
+         if V.Menu_Row /= 9 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Up);
+         Press (K.Enter);
+         Drain;
+         if V.Input /= Reading or else Active.Selection_Start /= 0
+           or else Active.Selection_End /= Length (Active.Doc.Visible)
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         declare
+            X : constant Float := Float (Left (V) + Px (V, 12));
+            Y : constant Float := Float (Top (V) + Px (V, 14));
+            Word : Natural;
+         begin
+            --  Nothing selected, a right click selects the word under it.
+            Reader.Clear_Selection (Active.all);
+            Enqueue (Win, (Context => True, X => X, Y => Y, others => <>));
+            Drain;
+            if V.Input /= Context_Menu or else V.Menu_X /= Natural (X) or else V.Menu_Row /= 0
+              or else Active.Selection_End <= Active.Selection_Start
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Key_End);
+            Drain;
+            if V.Menu_Row /= 9 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Home);
+            Drain;
+            if V.Menu_Row /= 1 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  Another right click moves it; a click on a row runs it.
+            Enqueue (Win, (Context => True, X => X + 4.0, Y => Y, others => <>));
+            Drain;
+            if V.Input /= Context_Menu or else V.Menu_X /= Natural (X + 4.0) then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            declare
+               MX, MY, MW, MH : Natural;
+            begin
+               Context_Region (V, MX, MY, MW, MH);
+               Click (Float (MX + MW / 2), Float (MY + Px (V, 4) + 2 * Px (V, 28) + Px (V, 9) + Px (V, 14)));
+               Drain;
+               if V.Input /= Reading or else Active.Selection_End /= Length (Active.Doc.Visible) then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+            Enqueue (Win, (Context => True, X => X, Y => Y, others => <>));
+            Drain;
+            Click (1.0, Float (V.Height - 2));
+            Drain;
+            if V.Input /= Reading then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  A double click selects a word, a triple one its paragraph.
+            Reader.Clear_Selection (Active.all);
+            Click (X, Y, Count => 2);
+            Drain;
+            Word := Active.Selection_End - Active.Selection_Start;
+            Click (X, Y, Count => 3);
+            Drain;
+            if Active.Selection_End - Active.Selection_Start < Word then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Reader.Clear_Selection (Active.all);
+         end;
+         --  A window on screen: the pointer over a toolbar button lights it,
+         --  and leaving the window puts it out.
+         if not Headless then
+            declare
+               Saved_X : constant Float := Win.X;
+               Saved_Y : constant Float := Win.Y;
+               WX, WY : Glfw.Size;
+            begin
+               Win.Get_Size (WX, WY);
+               Win.X := Float (Tool_X (V, Table_Of_Contents) + Tool_Width (V) / 2) * Float (WX) / Float (V.Width);
+               Win.Y := Float (Px (V, 29)) * Float (WY) / Float (V.Height);
+               Update_Pointer;
+               if V.Hover_X < 0 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Win.Mouse_Entered (Glfw.Input.Mouse.Leaving);
+               Update_Pointer;
+               if V.Hover_X /= -1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Win.Mouse_Entered (Glfw.Input.Mouse.Entering);
+               Win.X := Saved_X;
+               Win.Y := Saved_Y;
+            end;
+         end if;
          if not Active.Flow.Items.Is_Empty then
             Active.Selection_Start := Active.Flow.Items.First_Element.First;
             Active.Selection_End := Active.Flow.Items.First_Element.Limit;
@@ -3355,6 +3602,7 @@ package body Books.Desktop is
       W.Enable_Callback (Native, W.Callbacks.Mouse_Position);
       W.Enable_Callback (Native, W.Callbacks.Mouse_Button);
       W.Enable_Callback (Native, W.Callbacks.Mouse_Scroll);
+      W.Enable_Callback (Native, W.Callbacks.Mouse_Enter);
       W.Enable_Callback (Native, W.Callbacks.Refresh);
       while not Quit loop
          if W.Should_Close (Native) then

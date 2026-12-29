@@ -3414,5 +3414,127 @@ begin
       end;
       Ada.Directories.Delete_File (File);
    end;
+   --  Copying formatted, a word and a paragraph selected by clicks, and
+   --  the text's right-click menu.
+   declare
+      HTML_Book : constant String :=
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><h1>Title</h1>"
+        & "<p>Plain <b>bold</b> <i>slanted</i> <u>under</u> <s>gone</s> a&lt;b "
+        & "<a href='https://example.org/?a=1&amp;b=2'>out</a></p><p>Second words here</p></body></html>";
+      Row : Natural;
+      MX, MY, MW, MH : Natural;
+      function Html return String is (To_String (Books.Documents.Own_HTML (S.Doc, 0, Length (S.Doc.Visible))));
+      function Has (Part : String) return Boolean is (Ada.Strings.Fixed.Index (Html, Part) > 0);
+   begin
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => HTML_Book));
+      Open (S, File, Font, 600, 500);
+      Assert (Has ("<h2>Title</h2>") and then Has ("<p>Plain <b>bold</b> <i>slanted</i> <u>under</u> <s>gone</s>"),
+              "blocks and their inline styles: " & Html);
+      Assert (Has ("a&lt;b") and then Has ("<a href=""https://example.org/?a=1&amp;b=2"">out</a>")
+              and then Has ("</p><p>Second words here</p>"), "escaped, a link kept, a paragraph a block: " & Html);
+      Assert (To_String (Books.Documents.Own_HTML (S.Doc, 0, 0)) = "", "nothing selected, no HTML");
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+        "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>x &gt; &quot;y&quot;</p><ul><li>one</li>"
+        & "<li>  two  </li></ul></body></html>"));
+      Open (S, File, Font, 600, 500);
+      Assert (Has ("x &gt; &quot;y&quot;") and then Has ("one") and then Has ("two"),
+              "quotes and greater-than escaped, list items kept: " & Html);
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => HTML_Book));
+      Open (S, File, Font, 600, 500);
+      S.Selection_Start := Ada.Strings.Unbounded.Index (S.Doc.Visible, "bold") - 1;
+      S.Selection_End := S.Selection_Start + 4;
+      Assert (Selected_HTML (S) = "<p><b>bold</b></p>", "a selection's own fragment: " & Selected_HTML (S));
+      --  Text selected in other chapters: plain, a paragraph a line, before
+      --  this chapter's when they come first, after it when they follow.
+      declare
+         Other : Segment;
+         use type Books.Types.Occurrence_ID;
+      begin
+         Other.Content := To_Unbounded_String ("a<b & c>d" & ASCII.HT & ASCII.LF & ASCII.LF & "next");
+         Other.First.Spine := S.Doc.Occurrence + 1;
+         S.Completed.Append (Other);
+         Assert (Selected_HTML (S) = "<p><b>bold</b></p><p>a&lt;b &amp; c&gt;d</p><p>next</p>",
+                 "a later chapter's text after: " & Selected_HTML (S));
+         S.Completed (1).First.Spine := S.Doc.Occurrence;
+         Assert (Selected_HTML (S) = "<p>a&lt;b &amp; c&gt;d</p><p>next</p><p><b>bold</b></p>",
+                 "an earlier one's before: " & Selected_HTML (S));
+         S.Completed.Clear;
+      end;
+      Clear_Selection (S);
+      --  A word, then its paragraph, at a glyph of "words".
+      declare
+         Target : constant Natural := Ada.Strings.Unbounded.Index (S.Doc.Visible, "words") - 1;
+         GX, GY : Float := -1.0;
+         Glyph : Natural;
+      begin
+         --  A point on the word's second glyph, found as a click finds it.
+         for Y in 0 .. 500 loop
+            for X in 0 .. 600 loop
+               Glyph := Books.Layout.Hit (S.Flow, S.Page, Float (X), Float (Y));
+               if GX < 0.0 and then Glyph > 0 and then S.Flow.Items (Glyph).First = Target + 1 then
+                  GX := Float (X);
+                  GY := Float (Y);
+               end if;
+            end loop;
+         end loop;
+         Assert (GX >= 0.0, "the word's second glyph laid out");
+         Select_Around (S, GX, GY);
+         Assert (Selected_Text (S) = "words", "a double click's word: " & Selected_Text (S));
+         Select_Around (S, GX, GY, Paragraph => True);
+         Assert (Selected_Text (S) = "Second words here", "a triple click's paragraph: " & Selected_Text (S));
+         Select_Around (S, -500.0, -500.0);
+         Assert (Selected_Text (S) = "Second words here", "off the text, the selection stays");
+      end;
+      --  The menu: its rows, which can run, and where it opens.
+      V.Width := 800;
+      V.Height := 600;
+      V.Menu_X := 790;
+      V.Menu_Y := 590;
+      V.Input := Context_Menu;
+      Context_Region (V, MX, MY, MW, MH);
+      Assert (MX + MW <= V.Width and then MY + MH <= V.Height and then MY < 590, "kept inside the window");
+      Row := Context_Row_At (V, MX + 10, MY + Books.Rendering.Px (V, 4) + 2);
+      Assert (Row = 1, "the first row at the top:" & Row'Image);
+      Assert (Context_Row_At (V, MX + 10, MY + Books.Rendering.Px (V, 4) + 2 * Books.Rendering.Px (V, 28) + 3) = 0,
+              "a divider runs nothing");
+      Assert (Context_Row_At (V, MX - 5, MY + 10) = 0, "beside the menu");
+      Assert (Context_Enabled (S'Access, 1) and then Context_Enabled (S'Access, 4)
+              and then not Context_Enabled (S'Access, 3), "a selection's rows run, dividers do not");
+      Clear_Selection (S);
+      Assert (not Context_Enabled (S'Access, 1) and then not Context_Enabled (S'Access, 6)
+              and then Context_Enabled (S'Access, 4) and then Context_Enabled (S'Access, 9),
+              "with nothing selected only Select all and Read aloud");
+      V.Menu_Row := 2;
+      Draw (S'Access, V, Font, Batch);
+      declare
+         Found_List, Found_Copy : Boolean := False;
+      begin
+         for N of V.Access_Tree loop
+            Found_List := Found_List or else N.Role = Guikit.Draw.Role_List;
+            Found_Copy := Found_Copy or else (N.Role = Guikit.Draw.Role_Button
+              and then Ada.Strings.Unbounded.Index (N.Name, "Copy") = 1 and then not N.Enabled);
+         end loop;
+         Assert (Found_List and then Found_Copy, "drawn for a screen reader, Copy shown as unable to run");
+      end;
+      V.Input := Reading;
+      --  A search chip's tooltip, the pointer resting on it.
+      declare
+         FX, FW, CX, CW : Natural;
+      begin
+         Search_Field (V, FX, FW);
+         Search_Chip (V, 2, CX, CW);
+         V.Hover_X := CX + CW / 2;
+         V.Hover_Y := Books.Rendering.Px (V, 29);
+         V.Rested := True;
+         V.Pointer_Down := False;
+         Assert (FW > 0 and then Search_Chip_At (V, V.Hover_X, V.Hover_Y) = 2, "the pointer on the second chip");
+         Draw (S'Access, V, Font, Batch);
+         Assert (Batch.Overlay_Vertex_Count > 0, "its tooltip drawn over the frame");
+         V.Rested := False;
+         V.Hover_X := -1;
+      end;
+      Assert (Chip_Tip (1)'Length > 5 and then Ada.Strings.Fixed.Index (Chip_Tip (4), "(F7)") > 0, "a chip's key told");
+      Ada.Directories.Delete_File (File);
+   end;
    Test_Endurance (Font);
 end Test_Reader;

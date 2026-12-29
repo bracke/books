@@ -439,6 +439,13 @@ package Books.Reader is
    procedure Drag (S : in out Session; X1, Y1, X2, Y2 : Float;
                    Page_1, Page_2 : Natural := 0);
    function Selected_Text (S : Session) return String;
+   --  The same selection as an HTML fragment (Documents.Own_HTML); text
+   --  selected in other chapters, kept as plain text, a paragraph a line.
+   function Selected_HTML (S : Session) return String;
+   --  Select what is under (X, Y) on Page (0: the page shown), as a double
+   --  or triple click does: its word (UAX #29), or with Paragraph its whole
+   --  paragraph (between line breaks). Off the text, nothing changes.
+   procedure Select_Around (S : in out Session; X, Y : Float; Page : Natural := 0; Paragraph : Boolean := False);
    --  Put the reading caret at byte Offset of this chapter's visible text,
    --  at most its end, clearing the selection.
    procedure Set_Caret (S : in out Session; Offset : Natural);

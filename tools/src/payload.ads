@@ -5,6 +5,7 @@ package Payload is
       new String'("share/applications/books.desktop"), new String'("share/icons/hicolor/scalable/apps/books.svg"),
       new String'("share/catalogs/books.catalog"), new String'("share/fonts/DejaVuSans.ttf"),
       new String'("share/fonts/DejaVuMathTeXGyre.ttf"), new String'("share/fonts/DejaVu-NOTICE"),
+      new String'("share/fonts/NotoSansArabicUI-Regular.ttf"), new String'("share/fonts/Noto-NOTICE"),
       new String'("share/i18n/segmentation.i18ndata"),
       new String'("share/i18n/normalization.i18ndata"), new String'("share/i18n/uprops.i18ndata"),
       new String'("share/i18n/UNICODE-LICENSE"), new String'("share/i18n/I18N-LICENSE"),

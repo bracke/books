@@ -101,6 +101,10 @@ package Books.Documents is
    --  Visible's text from First to Limit (zero-based, half-open), without
    --  its generated parts: the book's own text, as it is copied.
    function Own_Text (Doc : Chapter; First, Limit : Natural) return Unbounded_String;
+   --  The same text as an HTML fragment, as it is copied formatted: a
+   --  paragraph per block (a heading as h2), bold, italic, underlined and
+   --  struck text marked so, links to the web kept, the rest escaped.
+   function Own_HTML (Doc : Chapter; First, Limit : Natural) return Unbounded_String;
    --  Offset in Visible as an offset in the book's own text, and back: at
    --  generated content, After is the offset past it, Before the one before.
    function To_Own (Doc : Chapter; Offset : Natural) return Natural;

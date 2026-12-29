@@ -59,7 +59,9 @@ declare MIT, as do the Shaping library and the tools' project_tools dependency. 
 GPL-3.0-or-later WITH GCC-exception-3.1 and is used only for testing. Preserve upstream
 notices when distributing binaries. The installer uses a dedicated Linux prefix. DejaVuSans.ttf is a runtime
 asset from the locally installed fonts-dejavu-core. Its Bitstream Vera notice is in
-share/fonts/DejaVu-NOTICE.
+share/fonts/DejaVu-NOTICE. NotoSansArabicUI-Regular.ttf, the interface's first fallback for Arabic
+script (Urdu's heh goal and yeh barree, which DejaVu Sans lacks), is from fonts-noto-core under the
+SIL Open Font License 1.1, in share/fonts/Noto-NOTICE.
 
 The segmentation, normalization and Unicode property files in share/i18n were copied from the i18n
 checkout. That directory also contains its MIT license and the Unicode license from

@@ -1,3 +1,4 @@
+with Guikit.Utf8;
 with Guikit.Bidi;
 with Ada.Calendar;
 with Ada.Strings.Fixed;
@@ -6,6 +7,7 @@ with AUnit.Assertions; use AUnit.Assertions;
 with Books.Errors; use Books.Errors;
 with Books.Localization;
 with Books.Reader; use Books.Reader;
+with Books.Layout;
 with Books.Rendering; use Books.Rendering;
 with Books.Rendering.Icons;
 with Books.Settings;
@@ -268,6 +270,13 @@ begin
    begin
       Assert (Points (Books.Localization.Arabic) = Guikit.Bidi.Codepoint_Vectors.To_Vector (16#FEA2#, 1)
                 & 16#FE98# & 16#FED3# and then Backward, "Arabic, joined and right to left");
+      --  Urdu's heh goal and yeh barree joined, by the bundled Arabic face:
+      --  "hai" drawn as yeh barree's final form, heh goal's initial.
+      Assert (Font.Can_Draw (16#6C1#) and then Font.Can_Draw (16#FBA8#) and then Font.Can_Draw (16#FBAF#),
+              "the interface draws Urdu's letters");
+      Assert (Label_Points (Font, Guikit.Utf8.Encode (16#6C1#) & Guikit.Utf8.Encode (16#6D2#), Backward)
+                = Guikit.Bidi.Codepoint_Vectors.To_Vector (16#FBAF#, 1) & 16#FBA8# and then Backward,
+              "Urdu joined and right to left");
       Assert (Points (Books.Localization.Hebrew) = Guikit.Bidi.Codepoint_Vectors.To_Vector (16#5D4#, 1)
                 & 16#5D7# & 16#5D9# & 16#5EA# & 16#5E4# and then Backward, "Hebrew, right to left");
       Assert (Points (Books.Localization.English) = Guikit.Bidi.Codepoint_Vectors.To_Vector (Character'Pos ('O'), 1)
@@ -276,6 +285,51 @@ begin
       --  The window drawn in Arabic: its labels laid out right to left, one
       --  too wide for a narrow window cut at its left end, where it ends.
       Books.Localization.Select_Language (Books.Localization.Arabic);
+      --  Drawn mirrored, as Files' window is in Arabic: the toolbar's first
+      --  button at the right end, the sidebar on the right, the page beside
+      --  it unreflected; the pointer reflected back for the chrome, moved
+      --  back for the page.
+      V.Input := Reading;
+      V.Panel := True;
+      Draw (S'Access, V, Font, Frame);
+      declare
+         Open_Node, Contents_Node : Natural := 0;
+         Rows : constant Books.Layout.Lines.Vector := S.Flow.Rows;
+         PX, PY : Float;
+         On : Positive;
+         Left_Glyph : Float := Float'Last;
+      begin
+         for I in 1 .. V.Access_Tree.Last_Index loop
+            if V.Access_Tree (I).Role = Guikit.Draw.Role_Button and then V.Access_Tree (I).Y = 0 then
+               if Open_Node = 0 then
+                  Open_Node := I;
+               elsif Contents_Node = 0 then
+                  Contents_Node := I;
+               end if;
+            end if;
+         end loop;
+         Assert (V.Mirrored and then Open_Node > 0 and then Contents_Node > 0, "mirrored, its buttons told");
+         Assert (V.Access_Tree (Open_Node).X + V.Access_Tree (Open_Node).Width > V.Width - Books.Rendering.Px (V, 20)
+                 and then V.Access_Tree (Contents_Node).X < V.Access_Tree (Open_Node).X,
+                 "the first button at the right end, the next left of it");
+         for G of Frame.Vertices loop
+            if G.Textured then
+               Left_Glyph := Float'Min (Left_Glyph, (G.X + 1.0) / 2.0 * Float (Frame.Width));
+            end if;
+         end loop;
+         Assert (Left_Glyph < Float (V.Width - Sidebar (V)), "the page left of the sidebar");
+         --  A pointer reflected (as the window reflects it) over the page's
+         --  first glyph locates that glyph.
+         PX := Pointer_X (V, Float (Left (V)) + S.Flow.Items (1).X + 1.0);
+         PY := Float (Top (V)) + Rows (1).Y + Rows (1).Height / 2.0;
+         Assert (abs (Float (V.Width) - PX - (Float (Left (V) - Sidebar (V)) + S.Flow.Items (1).X + 1.0)) < 0.01,
+                 "the page drawn the sidebar's width left of where it stood");
+         Locate (V, S, PX, PY, On);
+         Assert (Books.Layout.Hit (S.Flow, On, PX, PY) = 1, "the pointer finds the glyph under it");
+         Assert (Search_Chip_At (V, V.Width - 1 - Books.Rendering.Px (V, 300), Books.Rendering.Px (V, 29)) = 0,
+                 "off the box, no chip");
+      end;
+      V.Panel := False;
       V.Input := Settings_Form;
       Open_Settings (V, S'Access);
       Draw (S'Access, V, Font, Frame);

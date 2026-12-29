@@ -658,23 +658,51 @@ begin
          end if;
       end;
    end;
-   --  A full atlas is emptied and packed again. A renderer filled ten glyphs
-   --  short of that point empties it partway through the next frame; that
+   --  A full atlas is emptied and packed again. A renderer filled short of
+   --  that point by one glyph the size of text's empties it partway through
+   --  the next frame (a third, filled alike, finds that point); that
    --  frame is drawn again on the refilled atlas, so it matches the next
    --  one, whose glyphs are all packed.
    declare
       use type Textrender.Status_Code;
       use type Guikit.Vulkan.Vertex_Vectors.Vector;
-      First_Run, Second_Run : Textrender.Renderer;
+      First_Run, Second_Run, Probe : Textrender.Renderer;
       Metric : Textrender.Glyph_Metric;
       Packed : Natural := 0;
       Kept : Natural := 0;
+      Letters : Natural := 0;
+      --  Mathematical alphanumerics: letters drawn the size of text's.
+      Math_First : constant := 16#1D400#;
+      --  Packed less one of First_Run's glyphs, then letters: on the probe
+      --  until one does not fit, counting them; else one fewer than that.
+      procedure Fill (R : in out Textrender.Renderer; Probing : Boolean) is
+         Before : Natural;
+      begin
+         Kept := 0;
+         for C in 16#370# .. 16#FFFF# loop
+            exit when Kept = Packed - 1;
+            if C not in 16#D800# .. 16#DFFF# then
+               Assert (R.Get_Glyph (C, Metric) /= Textrender.Atlas_Full, "refill");
+               Kept := Kept + 1;
+            end if;
+         end loop;
+         Before := R.Atlas_Generation;
+         for C in Math_First .. Math_First + 16#3FF# loop
+            exit when not Probing and then C = Math_First + Letters - 1;
+            Assert (R.Get_Glyph (C, Metric) /= Textrender.Atlas_Full, "letters");
+            if Probing and then R.Atlas_Generation /= Before then
+               Letters := C - Math_First + 1;
+               exit;
+            end if;
+         end loop;
+      end Fill;
       Later : Guikit.Vulkan.Submission_Batch;
       Generation : Natural;
    begin
       Fixtures.Write (File, Fixtures.Build);
       Books.Reader.Open (S, File, Font, 450, 320);
-      Assert (S.Status = OK and then Initialize (First_Run) and then Initialize (Second_Run), "fresh renderers");
+      Assert (S.Status = OK and then Initialize (First_Run) and then Initialize (Second_Run)
+              and then Initialize (Probe), "fresh renderers");
       Generation := First_Run.Atlas_Generation;
       for C in 16#370# .. 16#FFFF# loop
          if C not in 16#D800# .. 16#DFFF# then
@@ -684,13 +712,9 @@ begin
          end if;
       end loop;
       Assert (First_Run.Atlas_Generation /= Generation and then Packed > 10, "atlas emptied when full");
-      for C in 16#370# .. 16#FFFF# loop
-         exit when Kept = Packed - 10;
-         if C not in 16#D800# .. 16#DFFF# then
-            Assert (Second_Run.Get_Glyph (C, Metric) /= Textrender.Atlas_Full, "refill");
-            Kept := Kept + 1;
-         end if;
-      end loop;
+      Fill (Probe, Probing => True);
+      Assert (Letters > 1, "letters filled the atlas:" & Letters'Image);
+      Fill (Second_Run, Probing => False);
       Generation := Second_Run.Atlas_Generation;
       Draw (S'Access, V, Second_Run, Frame);
       Assert (Second_Run.Atlas_Generation /= Generation and then Frame.Glyph_Vertex_Count > 0,

@@ -87,6 +87,159 @@ package body Books.Documents is
       return Result;
    end Own_Text;
 
+   function Own_HTML (Doc : Chapter; First, Limit : Natural) return Unbounded_String is
+      Result : Unbounded_String;
+      Last : constant Natural := Natural'Min (Limit, Length (Doc.Visible));
+      Open_Block : Boolean := False;
+      Heading_Open : Boolean := False;
+      Pos : Natural := First;
+
+      function Escaped (Value : String) return String is
+         Out_Text : Unbounded_String;
+      begin
+         for C of Value loop
+            case C is
+               when '&' => Append (Out_Text, "&amp;");
+               when '<' => Append (Out_Text, "&lt;");
+               when '>' => Append (Out_Text, "&gt;");
+               when '"' => Append (Out_Text, "&quot;");
+               when ASCII.NUL .. Character'Val (8) | Character'Val (11) .. Character'Val (31) => null;
+               when others => Append (Out_Text, C);
+            end case;
+         end loop;
+         return To_String (Out_Text);
+      end Escaped;
+
+      --  Whether the node's block ancestor nearest it is a heading.
+      function In_Heading (Index : Positive) return Boolean is
+      begin
+         for J in reverse 1 .. Index - 1 loop
+            declare
+               N : Node renames Doc.Info (J);
+            begin
+               if N.First <= Doc.Info (Index).First and then N.Limit >= Doc.Info (Index).Limit
+                 and then N.Kind in Heading | Paragraph | List_Item | Cell | Code_Block | Figure
+               then
+                  return N.Kind = Heading;
+               end if;
+            end;
+         end loop;
+         return False;
+      end In_Heading;
+
+      procedure Close_Block is
+      begin
+         if Open_Block then
+            Append (Result, (if Heading_Open then "</h2>" else "</p>"));
+            Open_Block := False;
+         end if;
+      end Close_Block;
+
+      procedure Start_Block (Heading : Boolean) is
+      begin
+         if not Open_Block then
+            Heading_Open := Heading;
+            Append (Result, (if Heading then "<h2>" else "<p>"));
+            Open_Block := True;
+         end if;
+      end Start_Block;
+
+      --  Own text of [From, To), its line breaks ending blocks.
+      procedure Put (From, To : Natural; Index : Natural) is
+         Value : constant String := To_String (Own_Text (Doc, From, To));
+         Start : Positive := Value'First;
+         N : constant Node := (if Index = 0 then (others => <>) else Doc.Info (Index));
+         Href : constant String :=
+           (if Index > 0 and then N.Link_Node > 0 then To_String (Doc.Info (N.Link_Node).Web_Address) else "");
+         procedure Run (Whole : String) is
+            --  Spaces at its edges go outside its markup.
+            Lead : Natural := Whole'First;
+            Tail : Natural := Whole'Last;
+         begin
+            while Lead <= Tail and then Whole (Lead) = ' ' loop
+               Lead := Lead + 1;
+            end loop;
+            while Tail >= Lead and then Whole (Tail) = ' ' loop
+               Tail := Tail - 1;
+            end loop;
+            if Whole = "" then
+               return;
+            end if;
+            Start_Block (Index > 0 and then In_Heading (Index));
+            Append (Result, Whole (Whole'First .. Lead - 1));
+            if Lead > Tail then
+               return;
+            end if;
+            declare
+               Text : String renames Whole (Lead .. Tail);
+            begin
+               if Href /= "" then
+                  Append (Result, "<a href=""" & Escaped (Href) & """>");
+               end if;
+               if Index > 0 and then N.Style.Weight >= 600 and then not Heading_Open then
+                  Append (Result, "<b>");
+               end if;
+               if Index > 0 and then N.Style.Italic then
+                  Append (Result, "<i>");
+               end if;
+               if Index > 0 and then N.Style.Underline and then Href = "" then
+                  Append (Result, "<u>");
+               end if;
+               if Index > 0 and then N.Style.Strike then
+                  Append (Result, "<s>");
+               end if;
+               Append (Result, Escaped (Text));
+               if Index > 0 and then N.Style.Strike then
+                  Append (Result, "</s>");
+               end if;
+               if Index > 0 and then N.Style.Underline and then Href = "" then
+                  Append (Result, "</u>");
+               end if;
+               if Index > 0 and then N.Style.Italic then
+                  Append (Result, "</i>");
+               end if;
+               if Index > 0 and then N.Style.Weight >= 600 and then not Heading_Open then
+                  Append (Result, "</b>");
+               end if;
+               if Href /= "" then
+                  Append (Result, "</a>");
+               end if;
+            end;
+            Append (Result, Whole (Tail + 1 .. Whole'Last));
+         end Run;
+      begin
+         for I in Value'Range loop
+            if Value (I) = ASCII.LF then
+               Run (Value (Start .. I - 1));
+               Close_Block;
+               Start := I + 1;
+            end if;
+         end loop;
+         Run (Value (Start .. Value'Last));
+      end Put;
+   begin
+      for I in 1 .. Doc.Info.Last_Index loop
+         declare
+            N : Node renames Doc.Info (I);
+         begin
+            if N.Kind = Text_Node and then N.Limit > Pos and then N.First < Last then
+               if N.First > Pos then
+                  --  Text no text node holds (a block's break): kept plain.
+                  Put (Pos, N.First, 0);
+               end if;
+               Put (Natural'Max (Pos, N.First), Natural'Min (Last, N.Limit), I);
+               Pos := Natural'Min (Last, N.Limit);
+            end if;
+         end;
+         exit when Pos >= Last;
+      end loop;
+      if Pos < Last then
+         Put (Pos, Last, 0);
+      end if;
+      Close_Block;
+      return Result;
+   end Own_HTML;
+
    function Anchor (Doc : Chapter; Fragment : String) return Natural is
       Key : constant Unbounded_String := To_Unbounded_String (Fragment);
    begin

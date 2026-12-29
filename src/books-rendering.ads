@@ -24,7 +24,7 @@ package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing, Settings_Form, Filter_Notes);
+                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -63,6 +63,12 @@ package Books.Rendering is
       --  window's, in pixels; Live_X and Live_Y, a drag under way, added.
       Zoom : Float := 1.0;
       Pan_X, Pan_Y, Live_X, Live_Y : Float := 0.0;
+      --  Drawn mirrored for a right-to-left language (set by Draw): its
+      --  chrome reflected across the window, its pages moved to where the
+      --  reflected layout puts them but not reflected, nor its text fields.
+      --  The pointer's X is then reflected before it reaches the view
+      --  (Desktop), and Locate and Face take it back for the page.
+      Mirrored : Boolean := False;
       Theme : Guikit.Draw.Theme_Kind := Guikit.Draw.Theme_Light;
       Panel : Boolean := False;
       Section : Navigation.Section := Navigation.Contents;
@@ -133,6 +139,10 @@ package Books.Rendering is
       --  The notes panel shows only notes and highlights holding this text
       --  (case and accents aside); typed in Filter_Notes, "" for all.
       Note_Filter : Ada.Strings.Unbounded.Unbounded_String;
+      --  The text's right-click menu (Context_Menu): where it opened, and
+      --  the row the keyboard highlights (0 for none).
+      Menu_X, Menu_Y : Natural := 0;
+      Menu_Row : Natural := 0;
       --  Whether the pointer has rested half a second, so the panel's
       --  tooltip shows.
       Rested : Boolean := False;
@@ -265,6 +275,22 @@ package Books.Rendering is
    --  Whether (X, Y) is on the box, and on which chip (0 for none).
    function Search_Field_At (V : View; X, Y : Integer) return Boolean;
    function Search_Chip_At (V : View; X, Y : Integer) return Natural;
+   --  The text's right-click menu, as Files' context menu: its rows, the
+   --  palette's commands, Unassigned standing for a divider.
+   Context_Items : constant array (1 .. 9) of Settings.Action :=
+     [Settings.Copy_Text, Settings.Copy_Formatted, Settings.Unassigned, Settings.Select_All, Settings.Unassigned,
+      Settings.Highlight, Settings.Add_Note, Settings.Look_Up, Settings.Read_Aloud];
+   --  Its place: at (Menu_X, Menu_Y), moved in to stay inside the window.
+   procedure Context_Region (V : View; X, Y, W, H : out Natural);
+   --  Its row at (X, Y): 0 off it or on a divider.
+   function Context_Row_At (V : View; X, Y : Integer) return Natural;
+   --  Whether row Row can run: those that work on the selection only with
+   --  one; all only with a book shown.
+   function Context_Enabled (S : access constant Reader.Session; Row : Positive) return Boolean;
+   --  The bundled face the interface falls back to for Arabic script.
+   Arabic_Face : constant String := "NotoSansArabicUI-Regular.ttf";
+   --  Chip's tooltip: its option and its key, F4 to F7.
+   function Chip_Tip (Chip : Positive) return String;
    --  Chip's option, and whether it is on in Settings.
    function Chip_On (Settings : Search.Options; Chip : Positive) return Boolean;
    --  Whether the notes panel shows mark I: its note, quote or (for a
@@ -292,6 +318,8 @@ package Books.Rendering is
    --  makes that page the session's own (Reader.Adopt), laid out already,
    --  so its links and text are reached; the spread shown stays the same.
    procedure Face (V : View; S : in out Reader.Session; X : Float);
+   --  The pointer X standing on page X: the same unless V is mirrored.
+   function Pointer_X (V : View; Page_X : Float) return Float;
    procedure Locate (V : View; S : Reader.Session; X, Y : in out Float; Page : out Positive);
    function Width (V : View) return Positive;
    function Height (V : View) return Positive;

@@ -1554,7 +1554,6 @@ package body Books.Math is
          end;
       end Fenced;
 
-
       --  A line of dots from (X1, R1) to (X2, R2): diagonal strikes and circles.
       procedure Dots (Into : in out Box; Node : Positive; X1, R1, X2, R2, T : Float) is
          Long : constant Float := Float'Max (abs (X2 - X1), abs (R2 - R1));

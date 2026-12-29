@@ -4,6 +4,7 @@ with Ada.Unchecked_Deallocation;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Books.CFI;
+with I18N.Segmentation;
 with Books.Sentences;
 with Books.Files;
 with Books.Limits;
@@ -1092,6 +1093,47 @@ package body Books.Reader is
       end if;
    end Drag;
 
+   procedure Select_Around (S : in out Session; X, Y : Float; Page : Natural := 0; Paragraph : Boolean := False) is
+      G : constant Natural := Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y);
+      Text : constant String := To_String (S.Doc.Visible);
+      At_Byte : Natural;
+      First, Limit : Natural;
+   begin
+      if G = 0 then
+         return;
+      end if;
+      At_Byte := Natural'Min (S.Flow.Items (G).First, Text'Length);
+      --  The paragraph: from after the line break before to the one after.
+      First := At_Byte;
+      while First > 0 and then Text (Text'First + First - 1) /= ASCII.LF loop
+         First := First - 1;
+      end loop;
+      Limit := At_Byte;
+      while Limit < Text'Length and then Text (Text'First + Limit) /= ASCII.LF loop
+         Limit := Limit + 1;
+      end loop;
+      if not Paragraph and then Limit > First and then I18N.Segmentation.Available then
+         --  The word segment in it holding the byte clicked.
+         declare
+            use I18N.Segmentation;
+            Points : constant Offset_Array := Boundaries (Text (Text'First + First .. Text'First + Limit - 1), Word);
+         begin
+            for I in Points'First .. Points'Last - 1 loop
+               if First + Points (I + 1) - 1 > At_Byte then
+                  Limit := First + Points (I + 1) - 1;
+                  First := First + Points (I) - 1;
+                  exit;
+               end if;
+            end loop;
+         end;
+      end if;
+      if Limit > First then
+         Clear_Selection (S);
+         S.Selection_Start := First;
+         S.Selection_End := Limit;
+      end if;
+   end Select_Around;
+
    function Speak_From (S : in out Session; From : Natural) return Boolean is
       First, Limit : Natural;
       Text : constant String := To_String (S.Doc.Visible);
@@ -1516,6 +1558,46 @@ package body Books.Reader is
       end if;
       return To_String (Value);
    end Selected_Text;
+
+   function Selected_HTML (S : Session) return String is
+      Value : Unbounded_String;
+      Reverse_Direction : constant Boolean := not S.Completed.Is_Empty and then
+        S.Completed.First_Element.First.Spine > S.Doc.Occurrence;
+      Own : constant Unbounded_String := Documents.Own_HTML (S.Doc, S.Selection_Start, S.Selection_End);
+      procedure Part (Content : String) is
+         Line : Unbounded_String;
+      begin
+         for C of String'(Content & ASCII.LF) loop
+            if C = ASCII.LF then
+               if Length (Line) > 0 then
+                  Append (Value, "<p>" & To_String (Line) & "</p>");
+               end if;
+               Line := Null_Unbounded_String;
+            else
+               case C is
+                  when '&' => Append (Line, "&amp;");
+                  when '<' => Append (Line, "&lt;");
+                  when '>' => Append (Line, "&gt;");
+                  when ASCII.NUL .. Character'Val (31) => null;
+                  when others => Append (Line, C);
+               end case;
+            end if;
+         end loop;
+      end Part;
+   begin
+      if Reverse_Direction then
+         Append (Value, Own);
+         for P of reverse S.Completed loop
+            Part (To_String (P.Content));
+         end loop;
+      else
+         for P of S.Completed loop
+            Part (To_String (P.Content));
+         end loop;
+         Append (Value, Own);
+      end if;
+      return To_String (Value);
+   end Selected_HTML;
 
    function Find (S : in out Session; Font : in out Textrender.Renderer; Query : String;
                   Reverse_Order : Boolean := False) return Boolean
