@@ -6,7 +6,8 @@ with Books.Styles;
 with Guikit.Draw;
 
 package Books.Settings is
-   type Action is (Unassigned, Open_Book, Recent_Books, Close_Tab, Next_Tab, Export_JSON, Export_MD,
+   type Action is (Unassigned, Open_Book, Recent_Books, Close_Tab, Next_Tab, Close_Other_Tabs, Close_Tabs_Right,
+                   Reopen_Tab, Export_JSON, Export_MD,
                    Copy_Text, Copy_Formatted, Select_All, Find, Previous_Hit, Next_Hit, Bookmark, Highlight, Add_Note,
                    Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,

@@ -36,6 +36,14 @@ package Books.Rendering is
       Scale : Float range 1.0 .. 8.0 := 1.0;
       Current, Count : Natural := 0;
       Tab_Names : Titles;
+      --  Each tab's whole path, its tooltip; the first tab the tab bar shows
+      --  when they are too many for it, and the tab it last brought into
+      --  view; while a tab is dragged, it and the tab it would take the
+      --  place of (0: none).
+      Tab_Paths : Titles;
+      First_Tab : Positive := 1;
+      Tab_Seen : Natural := 0;
+      Tab_Drag, Tab_Drop : Natural := 0;
       Panel_Width : Positive range 160 .. 560 := 280;
       Info : Boolean := False;
       --  The settings panel (Settings_Form):
@@ -143,13 +151,16 @@ package Books.Rendering is
       --  the row the keyboard highlights (0 for none).
       Menu_X, Menu_Y : Natural := 0;
       Menu_Row : Natural := 0;
+      --  The tab whose menu is open (0: the text's), and whether a closed
+      --  tab can be opened again.
+      Menu_Tab : Natural := 0;
+      Reopenable : Boolean := False;
       --  Whether the pointer has rested half a second, so the panel's
       --  tooltip shows.
       Rested : Boolean := False;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;
-   function Tab_Width (V : View) return Positive;
    function First_Row (V : View) return Positive;
    function Two (V : View) return Boolean;
    --  The rows of the text settings panel, in order.
@@ -277,9 +288,16 @@ package Books.Rendering is
    function Search_Chip_At (V : View; X, Y : Integer) return Natural;
    --  The text's right-click menu, as Files' context menu: its rows, the
    --  palette's commands, Unassigned standing for a divider.
-   Context_Items : constant array (1 .. 9) of Settings.Action :=
+   type Action_List is array (Positive range <>) of Settings.Action;
+   Context_Items : constant Action_List :=
      [Settings.Copy_Text, Settings.Copy_Formatted, Settings.Unassigned, Settings.Select_All, Settings.Unassigned,
       Settings.Highlight, Settings.Add_Note, Settings.Look_Up, Settings.Read_Aloud];
+   --  A tab's right-click menu, as Files' tab menu.
+   Tab_Items : constant Action_List :=
+     [Settings.Open_Book, Settings.Unassigned, Settings.Close_Tab, Settings.Close_Other_Tabs, Settings.Close_Tabs_Right,
+      Settings.Unassigned, Settings.Reopen_Tab];
+   --  The menu open: the tab's when Menu_Tab names one, else the text's.
+   function Menu_Items (V : View) return Action_List is (if V.Menu_Tab > 0 then Tab_Items else Context_Items);
    --  Its place: at (Menu_X, Menu_Y), moved in to stay inside the window.
    procedure Context_Region (V : View; X, Y, W, H : out Natural);
    --  Its row at (X, Y): 0 off it or on a divider.
@@ -287,6 +305,10 @@ package Books.Rendering is
    --  Whether row Row can run: those that work on the selection only with
    --  one; all only with a book shown.
    function Context_Enabled (S : access constant Reader.Session; Row : Positive) return Boolean;
+   --  Whether row Row of the menu open can run: for a tab's, closing the
+   --  others with more than one tab, closing those to its right with one
+   --  there, reopening with a tab closed; for the text's, Context_Enabled.
+   function Menu_Enabled (V : View; S : access constant Reader.Session; Row : Positive) return Boolean;
    --  The bundled face the interface falls back to for Arabic script.
    Arabic_Face : constant String := "NotoSansArabicUI-Regular.ttf";
    --  Chip's tooltip: its option and its key, F4 to F7.
@@ -333,6 +355,43 @@ package Books.Rendering is
    function Unscaled_Height (V : View) return Natural is (Integer (Float (V.Height) / V.Scale));
    --  Where the text area starts: below the toolbar and the tabs.
    function Top (V : View) return Natural is (Px (V, 84));
+   --  Files' tab bar across the top of the window and the toolbar under it,
+   --  or the row of a prompt open; gone in focus mode. Top stays where it
+   --  is: the bar takes the strip the tabs had under the toolbar. The tabs
+   --  take the pointer where the toolbar is drawn (Toolbar_Shown): a
+   --  prompt is answered first.
+   function Toolbar_Shown (V : View) return Boolean;
+   function Tab_Bar (V : View) return Natural is (Px (V, 26));
+   function Toolbar_Top (V : View) return Natural is (if V.Focus_Mode then 0 else Tab_Bar (V));
+   --  The height lists under a prompt have, at scale 1.
+   function List_Height (V : View) return Natural is
+     (Natural'Max (0, Unscaled_Height (V) - (if V.Focus_Mode then 0 else 26)));
+   --  The tabs' places in the bar, as Files' Layouts.Tabs gives them: each
+   --  as wide as its name wants within what the bar has room for, after
+   --  a scroll button at either end when they are too many to fit, then
+   --  the new-tab button. Edges (I) is where the I-th shown tab starts.
+   type Edge_Array is array (0 .. 32) of Natural;
+   type Tab_Strip is record
+      Count, Shown : Natural := 0;
+      First : Positive := 1;
+      Left, Button_W, Line : Natural := 0;
+      Scrolls : Boolean := False;
+      Edges : Edge_Array := [others => 0];
+      Later_X, New_X : Natural := 0;
+   end record;
+   function Strip_Of (V : View) return Tab_Strip;
+   --  The first tab shown for Tab to be among those shown.
+   function First_Showing (Strip : Tab_Strip; Tab : Positive) return Positive;
+   type Tab_Place is record
+      X, Width, Name_X, Name_Width, Close_X, Close_Width : Natural := 0;
+   end record;
+   function Place_Of (Strip : Tab_Strip; Index : Positive) return Tab_Place;
+   type Tab_Part is (No_Part, Tab_Name, Tab_Close, New_Tab, Earlier_Tabs, Later_Tabs);
+   type Tab_Hit is record
+      Part : Tab_Part := No_Part;
+      Tab : Natural := 0;
+   end record;
+   function Tab_Hit_At (V : View; X, Y : Integer) return Tab_Hit;
    --  The application atlas: as wide as a chapter's book-font sheet, and as
    --  high as lets the two, combined for a frame, stay within the most a
    --  glyph atlas the window uploads holds.

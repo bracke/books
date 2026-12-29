@@ -163,6 +163,8 @@ begin
          V : View;
          M : Books.Reader.Annotation;
          FX, FW, CX, CW : Natural;
+         --  The toolbar's top, under Files' tab bar.
+         Bar_Y : constant Natural := Toolbar_Top (V);
       begin
          M.Note := To_Unbounded_String ("Remember the " & UTF (16#C9#) & "cole");
          S.Marks.Append (M);
@@ -193,12 +195,12 @@ begin
          Search_Field (V, FX, FW);
          Assert (FW > 0 and then FX > Tool_X (V, Fullscreen) + Tool_Width (V)
                  and then FX + FW < Tool_X (V, Menu_Button), "the box" & FX'Image & FW'Image);
-         Assert (Search_Field_At (V, FX + 4, 20) and then not Search_Field_At (V, FX - 4, 20)
-                 and then not Search_Field_At (V, FX + 4, 100), "on the box only");
-         Assert (Search_Chip_At (V, FX + 4, 20) = 0, "the box's text is no chip");
+         Assert (Search_Field_At (V, FX + 4, Bar_Y + 20) and then not Search_Field_At (V, FX - 4, Bar_Y + 20)
+                 and then not Search_Field_At (V, FX + 4, Bar_Y + 100), "on the box only");
+         Assert (Search_Chip_At (V, FX + 4, Bar_Y + 20) = 0, "the box's text is no chip");
          for Chip in 1 .. 4 loop
             Search_Chip (V, Chip, CX, CW);
-            Assert (CX >= FX and then CX + CW <= FX + FW and then Search_Chip_At (V, CX + CW / 2, 20) = Chip,
+            Assert (CX >= FX and then CX + CW <= FX + FW and then Search_Chip_At (V, CX + CW / 2, Bar_Y + 20) = Chip,
                     "chip" & Chip'Image);
          end loop;
          S.Search_Settings := (Regular => True, others => <>);
@@ -206,14 +208,14 @@ begin
                  and then not Chip_On (S.Search_Settings, 3) and then Chip_On (S.Search_Settings, 4), "chips on");
          S.Search_Settings := (others => <>);
          V.Focus_Mode := True;
-         Assert (not Search_Field_At (V, FX + 4, 20), "none in focus mode");
+         Assert (not Search_Field_At (V, FX + 4, Bar_Y + 20), "none in focus mode");
          V.Focus_Mode := False;
          V.Input := Commands;
-         Assert (not Search_Field_At (V, FX + 4, 20), "none under the palette");
+         Assert (not Search_Field_At (V, FX + 4, Bar_Y + 20), "none under the palette");
          V.Input := Reading;
          V.Width := 500;
          Search_Field (V, FX, FW);
-         Assert (FW = 0 and then not Search_Field_At (V, 300, 20), "none in a narrow window");
+         Assert (FW = 0 and then not Search_Field_At (V, 300, Bar_Y + 20), "none in a narrow window");
       end;
       declare
          Fresh : Books.Jobs.Cancellation;

@@ -1011,7 +1011,7 @@ begin
       V.Scale := 2.0;
       Draw (S'Access, V, Font, Batch);
       for N of V.Access_Tree loop
-         if N.Role = Guikit.Draw.Role_Button and then N.Y = 0 and then Button_Height = 0 then
+         if N.Role = Guikit.Draw.Role_Button and then N.Y = Toolbar_Top (V) and then Button_Height = 0 then
             Button_Height := N.Height;
          end if;
       end loop;
@@ -1183,9 +1183,9 @@ begin
          Pixel_Top : constant Float := Float (Top (V)) / Float (Batch.Height) * 2.0 - 1.0 - 0.001;
          Selected : Natural := 0;
          function In_Toolbar (Corner : Guikit.Vulkan.Vertex) return Boolean is
-           ((1.0 - Corner.Y) / 2.0 * Float (Batch.Height) <= Float (Books.Rendering.Px (V, 58)));
+           ((1.0 - Corner.Y) / 2.0 * Float (Batch.Height) <= Float (Toolbar_Top (V) + Books.Rendering.Px (V, 58)));
       begin
-         Assert (Top (V) > Books.Rendering.Px (V, 58), "the text area below the toolbar");
+         Assert (Top (V) >= Toolbar_Top (V) + Books.Rendering.Px (V, 58), "the text area below the toolbar");
          for I in 1 .. Batch.Rectangle_Vertex_Count loop
             declare
                Corner : Guikit.Vulkan.Vertex renames Batch.Vertices (I);
@@ -3524,7 +3524,7 @@ begin
          Search_Field (V, FX, FW);
          Search_Chip (V, 2, CX, CW);
          V.Hover_X := CX + CW / 2;
-         V.Hover_Y := Books.Rendering.Px (V, 29);
+         V.Hover_Y := Toolbar_Top (V) + Books.Rendering.Px (V, 29);
          V.Rested := True;
          V.Pointer_Down := False;
          Assert (FW > 0 and then Search_Chip_At (V, V.Hover_X, V.Hover_Y) = 2, "the pointer on the second chip");

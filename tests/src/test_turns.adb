@@ -102,6 +102,8 @@ begin
    declare
       Found : Tool;
       Node : Natural := 0;
+      --  The toolbar's top, under Files' tab bar.
+      Bar : constant Float := Float (Toolbar_Top (V));
    begin
       for T in Tool loop
          declare
@@ -110,7 +112,8 @@ begin
             Assert (Icon.Valid and then not (Icon.Rectangles.Is_Empty and then Icon.Triangles.Is_Empty),
                     "an icon for " & T'Image);
          end;
-         Assert (Tool_At (V, Float (Tool_X (V, T) + Tool_Width (V) / 2), 29.0, Found) and then Found = T,
+         Assert (Tool_At (V, Float (Tool_X (V, T) + Tool_Width (V) / 2), Bar + 29.0, Found)
+                 and then Found = T,
                  "the button of " & T'Image & " where it is drawn");
          if T /= Tool'Last then
             Assert (Tool_X (V, Tool'Succ (T)) >= Tool_X (V, T) + Tool_Width (V), "the buttons apart");
@@ -118,9 +121,10 @@ begin
       end loop;
       Assert (Tool_Width (V) = 40 and then Tool_X (V, Open_File) = 8
               and then Tool_X (V, Menu_Button) = 1000 - 8 - 40, "Files' sizes, the menu at the right end");
-      Assert (not Tool_At (V, Float (Tool_X (V, Prev)) - 6.0, 29.0, Found), "no button between groups");
-      Assert (not Tool_At (V, 500.0, 29.0, Found), "nor between the tools and the menu");
-      Assert (not Tool_At (V, 20.0, 70.0, Found), "nor below the bar");
+      Assert (not Tool_At (V, Float (Tool_X (V, Prev)) - 6.0, Bar + 29.0, Found), "no button between groups");
+      Assert (not Tool_At (V, 500.0, Bar + 29.0, Found), "nor between the tools and the menu");
+      Assert (not Tool_At (V, 20.0, Bar + 70.0, Found), "nor below the bar");
+      Assert (not Tool_At (V, 20.0, 10.0, Found), "nor on the tab bar over it");
       V.Focus_Mode := True;
       Assert (not Tool_At (V, 20.0, 29.0, Found), "nor with the bar hidden");
       V.Focus_Mode := False;
@@ -160,7 +164,7 @@ begin
       Assert (Node > 0 and then not V.Access_Tree (Node).Enabled
               and then To_String (V.Access_Tree (Node).Description) = "Previous (Page Up)", "previous drawn");
       V.Hover_X := Tool_X (V, Next) + 4;
-      V.Hover_Y := 20;
+      V.Hover_Y := Toolbar_Top (V) + 20;
       Assert (Hovered (V, Found) and then Found = Next, "hovered");
       V.Show_Tip := True;
       Draw (S'Access, V, Font, Frame);
@@ -217,6 +221,182 @@ begin
       V.Hover_Y := -1;
       S.Page_Totals.Clear;
       S.Bytes := Saved_Bytes;
+   end;
+   --  Files' tab bar over the toolbar: tabs as wide as their names want in
+   --  the room there is, scrolled by a button at either end when too many,
+   --  the shown tab and a hovered one with a close button, the new-tab
+   --  button after them; each found again where it is drawn.
+   declare
+      Strip : Tab_Strip;
+      First, Close : Tab_Place;
+      Hit : Tab_Hit;
+      Saved : constant View := V;
+      function Count_Of (Role : Guikit.Draw.Accessibility_Role; Name : String) return Natural is
+         N : Natural := 0;
+      begin
+         for Node of V.Access_Tree loop
+            if Node.Role = Role and then (Name = "" or else To_String (Node.Name) = Name) then
+               N := N + 1;
+            end if;
+         end loop;
+         return N;
+      end Count_Of;
+   begin
+      V.Count := 3;
+      V.Current := 2;
+      for I in 1 .. 3 loop
+         V.Tab_Names (I) := To_Unbounded_String ((case I is when 1 => "One", when 2 => "Two", when others => "Three"));
+         V.Tab_Paths (I) := To_Unbounded_String ("/books/" & To_String (V.Tab_Names (I)) & ".epub");
+      end loop;
+      Strip := Strip_Of (V);
+      Assert (not Strip.Scrolls and then Strip.Shown = 3 and then Strip.First = 1 and then Strip.Edges (0) = 0
+              and then Strip.Edges (1) = 7 * 18 and then Strip.Edges (3) = 3 * 7 * 18
+              and then Strip.New_X = Strip.Edges (3) and then Strip.Button_W = Tab_Bar (V),
+              "three short names, seven lines each, the new-tab button after them");
+      First := Place_Of (Strip, 1);
+      Close := Place_Of (Strip, 2);
+      Assert (First.X = 0 and then First.Width = 126 and then First.Name_X = 9 and then First.Close_Width = 18
+              and then First.Close_X = 126 - 18 - 5 and then Close.X = 126, "a tab's name and close button");
+      Assert (Place_Of (Strip, 4).Width = 0, "none past the last");
+      Hit := Tab_Hit_At (V, 20, 10);
+      Assert (Hit.Part = Tab_Name and then Hit.Tab = 1, "on the first tab's name");
+      Hit := Tab_Hit_At (V, Close.Close_X + 2, 10);
+      Assert (Hit.Part = Tab_Close and then Hit.Tab = 2, "on the second's close button");
+      Assert (Tab_Hit_At (V, Strip.New_X + 3, 10).Part = New_Tab, "on the new-tab button");
+      Assert (Tab_Hit_At (V, Strip.New_X + Strip.Button_W + 3, 10).Part = No_Part, "the bar past it is nothing");
+      Assert (Tab_Hit_At (V, 20, Tab_Bar (V) + 5).Part = No_Part, "nor the toolbar under it");
+      V.Focus_Mode := True;
+      Assert (Tab_Hit_At (V, 20, 10).Part = No_Part and then Toolbar_Top (V) = 0, "no bar in focus mode");
+      V.Focus_Mode := False;
+      V.Input := Commands;
+      Assert (Tab_Hit_At (V, 20, 10).Part = No_Part and then Toolbar_Top (V) = Tab_Bar (V)
+              and then List_Height (V) = V.Height - 26, "over a prompt's row the bar takes no clicks");
+      --  Shown over a prompt too, its tabs told, none lit.
+      V.Input := Recents;
+      Draw (S'Access, V, Font, Frame);
+      Assert (Count_Of (Guikit.Draw.Role_Tab_List, "Tabs") = 1 and then Count_Of (Guikit.Draw.Role_Tab, "") = 3
+              and then Count_Of (Guikit.Draw.Role_Button, "Close tab") = 1, "the bar over a prompt");
+      V.Input := Reading;
+      --  A long name takes no more than the room there is.
+      V.Tab_Names (3) := To_Unbounded_String ([1 .. 400 => 'x']);
+      Strip := Strip_Of (V);
+      Assert (not Strip.Scrolls and then Strip.Edges (3) <= V.Width - Strip.Button_W
+              and then Place_Of (Strip, 3).Width > 7 * 18, "a long name squeezed to fit");
+      V.Tab_Names (3) := To_Unbounded_String ("Three");
+      --  Drawn: the bar a tab list, each tab named and described by its
+      --  path, the shown one selected, its close button and the hovered
+      --  tab's, the new-tab button; a tab's tooltip its path.
+      V.Hover_X := Place_Of (Strip_Of (V), 3).Name_X + 2;
+      V.Hover_Y := 10;
+      Draw (S'Access, V, Font, Frame);
+      Assert (Count_Of (Guikit.Draw.Role_Tab_List, "Tabs") = 1 and then Count_Of (Guikit.Draw.Role_Tab, "") = 3
+              and then Count_Of (Guikit.Draw.Role_Button, "Close tab") = 2
+              and then Count_Of (Guikit.Draw.Role_Button, "New tab") = 1, "the bar told");
+      Assert ((for some N of V.Access_Tree => N.Role = Guikit.Draw.Role_Tab and then To_String (N.Name) = "Two"
+                 and then N.Selected and then To_String (N.Description) = "/books/Two.epub"), "the shown tab");
+      declare
+         Plain : constant Natural := Frame.Overlay_Vertex_Count;
+      begin
+         V.Rested := True;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Overlay_Vertex_Count > Plain, "its path over the frame");
+         V.Hover_X := Place_Of (Strip_Of (V), 3).Close_X + 2;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Overlay_Vertex_Count > Plain, "what its close button does");
+         V.Hover_X := Strip_Of (V).New_X + 2;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Frame.Overlay_Vertex_Count > Plain, "what the new-tab button does");
+         V.Pointer_Down := True;
+         Draw (S'Access, V, Font, Frame);
+         V.Pointer_Down := False;
+         V.Rested := False;
+      end;
+      --  A tab's menu, as Files': closing others with more than one tab,
+      --  those to its right with one there, reopening with one closed.
+      declare
+         use type Books.Settings.Action;
+         function Row_Of (Item : Books.Settings.Action) return Positive is
+         begin
+            for Row in Tab_Items'Range loop
+               if Tab_Items (Row) = Item then
+                  return Row;
+               end if;
+            end loop;
+            return Tab_Items'Last;
+         end Row_Of;
+      begin
+         V.Menu_Tab := 3;
+         V.Input := Context_Menu;
+         V.Menu_X := 40;
+         V.Menu_Y := 20;
+         Assert (Menu_Items (V) = Tab_Items and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Tab))
+                 and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Other_Tabs))
+                 and then not Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Tabs_Right))
+                 and then not Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Reopen_Tab))
+                 and then not Menu_Enabled (V, S'Access, 2) and then not Menu_Enabled (V, S'Access, 50),
+                 "the last tab's menu");
+         V.Menu_Tab := 1;
+         V.Reopenable := True;
+         Assert (Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Tabs_Right))
+                 and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Reopen_Tab)), "the first tab's");
+         V.Menu_Row := Row_Of (Books.Settings.Close_Tabs_Right);
+         Draw (S'Access, V, Font, Frame);
+         Assert (Count_Of (Guikit.Draw.Role_List, "Tabs") = 1
+                 and then Count_Of (Guikit.Draw.Role_Button, "Close other tabs") = 1
+                 and then Count_Of (Guikit.Draw.Role_Button, "Close tabs to the right") = 1
+                 and then Count_Of (Guikit.Draw.Role_Button, "Reopen closed tab") = 1, "the tab's menu drawn");
+         declare
+            MX, MY, MW, MH : Natural;
+         begin
+            Context_Region (V, MX, MY, MW, MH);
+            Assert (MH = 2 * Books.Rendering.Px (V, 4) + 5 * Books.Rendering.Px (V, 28) + 2 * Books.Rendering.Px (V, 9)
+                    and then Context_Row_At (V, MX + 5, MY + Books.Rendering.Px (V, 4) + 3) = 1,
+                    "its rows" & MH'Image);
+         end;
+         V.Menu_Tab := 0;
+         V.Reopenable := False;
+         Assert (Menu_Items (V) = Context_Items, "the text's menu again");
+         V.Input := Reading;
+         V.Menu_Row := 0;
+      end;
+      --  A title too long for its tab shortened in the middle.
+      V.Tab_Names (2) := To_Unbounded_String ("The Very Long Beginning of a Title " & [1 .. 150 => 'x'] & " Its End");
+      Draw (S'Access, V, Font, Frame);
+      V.Tab_Names (2) := To_Unbounded_String ("Two");
+      --  A tab dragged along the bar, marked where it would go.
+      V.Tab_Drag := 1;
+      V.Tab_Drop := 3;
+      Draw (S'Access, V, Font, Frame);
+      V.Tab_Drop := 1;
+      V.Tab_Drag := 3;
+      Draw (S'Access, V, Font, Frame);
+      V.Tab_Drag := 0;
+      V.Tab_Drop := 0;
+      --  Too many for the bar: a scroll button at either end, as many tabs
+      --  as fit between them, the earlier one dimmed at the first.
+      V.Count := 20;
+      for I in 4 .. 20 loop
+         V.Tab_Names (I) := To_Unbounded_String ("Book" & I'Image);
+      end loop;
+      V.First_Tab := 1;
+      Strip := Strip_Of (V);
+      Assert (Strip.Scrolls and then Strip.Left = Tab_Bar (V) and then Strip.Shown = (1000 - 26 - 52) / 108
+              and then Strip.Later_X = Strip.Edges (Strip.Shown)
+              and then Strip.New_X = Strip.Later_X + Strip.Button_W, "scrolled:" & Strip.Shown'Image);
+      Assert (First_Showing (Strip, 1) = 1 and then First_Showing (Strip, 15) = 15 - Strip.Shown + 1
+              and then First_Showing (Strip, 3) = 1, "a tab brought into view");
+      Assert (Tab_Hit_At (V, 3, 10).Part = Earlier_Tabs and then Tab_Hit_At (V, Strip.Later_X + 3, 10).Part = Later_Tabs
+              and then Tab_Hit_At (V, Strip.Left + 3, 10).Tab = 1, "its buttons and first tab");
+      V.Current := 1;
+      Draw (S'Access, V, Font, Frame);
+      Assert ((for some N of V.Access_Tree => To_String (N.Name) = "Earlier tabs" and then not N.Enabled)
+              and then (for some N of V.Access_Tree => To_String (N.Name) = "Later tabs" and then N.Enabled),
+              "the earlier one dimmed at the first");
+      V.First_Tab := 50;
+      Assert (Strip_Of (V).First = 20 - Strip_Of (V).Shown + 1, "scrolled no further than the last");
+      V.Hover_X := 3;
+      Draw (S'Access, V, Font, Frame);
+      V := Saved;
    end;
    --  The command palette, Guikit's as in Files: every command listed with
    --  its key, typing filters them, the highlighted one is the choice; drawn
@@ -300,7 +480,7 @@ begin
          Left_Glyph : Float := Float'Last;
       begin
          for I in 1 .. V.Access_Tree.Last_Index loop
-            if V.Access_Tree (I).Role = Guikit.Draw.Role_Button and then V.Access_Tree (I).Y = 0 then
+            if V.Access_Tree (I).Role = Guikit.Draw.Role_Button and then V.Access_Tree (I).Y = Toolbar_Top (V) then
                if Open_Node = 0 then
                   Open_Node := I;
                elsif Contents_Node = 0 then
@@ -326,7 +506,8 @@ begin
                  "the page drawn the sidebar's width left of where it stood");
          Locate (V, S, PX, PY, On);
          Assert (Books.Layout.Hit (S.Flow, On, PX, PY) = 1, "the pointer finds the glyph under it");
-         Assert (Search_Chip_At (V, V.Width - 1 - Books.Rendering.Px (V, 300), Books.Rendering.Px (V, 29)) = 0,
+         Assert (Search_Chip_At (V, V.Width - 1 - Books.Rendering.Px (V, 300),
+                                 Toolbar_Top (V) + Books.Rendering.Px (V, 29)) = 0,
                  "off the box, no chip");
       end;
       V.Panel := False;

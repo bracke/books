@@ -127,10 +127,8 @@ package body Books.Rendering is
    end Typeset_Value;
 
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
-   function Tab_Width (V : View) return Positive is
-     (Integer'Max (1, (V.Width - Sidebar (V)) / Integer'Max (1, V.Count)));
    function First_Row (V : View) return Positive is
-     (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - Px (V, 162)) / Px (V, 28))));
+     (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - Px (V, 162) - Toolbar_Top (V)) / Px (V, 28))));
    function Two (V : View) return Boolean is
      (V.Display = Spread and then V.Width - Sidebar (V) - 2 * V.Margin >= 500);
    function Width (V : View) return Positive is
@@ -157,7 +155,9 @@ package body Books.Rendering is
    function Tool_At (V : View; X, Y : Float; Action : out Tool) return Boolean is
    begin
       Action := Tool'First;
-      if V.Focus_Mode or else V.Input /= Reading or else Y < 0.0 or else Y >= Float (Px (V, 58)) then
+      if V.Focus_Mode or else V.Input /= Reading or else Y < Float (Toolbar_Top (V))
+        or else Y >= Float (Toolbar_Top (V) + Px (V, 58))
+      then
          return False;
       end if;
       for T in Tool loop
@@ -192,7 +192,7 @@ package body Books.Rendering is
    begin
       W := V.Width * 8 / 10;
       X := (V.Width - W) / 2;
-      Y := Integer'Min (Px (V, 66), V.Height);
+      Y := Integer'Min (Toolbar_Top (V) + Px (V, 66), V.Height);
       H := Integer'Max (0, Integer'Min (V.Height * 8 / 10, V.Height - Y - Px (V, 8)));
    end Palette_Region;
    --  Letters of every script as the palette's filter compares them, in
@@ -328,7 +328,8 @@ package body Books.Rendering is
    begin
       Search_Field (V, FX, FW);
       return FW > 0 and then not V.Focus_Mode and then V.Input in Reading | Searching
-        and then X >= FX and then X < FX + FW and then Y >= Px (V, 13) and then Y < Px (V, 45);
+        and then X >= FX and then X < FX + FW and then Y >= Toolbar_Top (V) + Px (V, 13)
+        and then Y < Toolbar_Top (V) + Px (V, 45);
    end Search_Field_At;
 
    function Search_Chip_At (V : View; X, Y : Integer) return Natural is
@@ -369,14 +370,147 @@ package body Books.Rendering is
       return FW > 0;
    end Search_Field_Wide;
 
+   function Toolbar_Shown (V : View) return Boolean is
+     (not V.Focus_Mode
+      and then (V.Input in Reading | Context_Menu or else (V.Input = Searching and then Search_Field_Wide (V))));
+
+   --  Files' Layouts.Tabs at this window's scale: a tab 7 lines wide unless
+   --  its name wants more, none narrower than 6 before the bar scrolls; the
+   --  room at either side of the name and beside the close button.
+   Usual_Lines : constant := 7;
+   Narrowest_Lines : constant := 6;
+   function Name_Inset (Line : Natural) return Natural is (Line / 2);
+   function Close_Inset (Line : Natural) return Natural is (Line / 4 + 1);
+
+   function Strip_Of (V : View) return Tab_Strip is
+      Line : constant Positive := Integer'Max (1, Px (V, 18));
+      Count : constant Natural := Integer'Min (V.Count, Titles'Last);
+      Button : constant Natural := Integer'Min (V.Width, Tab_Bar (V));
+      Narrowest : constant Positive := Narrowest_Lines * Line;
+      Room : constant Natural := V.Width - Button;
+      Wanted : Edge_Array := [others => 0];
+      function Total (Most : Natural) return Natural is
+         Sum : Natural := 0;
+      begin
+         for I in 1 .. Count loop
+            Sum := Guikit.Layout.Saturating_Add (Sum, Natural'Min (Wanted (I), Most));
+         end loop;
+         return Sum;
+      end Total;
+      --  The most a tab may take for all to fit the bar.
+      function Widest_Fitting return Natural is
+         Low : Natural := 0;
+         High : Natural := Room;
+         Mid : Natural;
+      begin
+         while Low < High loop
+            Mid := High - (High - Low) / 2;
+            if Total (Mid) <= Room then
+               Low := Mid;
+            else
+               High := Mid - 1;
+            end if;
+         end loop;
+         return Low;
+      end Widest_Fitting;
+   begin
+      return Strip : Tab_Strip := (Count => Count, Line => Line, Button_W => Button, others => <>) do
+         if Count > 0 then
+            Strip.Scrolls := Count > 1 and then Room / Count < Narrowest;
+            if Strip.Scrolls then
+               declare
+                  Between : constant Natural := (if Room > 2 * Button then Room - 2 * Button else 0);
+               begin
+                  Strip.Shown := Natural'Min (Count, Natural'Max (1, Between / Narrowest));
+                  Strip.Left := Button;
+                  Strip.First := Positive'Max (1, Positive'Min (V.First_Tab, Count - Strip.Shown + 1));
+                  for Tab in 0 .. Strip.Shown loop
+                     Strip.Edges (Tab) := Strip.Left + Tab * (Between / Strip.Shown);
+                  end loop;
+               end;
+            else
+               Strip.Shown := Count;
+               for I in 1 .. Count loop
+                  Wanted (I) := Natural'Max
+                    (Usual_Lines * Line,
+                     Guikit.Layout.Saturating_Add
+                       (Guikit.Layout.Label_Pixel_Width
+                          (To_String (V.Tab_Names (I)), Guikit.Layout.Caret_Advance_Width (Line)),
+                        2 * Name_Inset (Line) + Line + Close_Inset (Line)));
+               end loop;
+               declare
+                  Most : constant Natural := Widest_Fitting;
+               begin
+                  for I in 1 .. Count loop
+                     Strip.Edges (I) := Strip.Edges (I - 1) + Natural'Min (Wanted (I), Most);
+                  end loop;
+               end;
+            end if;
+            Strip.Later_X := Strip.Edges (Strip.Shown);
+         end if;
+         Strip.New_X := (if Strip.Scrolls then Strip.Later_X + Button else Strip.Later_X);
+      end return;
+   end Strip_Of;
+
+   function First_Showing (Strip : Tab_Strip; Tab : Positive) return Positive is
+     (if Tab < Strip.First then Tab
+      elsif Strip.Shown > 0 and then Tab >= Strip.First + Strip.Shown then Tab - Strip.Shown + 1
+      else Strip.First);
+
+   function Place_Of (Strip : Tab_Strip; Index : Positive) return Tab_Place is
+   begin
+      if Strip.Shown = 0 or else Index not in Strip.First .. Strip.First + Strip.Shown - 1 then
+         return (others => <>);
+      end if;
+      declare
+         Slot : constant Natural := Index - Strip.First;
+         X : constant Natural := Strip.Edges (Slot);
+         Width : constant Natural := Strip.Edges (Slot + 1) - X;
+         Close : constant Natural := Natural'Min (Strip.Line, Width / 3);
+         Inset : constant Natural := Close_Inset (Strip.Line);
+         Ahead : constant Natural := Name_Inset (Strip.Line);
+         Reach : constant Natural := (if Width > Close + Inset then Width - Close - Inset else 0);
+      begin
+         return (X => X, Width => Width, Name_X => X + Ahead,
+                 Name_Width => (if Reach > 2 * Ahead then Reach - 2 * Ahead else 0),
+                 Close_X => X + Reach, Close_Width => Close);
+      end;
+   end Place_Of;
+
+   function Tab_Hit_At (V : View; X, Y : Integer) return Tab_Hit is
+      Strip : constant Tab_Strip := Strip_Of (V);
+      function Within (Start, Width : Natural) return Boolean is (X >= Start and then X < Start + Width);
+   begin
+      if not Toolbar_Shown (V) or else X < 0 or else Y < 0 or else Y >= Tab_Bar (V) then
+         return (others => <>);
+      elsif Within (Strip.New_X, Strip.Button_W) then
+         return (Part => New_Tab, Tab => 0);
+      elsif Strip.Scrolls and then Within (0, Strip.Button_W) then
+         return (Part => Earlier_Tabs, Tab => 0);
+      elsif Strip.Scrolls and then Within (Strip.Later_X, Strip.Button_W) then
+         return (Part => Later_Tabs, Tab => 0);
+      end if;
+      for Tab in Strip.First .. Strip.First + Strip.Shown - 1 loop
+         declare
+            Place : constant Tab_Place := Place_Of (Strip, Tab);
+         begin
+            if Within (Place.X, Place.Width) then
+               return (Part => (if Within (Place.Close_X, Place.Close_Width) then Tab_Close else Tab_Name),
+                       Tab => Tab);
+            end if;
+         end;
+      end loop;
+      return (others => <>);
+   end Tab_Hit_At;
+
    function Context_Height (V : View; Row : Positive) return Positive is
-     (if Settings."=" (Context_Items (Row), Settings.Unassigned) then Px (V, 9) else Px (V, 28));
+     (if Settings."=" (Menu_Items (V) (Row), Settings.Unassigned) then Px (V, 9) else Px (V, 28));
 
    procedure Context_Region (V : View; X, Y, W, H : out Natural) is
    begin
       W := Natural'Min (V.Width, Px (V, 320));
       H := 2 * Px (V, 4);
-      for Row in Context_Items'Range loop
+      for Row in Menu_Items (V)'Range loop
          H := H + Context_Height (V, Row);
       end loop;
       H := Natural'Min (V.Height, H);
@@ -394,9 +528,9 @@ package body Books.Rendering is
          return 0;
       end if;
       Row_Y := MY + Px (V, 4);
-      for Row in Context_Items'Range loop
+      for Row in Menu_Items (V)'Range loop
          if Y >= Row_Y and then Y < Row_Y + Context_Height (V, Row) then
-            return (if Settings."=" (Context_Items (Row), Settings.Unassigned) then 0 else Row);
+            return (if Settings."=" (Menu_Items (V) (Row), Settings.Unassigned) then 0 else Row);
          end if;
          Row_Y := Row_Y + Context_Height (V, Row);
       end loop;
@@ -413,6 +547,22 @@ package body Books.Rendering is
       end if;
       return S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty;
    end Context_Enabled;
+
+   function Menu_Enabled (V : View; S : access constant Reader.Session; Row : Positive) return Boolean is
+      Items : constant Action_List := Menu_Items (V);
+   begin
+      if Row not in Items'Range then
+         return False;
+      elsif V.Menu_Tab = 0 then
+         return Context_Enabled (S, Row);
+      end if;
+      return (case Items (Row) is
+                 when Settings.Unassigned => False,
+                 when Settings.Close_Other_Tabs => V.Count > 1,
+                 when Settings.Close_Tabs_Right => V.Menu_Tab < V.Count,
+                 when Settings.Reopen_Tab => V.Reopenable,
+                 when others => True);
+   end Menu_Enabled;
 
    function Bar_Top (V : View) return Natural is (Natural'Max (0, V.Height - Px (V, 38)));
 
@@ -601,7 +751,8 @@ package body Books.Rendering is
 
    procedure Settings_Region (V : View; X, Y, W, H : out Natural) is
       Pane : constant Guikit.Layout.Settings_Pane_Layout :=
-        Guikit.Layout.Calculate_Settings_Pane_Layout (V.Width, V.Height, Px (V, 58), Palette_Line (V));
+        Guikit.Layout.Calculate_Settings_Pane_Layout (V.Width, V.Height, Toolbar_Top (V) + Px (V, 58),
+                                                      Palette_Line (V));
    begin
       X := Pane.X;
       Y := Pane.Y;
@@ -1346,7 +1497,7 @@ package body Books.Rendering is
          X : constant Natural := Sidebar (V) + P (24);
          Right : constant Integer := Integer'Max (X + P (40), V.Width - P (24));
          Height : constant Natural := Integer'Max (P (90), (V.Height - P (96)) * 2 / 5);
-         Top_Edge : constant Natural := Integer'Max (P (58), V.Height - P (46) - Height);
+         Top_Edge : constant Natural := Integer'Max (Toolbar_Top (V) + P (58), V.Height - P (46) - Height);
          Bottom : constant Integer := Top_Edge + Height - P (34);
          Space : constant Float := Measure (" ");
          --  Lines before Skip are laid out, not drawn.
@@ -2172,9 +2323,143 @@ package body Books.Rendering is
       --  The search box, as Files draws its filter field: recessed, its
       --  text or a muted placeholder, the caret and selection while typing
       --  in it, a focus ring then; the option chips raised, lit while on.
+      --  Files' tab bar: over the toolbar, the tabs side by side, each with
+      --  its book's title and, shown or hovered, a close button, then the
+      --  new-tab button. The shown tab takes the toolbar's colour and opens
+      --  onto it; the others a colour between it and the bar's, a hovered
+      --  one nearer its own, a line under them. Tabs too many for the bar
+      --  are scrolled by a button at either end, dimmed when there is
+      --  nothing further that way. While a tab is dragged, a bar marks
+      --  where it would go.
+      --  Value as it fits Width at the tab bar's size: whole, or its start
+      --  and end with an ellipsis between, as Files shortens names, so
+      --  titles alike at the start stay apart.
+      function Fit_Middle (Value : String; Width : Natural) return String is
+         use Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
+         Ellipsis : constant Wide_Wide_String := [1 => Wide_Wide_Character'Val (16#2026#)];
+         Whole : constant Wide_Wide_String := [1 .. 0 => ' '];
+      begin
+         if Measure (Value, 13.0) <= Float (Width) then
+            return Value;
+         end if;
+         begin
+            declare
+               Decoded : constant Wide_Wide_String := Decode (Value);
+            begin
+               for Keep in reverse 1 .. Decoded'Length - 1 loop
+                  declare
+                     Head : constant Natural := (Keep + 1) / 2;
+                     Tail : constant Natural := Keep / 2;
+                     Shorter : constant String :=
+                       Encode (Decoded (Decoded'First .. Decoded'First + Head - 1) & Ellipsis
+                               & Decoded (Decoded'Last - Tail + 1 .. Decoded'Last));
+                  begin
+                     if Measure (Shorter, 13.0) <= Float (Width) then
+                        return Shorter;
+                     end if;
+                  end;
+               end loop;
+               return Encode (Ellipsis & Whole);
+            end;
+         exception
+            when others =>
+               return Value;
+         end;
+      end Fit_Middle;
+
+      procedure Tab_Bar_Of is
+         Strip : constant Tab_Strip := Strip_Of (V);
+         Bar_H : constant Natural := Tab_Bar (V);
+         Light : constant Boolean := V.Theme = Guikit.Draw.Theme_Light;
+         Bar_Fill : constant Render_Color := (if Light then Border_Color else Hover_Color);
+         Tab_Fill : constant Render_Color := (if Light then Hover_Color else Pane_Color);
+         Hovered_Fill : constant Render_Color := (if Light then Pane_Color else Main_Color);
+         Under : constant Tab_Hit := Tab_Hit_At (V, V.Hover_X, V.Hover_Y);
+         Cross : constant String := Character'Val (16#C3#) & Character'Val (16#97#);
+         procedure Button_Fill (X : Natural; Part : Tab_Part; Enabled : Boolean) is
+         begin
+            if Enabled and then Under.Part = Part then
+               Box (X, 0, Strip.Button_W, Bar_H - 1, (if V.Pointer_Down then Pressed_Color else Tab_Fill));
+            end if;
+         end Button_Fill;
+         procedure Scroll_Button (X : Natural; Part : Tab_Part; Enabled : Boolean; Key : String) is
+            Size : constant Natural := Natural'Min (P (14), Strip.Button_W);
+         begin
+            Button_Fill (X, Part, Enabled);
+            Paint_Icon (Books.Rendering.Icons.Shape (if Part = Earlier_Tabs then Prev else Next),
+                        X + (Strip.Button_W - Size) / 2, (Bar_H - Size) / 2, Size,
+                        (if Enabled then Text_Color else Disabled_Text_Color), Turned => True);
+            Describe (Role_Button, Text (Key), X, 0, Strip.Button_W, Bar_H, Enabled => Enabled);
+         end Scroll_Button;
+      begin
+         Box (0, 0, V.Width, Bar_H, Bar_Fill);
+         Box (0, Bar_H - 1, V.Width, 1, Border_Color);
+         Describe (Role_Tab_List, Text ("tabs.list"), 0, 0, V.Width, Bar_H);
+         if Strip.Scrolls then
+            Scroll_Button (0, Earlier_Tabs, Strip.First > 1, "tabs.earlier");
+            Scroll_Button (Strip.Later_X, Later_Tabs, Strip.First + Strip.Shown <= Strip.Count, "tabs.later");
+         end if;
+         for Index in Strip.First .. Strip.First + Strip.Shown - 1 loop
+            declare
+               Place : constant Tab_Place := Place_Of (Strip, Index);
+               Showing : constant Boolean := Index = V.Current;
+               Over_It : constant Boolean := Under.Tab = Index;
+               Name : constant String := To_String (V.Tab_Names (Index));
+               Path : constant String := To_String (V.Tab_Paths (Index));
+            begin
+               if Showing then
+                  Box (Place.X, 0, Place.Width, Bar_H, Toolbar_Color);
+               else
+                  Box (Place.X, 0, Place.Width, Bar_H - 1, (if Over_It then Hovered_Fill else Tab_Fill));
+               end if;
+               if Place.Width > 0 then
+                  Box (Place.X + Place.Width - 1, 0, 1, Bar_H - 1, Border_Color);
+               end if;
+               Label (Fit_Middle (Name, Place.Name_Width), Place.Name_X, Bar_H / 2 + P (5),
+                      Place.Name_X + Place.Name_Width, (if Showing then Text_Color else Muted_Text_Color), 13.0);
+               Describe (Role_Tab, Name, Place.X, 0, Place.Width, Bar_H, Selected => Showing,
+                         Description => (if Path = "" then Name else Path));
+               if V.Tab_Drag > 0 and then Index = V.Tab_Drop and then Index /= V.Tab_Drag then
+                  Box ((if Index > V.Tab_Drag and then Place.Width > 3 then Place.X + Place.Width - 3 else Place.X),
+                       0, 3, Bar_H, Selection_Color);
+               end if;
+               if (Showing or else Over_It) and then Place.Close_Width > 0 then
+                  declare
+                     On_Close : constant Boolean := Over_It and then Under.Part = Tab_Close;
+                     CY : constant Natural := (Bar_H - Place.Close_Width) / 2;
+                  begin
+                     if On_Close then
+                        Box (Place.Close_X, CY, Place.Close_Width, Place.Close_Width,
+                             (if V.Pointer_Down then Pressed_Color else Hover_Color));
+                     end if;
+                     Label (Cross, Place.Close_X + (Place.Close_Width - Integer (Measure (Cross, 13.0))) / 2,
+                            Bar_H / 2 + P (5), Place.Close_X + Place.Close_Width,
+                            (if On_Close then Text_Color else Muted_Text_Color), 13.0);
+                     Describe (Role_Button, Text ("tabs.close"), Place.Close_X, CY, Place.Close_Width,
+                               Place.Close_Width);
+                  end;
+               end if;
+            end;
+         end loop;
+         --  The new-tab button: a plus.
+         declare
+            Arm : constant Natural := Natural'Min (P (10), Strip.Button_W / 2);
+            Thick : constant Natural := Natural'Max (1, P (2));
+            MX : constant Natural := Strip.New_X + Strip.Button_W / 2;
+            MY : constant Natural := Bar_H / 2;
+         begin
+            if Strip.New_X + Strip.Button_W <= V.Width then
+               Button_Fill (Strip.New_X, New_Tab, True);
+               Box (MX - Arm / 2, MY - Thick / 2, Arm, Thick, Text_Color);
+               Box (MX - Thick / 2, MY - Arm / 2, Thick, Arm, Text_Color);
+               Describe (Role_Button, Text ("tabs.new"), Strip.New_X, 0, Strip.Button_W, Bar_H);
+            end if;
+         end;
+      end Tab_Bar_Of;
+
       procedure Search_Box is
          FX, FW : Natural;
-         Top_Y : constant Natural := P (13);
+         Top_Y : constant Natural := Toolbar_Top (V) + P (13);
          Tall : constant Natural := P (32);
          Typing : constant Boolean := V.Input = Searching;
          Ready : constant Boolean := Shown (S);
@@ -2340,8 +2625,9 @@ package body Books.Rendering is
       Describe (Role_Window, Text ("title"), 0, 0, V.Width, V.Height);
       Box (0, 0, V.Width, V.Height, Main_Color);
       if not V.Focus_Mode then
-         Box (0, 0, V.Width, P (58), Toolbar_Color);
-         Box (0, P (58) - 1, V.Width, 1, Border_Color);
+         Box (0, Toolbar_Top (V), V.Width, P (58), Toolbar_Color);
+         Box (0, Toolbar_Top (V) + P (58) - 1, V.Width, 1, Border_Color);
+         Tab_Bar_Of;
          Box (0, V.Height - P (38), V.Width, P (38), Bottom_Bar_Color);
          Box (0, V.Height - P (38), V.Width, 1, Border_Color);
       end if;
@@ -2364,7 +2650,7 @@ package body Books.Rendering is
                Pointed : constant Boolean := Hovered (V, Under);
                W : constant Natural := Tool_Width (V);
                Pad : constant Natural := Integer'Min (P (2), W / 6);
-               Button_Y : constant Natural := P (9);
+               Button_Y : constant Natural := Toolbar_Top (V) + P (9);
                Button_H : constant Natural := P (40);
                Size : constant Natural := Integer'Max (0, Integer'Min (P (24), W - 2 * Pad));
                Divider : constant Natural := Integer'Max (1, P (58) / 3);
@@ -2378,7 +2664,7 @@ package body Books.Rendering is
                      Over_It : constant Boolean := Pointed and then Under = Action and then Enabled;
                   begin
                      if Action in Prev | Find_Text | Page_Mode then
-                        Box (X - P (6), (P (58) - Divider) / 2, 1, Divider, Border_Color);
+                        Box (X - P (6), Toolbar_Top (V) + (P (58) - Divider) / 2, 1, Divider, Border_Color);
                      end if;
                      if W > 2 * Pad and then (On or else Over_It) then
                         Box (X + Pad, Button_Y, W - 2 * Pad, Button_H,
@@ -2390,23 +2676,11 @@ package body Books.Rendering is
                                  Button_Y + (Button_H - Size) / 2, Size,
                                  (if Enabled then Text_Color else Disabled_Text_Color),
                                  Turned => Action in Prev | Next);
-                     Describe (Role_Button, Caption, X, 0, W, P (58), Selected => On, Enabled => Enabled,
+                     Describe (Role_Button, Caption, X, Toolbar_Top (V), W, P (58), Selected => On, Enabled => Enabled,
                                Description => Tool_Tip (Action));
                   end;
                end loop;
             end;
-            if V.Count > 1 then
-               for I in 1 .. V.Count loop
-                  declare
-                     X : constant Natural := Sidebar (V) + (I - 1) * Tab_Width (V);
-                     Caption : constant String := I'Image & " " & To_String (V.Tab_Names (I));
-                  begin
-                     Box (X, P (58), Tab_Width (V), P (26), (if I = V.Current then Selection_Color else Pane_Color));
-                     Describe (Role_Tab, Caption, X, P (58), Tab_Width (V), P (26), Selected => I = V.Current);
-                     Label (Caption, X + P (3), P (76), X + Tab_Width (V) - P (2), Size => 13.0);
-                  end;
-               end loop;
-            end if;
          end if;
       else
          declare
@@ -2432,17 +2706,17 @@ package body Books.Rendering is
               & "  " & To_String (V.Buffer);
          begin
             Describe ((if V.Input in Viewing | Settings_Form then Role_Static_Text else Role_Text_Input), Prompt,
-                      P (12), 0, V.Width, P (58), V.Input not in Viewing | Settings_Form);
+                      P (12), Toolbar_Top (V), V.Width, P (58), V.Input not in Viewing | Settings_Form);
             if V.Input = Confirm_Web then
-               Label (Text ("web"), P (20), P (35), V.Width - P (12));
+               Label (Text ("web"), P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input = Viewing then
                --  Zoom in percent of the size that fits, then the keys.
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
-                      P (20), P (35), V.Width - P (12));
+                      P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
               | Commands | Settings_Form
             then
-               Label (Prompt, P (20), P (35), V.Width - P (12));
+               Label (Prompt, P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             else
                declare
                   Before : constant Natural := Prompt'Last - Length (V.Buffer);
@@ -2451,7 +2725,8 @@ package body Books.Rendering is
                begin
                   Label (Prompt (1 .. A) & (if A = B then "|" else "[") & Prompt (A + 1 .. B)
                          & (if A = B then "" else "]") & Prompt (B + 1 .. Prompt'Last),
-                         P (20), P (35), V.Width - P (12), (if V.Miss then Error_Text_Color else Text_Color));
+                         P (20), Toolbar_Top (V) + P (35), V.Width - P (12),
+                         (if V.Miss then Error_Text_Color else Text_Color));
                end;
             end if;
          end;
@@ -2461,7 +2736,7 @@ package body Books.Rendering is
          declare
             Columns : constant Positive := Integer'Max (1, (V.Width - P (40)) / P (18));
             Start : Positive := 1;
-            Y : Natural := P (82);
+            Y : Natural := Toolbar_Top (V) + P (82);
          begin
             while Start <= Length (V.Buffer) and then Y <= V.Height - P (20) loop
                Label (Slice (V.Buffer, Start, Natural'Min (Length (V.Buffer), Start + Columns - 1)),
@@ -2476,14 +2751,14 @@ package body Books.Rendering is
          end;
       elsif V.Input = Opening then
          declare
-            Y : Natural := P (124);
+            Y : Natural := Toolbar_Top (V) + P (124);
             Heading : constant String :=
               (if V.Picker.Failed then Text ("error.read") elsif V.Picker.Partial then Text ("partial")
                else Text ("folder")) & "  " & To_String (V.Picker.Folder);
          begin
-            Describe (Role_Static_Text, Heading, P (16), P (62), V.Width - P (24), P (28));
-            Label (Heading, P (20), P (84), V.Width - P (12));
-            for I in Chooser.First (V.Picker, Unscaled_Height (V)) .. V.Picker.Names.Last_Index loop
+            Describe (Role_Static_Text, Heading, P (16), Toolbar_Top (V) + P (62), V.Width - P (24), P (28));
+            Label (Heading, P (20), Toolbar_Top (V) + P (84), V.Width - P (12));
+            for I in Chooser.First (V.Picker, Integer'Max (1, List_Height (V))) .. V.Picker.Names.Last_Index loop
                exit when Y > V.Height - P (40);
                if I = V.Picker.Selected then
                   Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
@@ -2550,9 +2825,11 @@ package body Books.Rendering is
          end;
       elsif V.Input = Results_List and then S /= null then
          declare
-            Y : Natural := P (92);
+            Y : Natural := Toolbar_Top (V) + P (92);
          begin
-            for I in Integer'Max (1, V.Selected - (V.Height - P (140)) / P (28)) .. S.Matches.Last_Index loop
+            for I in Integer'Max (1, V.Selected - (V.Height - P (140) - Toolbar_Top (V)) / P (28))
+              .. S.Matches.Last_Index
+            loop
                exit when Y > V.Height - P (40);
                declare
                   M : Reader.Result_Item renames S.Matches (I);
@@ -2571,9 +2848,9 @@ package body Books.Rendering is
       elsif V.Input = Recents then
          for I in 1 .. V.Preferences.Recent.Last_Index loop
             if I = V.Selected then
-               Box (P (12), P (52) + P (28) * I, V.Width - P (24), P (28), Selection_Color);
+               Box (P (12), Toolbar_Top (V) + P (52) + P (28) * I, V.Width - P (24), P (28), Selection_Color);
             end if;
-            Label (V.Preferences.Recent (I), P (24), P (72) + P (28) * I, V.Width - P (16));
+            Label (V.Preferences.Recent (I), P (24), Toolbar_Top (V) + P (72) + P (28) * I, V.Width - P (16));
          end loop;
       elsif V.Input = Viewing and then S /= null and then Reader.Viewing (S.all) then
          --  The picture over the window, fitted and then zoomed, moved as
@@ -2628,9 +2905,9 @@ package body Books.Rendering is
             Label (Text (Key (S.Status)), P (40), P (120), V.Width, Error_Text_Color);
          else
             if V.Panel and then V.Info then
-               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
+               Box (0, Toolbar_Top (V) + P (58), Sidebar (V), V.Height - P (96) - Toolbar_Top (V), Pane_Color);
                declare
-                  Y : Natural := P (88);
+                  Y : Natural := Toolbar_Top (V) + P (88);
                   procedure Field (Value : String) is
                   begin
                      if Value /= "" and then Y <= V.Height - P (40) then
@@ -2748,17 +3025,18 @@ package body Books.Rendering is
                   end;
                end;
             elsif V.Panel and then V.Notes then
-               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
+               Box (0, Toolbar_Top (V) + P (58), Sidebar (V), V.Height - P (96) - Toolbar_Top (V), Pane_Color);
                declare
                   Filter : constant String :=
                     To_String (if V.Input = Filter_Notes then V.Buffer else V.Note_Filter);
                begin
                   Label (Text ("marks") & (if Filter = "" then "" else "  " & Character'Val (16#E2#)
                          & Character'Val (16#80#) & Character'Val (16#9C#) & Filter & Character'Val (16#E2#)
-                         & Character'Val (16#80#) & Character'Val (16#9D#)), P (12), P (88), Sidebar (V));
+                         & Character'Val (16#80#) & Character'Val (16#9D#)), P (12), Toolbar_Top (V) + P (88),
+                         Sidebar (V));
                end;
                declare
-                  Y : Natural := P (122);
+                  Y : Natural := Toolbar_Top (V) + P (122);
                begin
                   for I in First_Row (V) .. S.Marks.Last_Index loop
                      exit when Y > V.Height - P (40);
@@ -2782,14 +3060,14 @@ package body Books.Rendering is
                   end loop;
                end;
             elsif V.Panel then
-               Box (0, P (58), Sidebar (V), V.Height - P (96), Pane_Color);
+               Box (0, Toolbar_Top (V) + P (58), Sidebar (V), V.Height - P (96) - Toolbar_Top (V), Pane_Color);
                Label (Text (case V.Section is
                          when Navigation.Contents => "contents",
                          when Navigation.Landmarks => "landmarks",
-                         when Navigation.Pages => "pages"), P (12), P (88), Sidebar (V));
+                         when Navigation.Pages => "pages"), P (12), Toolbar_Top (V) + P (88), Sidebar (V));
                declare
                   List : Navigation.Links.Vector renames S.Guide.Lists (V.Section);
-                  Y : Natural := P (122);
+                  Y : Natural := Toolbar_Top (V) + P (122);
                begin
                   for I in First_Row (V) .. List.Last_Index loop
                      exit when Y > V.Height - P (40);
@@ -2995,7 +3273,42 @@ package body Books.Rendering is
                Tip_W : constant Integer := Integer'Min (V.Width, Integer (Measure (Tip, 13.0)) + P (16));
                Tip_X : constant Integer :=
                  Integer'Max (0, Integer'Min (Tool_X (V, Under) + (Tool_Width (V) - Tip_W) / 2, V.Width - Tip_W));
-               Tip_Y : constant Integer := P (54);
+               Tip_Y : constant Integer := Toolbar_Top (V) + P (54);
+            begin
+               Over := True;
+               Box (Tip_X, Tip_Y, Tip_W, P (26), Pane_Color);
+               Outline (Tip_X, Tip_Y, Tip_W, P (26), Border_Color);
+               Label (Tip, Tip_X + P (8), Tip_Y + P (18), Tip_X + Tip_W - P (4), Size => 13.0);
+               Over := False;
+            end;
+         elsif V.Rested and then not V.Pointer_Down and then V.Tab_Drag = 0
+           and then Tab_Hit_At (V, V.Hover_X, V.Hover_Y).Part /= No_Part
+         then
+            --  A tab's whole path, or what its close button or a button
+            --  of the bar does, under it.
+            declare
+               Hit : constant Tab_Hit := Tab_Hit_At (V, V.Hover_X, V.Hover_Y);
+               Strip : constant Tab_Strip := Strip_Of (V);
+               Place : constant Tab_Place := (if Hit.Tab > 0 then Place_Of (Strip, Hit.Tab) else (others => <>));
+               Tip : constant String :=
+                 (case Hit.Part is
+                     when Tab_Name => (if Length (V.Tab_Paths (Hit.Tab)) > 0 then To_String (V.Tab_Paths (Hit.Tab))
+                                       else To_String (V.Tab_Names (Hit.Tab))),
+                     when Tab_Close => Text ("tabs.close"),
+                     when New_Tab => Text ("tabs.new"),
+                     when Earlier_Tabs => Text ("tabs.earlier"),
+                     when Later_Tabs | No_Part => Text ("tabs.later"));
+               From : constant Natural :=
+                 (case Hit.Part is
+                     when Tab_Name => Place.X, when Tab_Close => Place.Close_X, when New_Tab => Strip.New_X,
+                     when Later_Tabs => Strip.Later_X, when others => 0);
+               Wide : constant Natural :=
+                 (case Hit.Part is
+                     when Tab_Name => Place.Width, when Tab_Close => Place.Close_Width,
+                     when others => Strip.Button_W);
+               Tip_W : constant Integer := Integer'Min (V.Width, Integer (Measure (Tip, 13.0)) + P (16));
+               Tip_X : constant Integer := Integer'Max (0, Integer'Min (From + (Wide - Tip_W) / 2, V.Width - Tip_W));
+               Tip_Y : constant Integer := Tab_Bar (V) + P (2);
             begin
                Over := True;
                Box (Tip_X, Tip_Y, Tip_W, P (26), Pane_Color);
@@ -3007,7 +3320,7 @@ package body Books.Rendering is
       end;
       --  The text's right-click menu, over everything, drawn with Guikit's
       --  menu panel and rows as Files draws its context menu.
-      if V.Input = Context_Menu and then Shown (S) then
+      if V.Input = Context_Menu and then (Shown (S) or else V.Menu_Tab > 0) then
          declare
             MX, MY, MW, MH : Natural;
             Rects : Rectangle_Command_Vectors.Vector;
@@ -3019,11 +3332,11 @@ package body Books.Rendering is
             Context_Region (V, MX, MY, MW, MH);
             Guikit.Widgets.Draw_Drop_Shadow (Rects, V.Width, V.Height, MX, MY, MW, MH, P (20));
             Guikit.Widgets.Draw_Menu_Panel (Rects, V.Width, V.Height, MX, MY, MW, MH);
-            Describe (Role_List, Text ("context.title"), MX, MY, MW, MH);
+            Describe (Role_List, Text (if V.Menu_Tab > 0 then "tabs.list" else "context.title"), MX, MY, MW, MH);
             Row_Y := MY + Pad;
-            for Row in Context_Items'Range loop
+            for Row in Menu_Items (V)'Range loop
                declare
-                  Item : constant Settings.Action := Context_Items (Row);
+                  Item : constant Settings.Action := Menu_Items (V) (Row);
                   Divider : constant Boolean := Settings."=" (Item, Settings.Unassigned);
                   Tall : constant Positive := Context_Height (V, Row);
                   Whole : constant String := (if Divider then "" else Text ("menu." & Item'Image));
@@ -3031,7 +3344,7 @@ package body Books.Rendering is
                   Name : constant String := (if Cut = 0 then Whole else Whole (Whole'First .. Cut - 1));
                   Keys : constant String :=
                     (if Cut = 0 then "" else Ada.Strings.Fixed.Trim (Whole (Cut .. Whole'Last), Ada.Strings.Both));
-                  Enabled : constant Boolean := Context_Enabled (S, Row);
+                  Enabled : constant Boolean := Menu_Enabled (V, S, Row);
                   Keys_W : constant Natural := Natural (Measure (Keys)) + P (8);
                   Row_W : constant Natural := MW - 2 * Pad;
                begin
@@ -3119,9 +3432,9 @@ package body Books.Rendering is
    procedure Viewer_Area (V : View; X, Y : out Integer; W, H : out Natural) is
    begin
       X := 0;
-      Y := Px (V, 58);
+      Y := Toolbar_Top (V) + Px (V, 58);
       W := V.Width;
-      H := Natural'Max (1, V.Height - Px (V, 58) - Px (V, 38));
+      H := Natural'Max (1, V.Height - Y - Px (V, 38));
    end Viewer_Area;
 
    procedure Draw

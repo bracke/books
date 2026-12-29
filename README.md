@@ -52,7 +52,13 @@ Launch without arguments for the start screen or supply local paths to open sepa
 Drop files on the window or press Ctrl+O to browse folders. Click a row or use Up, Down and Enter.
 You can also type or paste a path relative to the displayed folder or an absolute path.
 Ctrl+Tab switches tabs, Ctrl+W closes
-one and Ctrl+Q quits. The toolbar, tab strip and sidebar entries accept clicks.
+one and Ctrl+Q quits. The toolbar, tab bar and sidebar entries accept clicks.
+The tab bar looks like Files': across the top, over the toolbar or a prompt, each tab with its
+book's title, shortened in the middle when long, and, shown or under the pointer, a close button;
+the shown tab opens onto the toolbar. Rest the pointer on a tab for its path. Drag a tab along the
+bar to move it; + opens a book in a new tab. Tabs too many for the bar scroll with the buttons at
+either end. Right-click a tab for its menu: close it, the others or those to its right, or reopen
+the tab closed last (also Ctrl+Shift+T), at the place it had.
 The toolbar looks like Files': icon buttons in groups, the menu at its right end. A button
 lights up under the pointer, shows as on while its panel or full screen is, and dims while it
 can do nothing. Rest the pointer on one for its name and key.

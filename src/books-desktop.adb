@@ -4,11 +4,10 @@ with Glfw.Windows.Native;
 with Guikit.Accessibility.Session;
 with Ada.Command_Line;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
-with Ada.Streams;
 with Ada.Unchecked_Deallocation;
+with Ada.Containers.Vectors;
 with Audiolib;
 with Audiolib.Playback;
-with Books.Containers;
 with Books.Jobs;
 with Books.Overlays;
 with Books.Errors; use Books.Errors;
@@ -286,6 +285,14 @@ package body Books.Desktop is
       Edge_Due : Ada.Calendar.Time;
       function Native return W.Window_Reference is (W.Window_Reference (Win));
       function Active return Tab is (Tabs (V.Current));
+      --  Tabs closed, the last at the end, to open again where they were.
+      type Closed_Tab is record
+         Path : Unbounded_String;
+         Index : Positive := 1;
+      end record;
+      package Closed_Tabs is new Ada.Containers.Vectors (Positive, Closed_Tab);
+      Closed : Closed_Tabs.Vector;
+      Most_Closed : constant := 16;
       use type Types.Generation;
       use type Reader.Command, Reader.Operation;
       Serial, Running : Types.Generation := 1;
@@ -998,6 +1005,10 @@ package body Books.Desktop is
             if not Headless and then not Smoke and then not Active.Loading and then Active.Status = OK then
                Statistics.Close (Read_Tracker, V.Stats, Storage.Key (Active.Pub.ID), Ada.Calendar.Clock);
             end if;
+            Closed.Append (Closed_Tab'(Path => Active.Path, Index => V.Current));
+            if Natural (Closed.Length) > Most_Closed then
+               Closed.Delete_First;
+            end if;
             Free (Tabs (V.Current));
             for I in V.Current .. V.Count - 1 loop
                Tabs (I) := Tabs (I + 1);
@@ -1008,6 +1019,72 @@ package body Books.Desktop is
             V.Panel := False;
          end if;
       end Close;
+
+      --  A tab shown, as a click on it shows it.
+      procedure Show_Tab (Index : Positive) is
+      begin
+         V.Current := Integer'Min (V.Count, Index);
+         V.Panel := False;
+         V.Note := Null_Unbounded_String;
+         V.Scroll := 0;
+      end Show_Tab;
+
+      --  The tab at From put at To, the tabs between moved up one to make
+      --  room, and shown.
+      procedure Move_Tab (From, To : Positive) is
+         Moved : constant Tab := Tabs (From);
+      begin
+         if From < To then
+            for I in From .. To - 1 loop
+               Tabs (I) := Tabs (I + 1);
+            end loop;
+         else
+            for I in reverse To + 1 .. From loop
+               Tabs (I) := Tabs (I - 1);
+            end loop;
+         end if;
+         Tabs (To) := Moved;
+         Drag_Tab := 0;
+         V.Current := To;
+      end Move_Tab;
+
+      --  Files' Close Other Tabs and Close Tabs to the Right: all but the tab
+      --  at Keep, or those after it, closed once saved; one whose changes
+      --  cannot be saved is left open. Keep's tab is shown.
+      procedure Close_Tabs (Keep : Positive; Right_Only : Boolean) is
+         Kept : constant Tab := Tabs (Keep);
+      begin
+         Flush;
+         for I in reverse 1 .. V.Count loop
+            if (if Right_Only then I > Keep else Tabs (I) /= Kept) and then not Tabs (I).Dirty then
+               V.Current := I;
+               Close;
+            end if;
+         end loop;
+         for I in 1 .. V.Count loop
+            if Tabs (I) = Kept then
+               V.Current := I;
+            end if;
+         end loop;
+         Drag_Tab := 0;
+      end Close_Tabs;
+
+      --  The tab closed last opened again, at the place it had.
+      procedure Reopen is
+      begin
+         if not Closed.Is_Empty then
+            declare
+               Last : constant Closed_Tab := Closed.Last_Element;
+               Before : constant Natural := V.Count;
+            begin
+               Closed.Delete_Last;
+               Add (To_String (Last.Path), Allow_Duplicate => True);
+               if V.Count = Before + 1 and then Last.Index < V.Count then
+                  Move_Tab (V.Count, Last.Index);
+               end if;
+            end;
+         end if;
+      end Reopen;
 
       procedure Request_Close (All_Tabs : Boolean) is
       begin
@@ -1180,7 +1257,14 @@ package body Books.Desktop is
          for I in 1 .. V.Count loop
             V.Tab_Names (I) := (if Tabs (I).Loading or else Tabs (I).Status /= OK then Tabs (I).Path
                                else Tabs (I).Pub.Title);
+            V.Tab_Paths (I) := Tabs (I).Path;
          end loop;
+         V.Reopenable := not Closed.Is_Empty;
+         --  A tab shown anew is brought into the bar's view.
+         if V.Current > 0 and then V.Current /= V.Tab_Seen then
+            V.First_Tab := First_Showing (Strip_Of (V), V.Current);
+            V.Tab_Seen := V.Current;
+         end if;
          --  A drag under way in the viewer moves the picture as it goes.
          V.Live_X := 0.0;
          V.Live_Y := 0.0;
@@ -1214,7 +1298,8 @@ package body Books.Desktop is
          procedure Invoke (Item : Settings.Action) is
             Keys : constant array (Settings.Menu_Item) of K.Key :=
               [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
-               Settings.Next_Tab => K.Tab, Settings.Export_JSON | Settings.Export_MD => K.E,
+               Settings.Next_Tab => K.Tab, Settings.Close_Other_Tabs | Settings.Close_Tabs_Right => K.Unknown,
+               Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E,
                Settings.Copy_Text | Settings.Copy_Formatted => K.C, Settings.Select_All => K.A, Settings.Find => K.F,
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
@@ -1229,7 +1314,12 @@ package body Books.Desktop is
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
          begin
-            if Item /= Settings.Unassigned then
+            if Item in Settings.Close_Other_Tabs | Settings.Close_Tabs_Right then
+               V.Input := Reading;
+               if V.Current > 0 then
+                  Close_Tabs (V.Current, Right_Only => Item = Settings.Close_Tabs_Right);
+               end if;
+            elsif Item /= Settings.Unassigned then
                V.Input := Reading;
                Dispatch ((Key => Keys (Item),
                           Primary => Item in Settings.Open_Book .. Settings.Find | Settings.Add_Note
@@ -1237,7 +1327,7 @@ package body Books.Desktop is
                             | Settings.Enlarge .. Settings.Reset_Size
                             | Settings.Defaults | Settings.Locale .. Settings.Quit,
                           Shift => Item in Settings.Export_MD | Settings.Copy_Formatted | Settings.Previous_Hit
-                            | Settings.Reset_Book,
+                            | Settings.Reset_Book | Settings.Reopen_Tab,
                           Alt => Item in Settings.Back | Settings.Forward, others => <>));
             end if;
          end Invoke;
@@ -1381,10 +1471,10 @@ package body Books.Desktop is
          procedure Move_Context (Step : Integer) is
             Row : Integer := V.Menu_Row;
          begin
-            for Tried in Context_Items'Range loop
-               Row := (if Row + Step > Context_Items'Last then Context_Items'First
-                       elsif Row + Step < Context_Items'First then Context_Items'Last else Row + Step);
-               if Context_Enabled (S, Row) then
+            for Tried in Menu_Items (V)'Range loop
+               Row := (if Row + Step > Menu_Items (V)'Last then Menu_Items (V)'First
+                       elsif Row + Step < Menu_Items (V)'First then Menu_Items (V)'Last else Row + Step);
+               if Menu_Enabled (V, S, Row) then
                   V.Menu_Row := Row;
                   return;
                end if;
@@ -1411,11 +1501,31 @@ package body Books.Desktop is
             V.Menu_X := Natural'Max (0, X);
             V.Menu_Y := Natural'Max (0, Y);
             V.Menu_Row := 0;
+            V.Menu_Tab := 0;
             V.Input := Context_Menu;
             if not E.Context then
                Move_Context (1);
             end if;
          end Open_Context_Menu;
+         --  A tab's menu, at the pointer that right-clicked it.
+         procedure Open_Tab_Menu (Index : Positive) is
+         begin
+            V.Menu_X := Natural'Max (0, Scaled (E.X, True));
+            V.Menu_Y := Natural'Max (0, Scaled (E.Y, False));
+            V.Menu_Row := 0;
+            V.Menu_Tab := Index;
+            V.Input := Context_Menu;
+         end Open_Tab_Menu;
+         --  Row Row of the menu open run: a tab's on that tab, shown first.
+         procedure Run_Menu (Row : Positive) is
+            Item : constant Settings.Action := Menu_Items (V) (Row);
+         begin
+            if V.Menu_Tab > 0 then
+               Show_Tab (V.Menu_Tab);
+               V.Menu_Tab := 0;
+            end if;
+            Invoke (Item);
+         end Run_Menu;
          procedure Context_Input (E : Event) is
          begin
             if E.Click and then not E.Dragging then
@@ -1426,23 +1536,27 @@ package body Books.Desktop is
                   MX, MY, MW, MH : Natural;
                begin
                   Context_Region (V, MX, MY, MW, MH);
-                  if Row > 0 and then Context_Enabled (S, Row) then
-                     Invoke (Context_Items (Row));
+                  if Row > 0 and then Menu_Enabled (V, S, Row) then
+                     Run_Menu (Row);
                   elsif X < MX or else X >= MX + MW or else Y < MY or else Y >= MY + MH then
                      V.Input := Reading;
                   end if;
                end;
             elsif E.Context then
                V.Input := Reading;
-               Open_Context_Menu;
+               if Tab_Hit_At (V, Scaled (E.X, True), Scaled (E.Y, False)).Tab > 0 then
+                  Open_Tab_Menu (Tab_Hit_At (V, Scaled (E.X, True), Scaled (E.Y, False)).Tab);
+               elsif S /= null and then not S.Loading and then S.Status = OK then
+                  Open_Context_Menu;
+               end if;
             elsif Key in K.Up | K.Down then
                Move_Context (if Key = K.Down then 1 else -1);
             elsif Key in K.Home | K.Key_End then
-               V.Menu_Row := (if Key = K.Home then Context_Items'Last else Context_Items'First);
+               V.Menu_Row := (if Key = K.Home then Menu_Items (V)'Last else Menu_Items (V)'First);
                Move_Context (if Key = K.Home then 1 else -1);
             elsif Key in K.Enter | K.Space | K.Numpad_Enter then
-               if V.Menu_Row > 0 and then Context_Enabled (S, V.Menu_Row) then
-                  Invoke (Context_Items (V.Menu_Row));
+               if V.Menu_Row > 0 and then Menu_Enabled (V, S, V.Menu_Row) then
+                  Run_Menu (V.Menu_Row);
                end if;
             end if;
          end Context_Input;
@@ -1684,10 +1798,12 @@ package body Books.Desktop is
                   end if;
                end if;
             elsif V.Input = Opening and then (Key in K.Up | K.Down or else E.Click) then
-               if E.Click and then E.Y >= Float (Px (V, 104)) and then E.Y < Float (V.Height - Px (V, 32)) then
+               if E.Click and then E.Y >= Float (Toolbar_Top (V) + Px (V, 104))
+                 and then E.Y < Float (V.Height - Px (V, 32))
+               then
                   declare
-                     Row : constant Positive := Chooser.First (V.Picker, Unscaled_Height (V))
-                       + Natural (Float'Floor ((E.Y - Float (Px (V, 104))) / Float (Px (V, 28))));
+                     Row : constant Positive := Chooser.First (V.Picker, Integer'Max (1, List_Height (V)))
+                       + Natural (Float'Floor ((E.Y - Float (Toolbar_Top (V) + Px (V, 104))) / Float (Px (V, 28))));
                   begin
                      if Row <= V.Picker.Names.Last_Index then
                         V.Picker.Selected := Row;
@@ -1852,10 +1968,11 @@ package body Books.Desktop is
                S.Match := 0;
                S.Match_End := 0;
             elsif V.Input = Results_List then
-               if E.Click and then E.Y >= Float (Px (V, 72)) then
+               if E.Click and then E.Y >= Float (Toolbar_Top (V) + Px (V, 72)) then
                   declare
-                     Row : constant Integer := Integer'Max (1, V.Selected - (V.Height - Px (V, 140)) / Px (V, 28))
-                       + Integer (Float'Floor ((E.Y - Float (Px (V, 72))) / Float (Px (V, 28))));
+                     Row : constant Integer :=
+                       Integer'Max (1, V.Selected - (V.Height - Px (V, 140) - Toolbar_Top (V)) / Px (V, 28))
+                       + Integer (Float'Floor ((E.Y - Float (Toolbar_Top (V) + Px (V, 72))) / Float (Px (V, 28))));
                   begin
                      if Row <= S.Matches.Last_Index then
                         V.Selected := Row;
@@ -2064,6 +2181,8 @@ package body Books.Desktop is
             V.Selected := 1;
          elsif E.Primary and then Key = K.W then
             Request_Close (False);
+         elsif E.Primary and then E.Shift and then Key = K.T then
+            Reopen;
          elsif E.Primary and then Key = K.Tab and then V.Count > 0 then
             V.Current := (V.Current - 1 + (if E.Shift then -1 else 1)) mod V.Count + 1;
             V.Panel := False;
@@ -2072,6 +2191,10 @@ package body Books.Desktop is
               (if Settings."=" (V.Preferences.Look, Settings.Appearance'Last) then Settings.Appearance'First
                else Settings.Appearance'Succ (V.Preferences.Look));
             V.Theme := Looks.Apply (V.Preferences.Look);
+         elsif E.Context and then V.Input = Reading
+           and then Tab_Hit_At (V, Scaled (E.X, True), Scaled (E.Y, False)).Tab > 0
+         then
+            Open_Tab_Menu (Tab_Hit_At (V, Scaled (E.X, True), Scaled (E.Y, False)).Tab);
          elsif S /= null and then S.Status = OK and then not S.Loading and then V.Input = Reading
            and then (E.Context or else Key = K.Menu or else (Key = K.F10 and then E.Shift))
          then
@@ -2131,7 +2254,20 @@ package body Books.Desktop is
                      Button : Tool;
                      Address : Unbounded_String;
                   begin
-                     if E.Dragging then
+                     if E.Dragging and then Tab_Hit_At (V, Integer (AX), Integer (AY)).Part = Tab_Name then
+                        --  A tab dragged along the bar: marked where it would
+                        --  go, moved there when let go.
+                        V.Tab_Drag := Tab_Hit_At (V, Integer (AX), Integer (AY)).Tab;
+                        V.Tab_Drop := Tab_Hit_At (V, Integer (BX), Tab_Bar (V) / 2).Tab;
+                        if E.Last_Drag then
+                           if V.Tab_Drop in 1 .. V.Count and then V.Tab_Drop /= V.Tab_Drag then
+                              Move_Tab (V.Tab_Drag, V.Tab_Drop);
+                           end if;
+                           V.Tab_Drag := 0;
+                           V.Tab_Drop := 0;
+                        end if;
+                        return;
+                     elsif E.Dragging then
                         if S = null or else S.Loading or else S.Status /= OK then
                            return;
                         end if;
@@ -2188,17 +2324,34 @@ package body Books.Desktop is
                            end if;
                         end;
                         return;
-                     elsif not V.Focus_Mode and then V.Input = Reading and then BY in 0.0 .. Float (Px (V, 58)) - 1.0
+                     elsif Tab_Hit_At (V, Integer (BX), Integer (BY)).Part /= No_Part
+                       and then Tab_Hit_At (V, Integer (BX), Integer (BY)) = Tab_Hit_At (V, Integer (AX), Integer (AY))
                      then
+                        declare
+                           Hit : constant Tab_Hit := Tab_Hit_At (V, Integer (BX), Integer (BY));
+                           Strip : constant Tab_Strip := Strip_Of (V);
+                        begin
+                           case Hit.Part is
+                              when Tab_Name =>
+                                 Show_Tab (Hit.Tab);
+                              when Tab_Close =>
+                                 Show_Tab (Hit.Tab);
+                                 Request_Close (All_Tabs => False);
+                              when New_Tab =>
+                                 Dispatch ((Key => K.O, Primary => True, others => <>));
+                              when Earlier_Tabs =>
+                                 V.First_Tab := Positive'Max (1, Strip.First - 1);
+                              when Later_Tabs =>
+                                 V.First_Tab := Positive'Min (Positive'Max (1, Strip.Count - Strip.Shown + 1),
+                                                              Strip.First + 1);
+                              when No_Part =>
+                                 null;
+                           end case;
+                        end;
                         return;
-                     elsif not V.Focus_Mode and then V.Count > 1
-                       and then BY in Float (Px (V, 58)) .. Float (Top (V)) - 1.0
-                       and then BX >= Float (Sidebar (V))
+                     elsif not V.Focus_Mode and then V.Input = Reading
+                       and then BY in 0.0 .. Float (Toolbar_Top (V) + Px (V, 58)) - 1.0
                      then
-                        V.Current := Integer'Min (V.Count, 1 + (Integer (BX) - Sidebar (V)) / Tab_Width (V));
-                        V.Panel := False;
-                        V.Note := Null_Unbounded_String;
-                        V.Scroll := 0;
                         return;
                      elsif S = null or else S.Loading or else S.Status /= OK then
                         return;
@@ -2206,9 +2359,11 @@ package body Books.Desktop is
                         V.Panel_Width := Integer'Max (Px (V, 160), Integer'Min (Px (V, 560), Integer (BX)));
                         return;
                      elsif V.Panel and then BX < Float (Sidebar (V)) then
-                        if not V.Info and then BY in Float (Px (V, 102)) .. Float (V.Height - Px (V, 40)) then
+                        if not V.Info
+                          and then BY in Float (Toolbar_Top (V) + Px (V, 102)) .. Float (V.Height - Px (V, 40))
+                        then
                            declare
-                              Row : constant Natural := (Integer (BY) - Px (V, 102)) / Px (V, 28);
+                              Row : constant Natural := (Integer (BY) - Toolbar_Top (V) - Px (V, 102)) / Px (V, 28);
                               Index : constant Natural :=
                                 (if V.Notes then Note_At_Row (V, S.all, Row + 1) else First_Row (V) + Row);
                               Last : constant Natural := (if V.Notes then S.Marks.Last_Index
@@ -2545,6 +2700,8 @@ package body Books.Desktop is
                           and then (Was_X /= V.Hover_X or else Was_Y /= V.Hover_Y or else Was_Rested /= V.Rested))
                  or else Was_Zoom /= Zoom_At (V, Active, V.Hover_X, V.Hover_Y)
                  or else Search_Chip_At (V, Was_X, Was_Y) /= Search_Chip_At (V, V.Hover_X, V.Hover_Y)
+                 or else Tab_Hit_At (V, Was_X, Was_Y) /= Tab_Hit_At (V, V.Hover_X, V.Hover_Y)
+                 or else (Tab_Hit_At (V, V.Hover_X, V.Hover_Y).Part /= No_Part and then Was_Rested /= V.Rested)
                  or else (Search_Chip_At (V, V.Hover_X, V.Hover_Y) > 0 and then Was_Rested /= V.Rested)
                then
                   V.Full_Screen := Full;
@@ -2978,7 +3135,7 @@ package body Books.Desktop is
          Press (K.L, True);
          Press (K.F1);
          Press (K.Home);
-         Click (42.0, 80.0);
+         Click (42.0, Float (Toolbar_Top (V)) + 80.0);
          Press (K.Escape);
          Press (K.I);
          Press (K.F9);
@@ -2988,7 +3145,7 @@ package body Books.Desktop is
          end if;
          Click (280.0, 130.0, 300.0);
          Press (K.Escape);
-         Click (10.0, 10.0);
+         Click (10.0, Float (Toolbar_Top (V)) + 10.0);
          Drain;
          if V.Input /= Opening or else V.Panel_Width /= 280 then
             return Failed (GNAT.Source_Info.Line);
@@ -3001,7 +3158,7 @@ package body Books.Desktop is
             return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.Up);
-         Click (40.0, 116.0);
+         Click (40.0, Float (Toolbar_Top (V)) + 116.0);
          Drain;
          if V.Picker.Folder /= Scratch or else V.Picker.Names.Find_Index ("sample/") = 0 then
             return Failed (GNAT.Source_Info.Line);
@@ -3032,7 +3189,7 @@ package body Books.Desktop is
          Press (K.T);
          Press (K.Down);
          Press (K.Up);
-         Click (32.0, 114.0);
+         Click (32.0, Float (Toolbar_Top (V)) + 114.0);
          Drain;
          if not V.Panel or else Active.Options.Base_Size /= Initial_Size + 2
            or else Active.Marks.Last_Index /= 1 or else Batch.Glyph_Vertex_Count = 0
@@ -3181,7 +3338,7 @@ package body Books.Desktop is
          --  over both while typing and while reading.
          declare
             FX, FW, CX, CW : Natural;
-            Mid : constant Float := Float (Px (V, 29));
+            Mid : constant Float := Float (Toolbar_Top (V) + Px (V, 29));
          begin
             Press (K.F, True);
             Press (K.F6);
@@ -3400,12 +3557,13 @@ package body Books.Desktop is
                Saved_X : constant Float := Win.X;
                Saved_Y : constant Float := Win.Y;
                WX, WY : Glfw.Size;
+               Under : Tool;
             begin
                Win.Get_Size (WX, WY);
                Win.X := Float (Tool_X (V, Table_Of_Contents) + Tool_Width (V) / 2) * Float (WX) / Float (V.Width);
-               Win.Y := Float (Px (V, 29)) * Float (WY) / Float (V.Height);
+               Win.Y := Float (Toolbar_Top (V) + Px (V, 29)) * Float (WY) / Float (V.Height);
                Update_Pointer;
-               if V.Hover_X < 0 then
+               if V.Hover_X < 0 or else not Hovered (V, Under) or else Under /= Table_Of_Contents then
                   return Failed (GNAT.Source_Info.Line);
                end if;
                Win.Mouse_Entered (Glfw.Input.Mouse.Leaving);
@@ -3486,13 +3644,92 @@ package body Books.Desktop is
             return Failed (GNAT.Source_Info.Line);
          end if;
          Render;
-         Click (Float ((V.Count - 2) * Tab_Width (V) + 2), 70.0);
-         Drain;
-         if Active /= Original then
-            return Failed (GNAT.Source_Info.Line);
-         end if;
-         Click (Float ((V.Count - 1) * Tab_Width (V) + 2), 70.0);
-         Drain;
+         --  Files' tab bar: a click on a tab's name shows it.
+         declare
+            function Name_Of (Index : Positive) return Float is
+              (Float (Place_Of (Strip_Of (V), Index).Name_X + 2));
+            Bar_Y : constant Float := Float (Tab_Bar (V) / 2);
+            Copy : constant Tab := Tabs (V.Count);
+         begin
+            Click (Name_Of (V.Count - 1), Bar_Y);
+            Drain;
+            if Active /= Original or else Tab_Hit_At (V, Integer (Name_Of (V.Count)), Integer (Bar_Y)).Tab /= V.Count
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  Dragged onto the next tab, it takes that one's place; dragged
+            --  back, it is where it was.
+            for Step in 1 .. 2 loop
+               declare
+                  From : constant Positive := (if Step = 1 then V.Count - 1 else V.Count);
+                  To : constant Positive := (if Step = 1 then V.Count else V.Count - 1);
+               begin
+                  Enqueue (Win, (Click => True, Dragging => True, First_Drag => True, X => Name_Of (To),
+                                 Start_X => Name_Of (From), Y => Bar_Y, Start_Y => Bar_Y, Framebuffer => True,
+                                 others => <>));
+                  Drain;
+                  if V.Tab_Drag /= From or else V.Tab_Drop /= To then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+                  Render;
+                  Enqueue (Win, (Click => True, Dragging => True, Last_Drag => True, X => Name_Of (To),
+                                 Start_X => Name_Of (From), Y => Bar_Y, Start_Y => Bar_Y, Framebuffer => True,
+                                 others => <>));
+                  Drain;
+                  if V.Tab_Drag /= 0 or else V.Current /= To or else Active /= Original
+                    or else Tabs (From) /= Copy
+                  then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+               end;
+            end loop;
+            --  The new-tab button asks for a book to open.
+            Click (Float (Strip_Of (V).New_X + Strip_Of (V).Button_W / 2), Bar_Y);
+            Drain;
+            if V.Input /= Opening then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            --  A right click on a tab opens its menu; closing those to its
+            --  right takes the copy, and Ctrl+Shift+T opens it again where
+            --  it was.
+            declare
+               Path : constant Unbounded_String := Copy.Path;
+               Count : constant Positive := V.Count;
+            begin
+               Enqueue (Win, (Context => True, X => Name_Of (Count - 1), Y => Bar_Y, Framebuffer => True,
+                              others => <>));
+               Drain;
+               if V.Input /= Context_Menu or else V.Menu_Tab /= Count - 1 or else V.Reopenable = Closed.Is_Empty
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Press (K.Key_End);
+               Drain;
+               if V.Menu_Row /= Tab_Items'Last - (if V.Reopenable then 0 else 2) then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               V.Menu_Row := 5;
+               Press (K.Enter);
+               Drain;
+               if V.Input /= Reading or else V.Count /= Count - 1 or else Active /= Original or else Closed.Is_Empty
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Press (K.T, True, True);
+               Drain;
+               while Active.Loading loop
+                  Pump (Wait => True);
+               end loop;
+               if V.Count /= Count or else V.Current /= Count or else Active.Path /= Path or else Active.Status /= OK
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+            Click (Name_Of (V.Count), Bar_Y);
+            Drain;
+         end;
          Press (K.Delete, True, True);
          Press (K.Enter);
          Drain;
