@@ -132,6 +132,9 @@ package Books.Reader is
       Marks : Annotations.Vector;
       Current_Mark : Natural := 0;
       Writable : Boolean := True;
+      --  Its saved state's text as this Books last read or wrote it: what
+      --  another Books saved since is told from it (Storage.Commit).
+      Kept : Ada.Strings.Unbounded.Unbounded_String;
       Revision : Types.Generation := 1;
       Dirty, Reset_Pending, Save_Error_Pending : Boolean := False;
       --  This book's reading speed in words a minute, learned from its own

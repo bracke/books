@@ -1,9 +1,26 @@
 # Local reading data
 
-The desktop acquires an exclusive nonblocking Hostkit lock on writer.lock inside the private
-books directory under Hostkit.Fs.Config_Directory. A second process can read books without
-writing state. The command smoke uses its own temporary directory. Package inspection and
-headless frame rendering leave user settings alone.
+State lives in the private books directory under Hostkit.Fs.Config_Directory. As in Files,
+several Books may use it at once: none owns it for its session. Each rewrite of a file takes
+an exclusive Hostkit lock on writer.lock only while it reads, merges and writes, waiting up to
+two seconds for another Books writing meanwhile (a save that cannot get it fails and is
+retried); a host without locks over the folder writes unguarded. Each file is written to a
+temporary file and renamed over the old one. Each Books keeps the text of each file as it last
+read or wrote it, and a save takes in what another Books saved since:
+
+- settings: each setting this Books changed since keeps its value, the others take the other's;
+  the recent books are those this one opened since, then the other's, without those this one
+  forgot. What was taken in is put in force at once (language, theme, page layout, margin,
+  column; the reading font and spacing restyle the open book).
+- a book's state: a note or bookmark one side added stays, one side deleted goes unless the
+  other changed it, one both kept takes the side that changed it (this one's where both did);
+  the place, text size, publisher styles and reading speed are this one's where it changed
+  them. A tab shows the notes taken in. A reset writes its state as it is.
+- statistics: the time this Books counted since is added to the other's, each day and book; a
+  book's last day is the later, its first finish the earlier.
+
+The command smoke uses its own temporary directory. Package inspection and headless frame
+rendering leave user settings alone.
 
 - settings.toml schema 1 holds window dimensions, theme and appearance, view mode, margins, column width,
   default text size, the reading font's family and face paths, line and paragraph spacing, alignment, hyphenation,

@@ -13,8 +13,23 @@ package Books.Storage is
    type Pending_Save is private;
    --  Freeze the validated model on the UI thread. Commit never reads a live tab.
    function Capture (S : Reader.Session; Reset : Boolean := False) return Pending_Save;
-   function Commit (Store : Files.Owner; Item : Pending_Save) return Outcome;
-   function Save (Store : Files.Owner; S : Reader.Session; Reset : Boolean := False) return Outcome;
+   --  Write Item, as Files saves: under the folder's lock, what another
+   --  Books saved since the tab last read or wrote the file (Session.Kept)
+   --  is taken in first. Each note or bookmark one side added stays, one
+   --  side deleted goes unless the other changed it, one both kept takes
+   --  the side that changed it, this one's where both did; the place, text
+   --  size, publisher styles and reading speed are this tab's where it
+   --  changed them, the other's otherwise. A reset writes Item as it is.
+   function Commit (Store : Files.Owner; Item : in out Pending_Save) return Outcome;
+   --  What Commit wrote, and whether another Books' state was taken in.
+   function Written (Item : Pending_Save) return String;
+   function Taken_In (Item : Pending_Save) return Boolean;
+   --  The notes and bookmarks of what Commit wrote taken into S, once
+   --  another Books' were taken in: its marks shown as they are kept.
+   procedure Adopt (S : in out Reader.Session; Item : Pending_Save);
+   --  Commit S's state; S keeps the text written and takes in the marks of
+   --  another Books' (Adopt).
+   function Save (Store : Files.Owner; S : in out Reader.Session; Reset : Boolean := False) return Outcome;
    function Load (Store : Files.Owner; S : in out Reader.Session; Font : in out Textrender.Renderer) return Outcome;
    function Export (S : Reader.Session; Path : String; Markdown : Boolean; Replace : Boolean := False) return Boolean;
 private
@@ -23,5 +38,9 @@ private
       Pub : Publications.Publication;
       Options : Styles.Preferences;
       Reset : Boolean := False;
+      --  The tab's Kept when captured; what was written, and whether another
+      --  Books' state was merged into it.
+      Base, Written : Ada.Strings.Unbounded.Unbounded_String;
+      Merged : Boolean := False;
    end record;
 end Books.Storage;

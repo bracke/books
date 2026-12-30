@@ -144,8 +144,15 @@ package body Books.Settings is
             if Hostkit.Fs.Entry_Is_Absent (Path & ".bak") then
                return True;
             end if;
-         elsif Decode (To_String (Files.Read (Path, 524_288)), Value) then
-            return True;
+         else
+            declare
+               Text : constant Unbounded_String := Files.Read (Path, 524_288);
+            begin
+               if Decode (To_String (Text), Value) then
+                  Value.Kept := Text;
+                  return True;
+               end if;
+            end;
          end if;
          if not Hostkit.Fs.Entry_Is_Absent (Path & ".bak") then
             declare
@@ -157,6 +164,7 @@ package body Books.Settings is
                  and then Files.Write (Path, Backup)
                then
                   Value.Recovered := True;
+                  Value.Kept := To_Unbounded_String (Backup);
                   return True;
                end if;
             end;
@@ -170,17 +178,104 @@ package body Books.Settings is
          return False;
    end Load;
 
-   function Save (Store : Files.Owner; Value : Config) return Boolean is
+   function Merged (Base, Mine, Theirs : Config) return Config is
+      use type Books.Styles.Text_Alignment, Books.Styles.Hyphenation_Choice, Books.Styles.Reader_Font,
+        Localization.Language;
+      Result : Config := Theirs;
+      --  Mine's list before the freshest of Base's books it still holds:
+      --  the books it opened since.
+      Opened : Paths.Vector;
+      Freshest : Natural := Mine.Recent.Last_Index + 1;
+   begin
+      if Mine.Width /= Base.Width or else Mine.Height /= Base.Height then
+         Result.Width := Mine.Width;
+         Result.Height := Mine.Height;
+      end if;
+      if Mine.Look /= Base.Look then
+         Result.Look := Mine.Look;
+      end if;
+      if Mine.Font /= Base.Font then
+         Result.Font := Mine.Font;
+      end if;
+      if Mine.Spacing /= Base.Spacing then
+         Result.Spacing := Mine.Spacing;
+      end if;
+      if Mine.Paragraphs /= Base.Paragraphs then
+         Result.Paragraphs := Mine.Paragraphs;
+      end if;
+      if Mine.Align /= Base.Align then
+         Result.Align := Mine.Align;
+      end if;
+      if Mine.Hyphenate /= Base.Hyphenate then
+         Result.Hyphenate := Mine.Hyphenate;
+      end if;
+      if Mine.Turns /= Base.Turns then
+         Result.Turns := Mine.Turns;
+      end if;
+      if Mine.Narration_Speed /= Base.Narration_Speed then
+         Result.Narration_Speed := Mine.Narration_Speed;
+      end if;
+      if Mine.Voice_Speed /= Base.Voice_Speed then
+         Result.Voice_Speed := Mine.Voice_Speed;
+      end if;
+      if Mine.Narration_Volume /= Base.Narration_Volume then
+         Result.Narration_Volume := Mine.Narration_Volume;
+      end if;
+      if Mine.Reading_Speed /= Base.Reading_Speed then
+         Result.Reading_Speed := Mine.Reading_Speed;
+      end if;
+      if Mine.Mode /= Base.Mode then
+         Result.Mode := Mine.Mode;
+      end if;
+      if Mine.Margin /= Base.Margin then
+         Result.Margin := Mine.Margin;
+      end if;
+      if Mine.Column /= Base.Column then
+         Result.Column := Mine.Column;
+      end if;
+      if Mine.Base_Size /= Base.Base_Size then
+         Result.Base_Size := Mine.Base_Size;
+      end if;
+      if Mine.Publisher /= Base.Publisher then
+         Result.Publisher := Mine.Publisher;
+      end if;
+      if Mine.Locale /= Base.Locale then
+         Result.Locale := Mine.Locale;
+      end if;
+      for I in Mine.Bindings'Range loop
+         if Mine.Bindings (I) /= Base.Bindings (I) then
+            Result.Bindings (I) := Mine.Bindings (I);
+         end if;
+      end loop;
+      for Name of Base.Recent loop
+         if Mine.Recent.Contains (Name) then
+            Freshest := Mine.Recent.Find_Index (Name);
+            exit;
+         end if;
+      end loop;
+      for I in 1 .. Freshest - 1 loop
+         Opened.Append (Mine.Recent (I));
+      end loop;
+      Result.Recent := Opened;
+      for Name of Theirs.Recent loop
+         exit when Result.Recent.Last_Index >= 20;
+         if not Opened.Contains (Name) and then not (Base.Recent.Contains (Name) and then not Mine.Recent.Contains (Name))
+         then
+            Result.Recent.Append (Name);
+         end if;
+      end loop;
+      Result.Writable := Mine.Writable;
+      Result.Recovered := Mine.Recovered;
+      Result.Kept := Theirs.Kept;
+      return Result;
+   end Merged;
+
+   function Encode (Value : Config) return String is
       D : Document;
       Root : constant Node := D.Root;
       List : constant Node := D.New_Array;
       Keys : constant Node := D.New_Array;
-      Path : constant String := Files.Folder (Store) & "settings.toml";
-      Check : Config;
    begin
-      if Files.Folder (Store) = "" or else not Value.Writable then
-         return False;
-      end if;
       D.Set (Root, "schema", D.New_Integer (1));
       D.Set (Root, "width", D.New_Integer (Long_Long_Integer (Value.Width)));
       D.Set (Root, "height", D.New_Integer (Long_Long_Integer (Value.Height)));
@@ -228,16 +323,36 @@ package body Books.Settings is
          D.Append (List, D.New_String (Item));
       end loop;
       D.Set (Root, "recent", List);
-      declare
-         Data : constant String := Tomllib.Serializers.To_String (D);
-      begin
-         if not Hostkit.Fs.Entry_Is_Absent (Path) then
+      return Tomllib.Serializers.To_String (D);
+   end Encode;
+
+   function Save (Store : Files.Owner; Value : in out Config) return Boolean is
+      Path : constant String := Files.Folder (Store) & "settings.toml";
+      Guard : Files.Hold;
+      Check : Config;
+   begin
+      if Files.Folder (Store) = "" or else not Value.Writable or else not Files.Lock (Files.Folder (Store), Guard) then
+         return False;
+      end if;
+      if not Hostkit.Fs.Entry_Is_Absent (Path) then
+         declare
+            Old : constant String := To_String (Files.Read (Path, 524_288));
+            Base : Config;
+         begin
+            if not Decode (Old, Check) then
+               return False;
+            elsif Old /= To_String (Value.Kept) then
+               --  Saved by another Books since this one read it: taken in.
+               if Length (Value.Kept) = 0 or else not Decode (To_String (Value.Kept), Base) then
+                  Base := (others => <>);
+               end if;
+               Value := Merged (Base, Value, Check);
+            end if;
             declare
-               Old : constant String := To_String (Files.Read (Path, 524_288));
+               Data : constant String := Encode (Value);
             begin
-               if not Decode (Old, Check) then
-                  return False;
-               elsif Old = Data then
+               if Old = Data then
+                  Value.Kept := To_Unbounded_String (Data);
                   return True;
                elsif not Files.Write (Path & ".bak",
                   (if (for some Item of Check.Recent => not Value.Recent.Contains (Item)) then Data else Old), True)
@@ -245,10 +360,19 @@ package body Books.Settings is
                   return False;
                end if;
             end;
+         end;
+      end if;
+      declare
+         Data : constant String := Encode (Value);
+      begin
+         if Files.Write (Path, Data, True) then
+            Value.Kept := To_Unbounded_String (Data);
+            return True;
          end if;
-         return Files.Write (Path, Data, True);
+         return False;
       end;
    exception
+      when Unknown_Schema => return False;
       when others => return False;
    end Save;
 end Books.Settings;

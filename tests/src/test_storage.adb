@@ -6,6 +6,7 @@ with Books.Files; use Books.Files;
 with Books.Storage; use Books.Storage;
 with Books.Pace;
 with Books.Settings;
+with Books.Statistics;
 with Books.Styles;
 with Books.Localization;
 with Books.Reader; use Books.Reader;
@@ -61,7 +62,8 @@ procedure Test_Storage is
    end Reject;
 begin
    Assert (Acquire (Store, Root), "lock");
-   Assert (Probe_Writer = 73, "second process cannot acquire writer lock");
+   --  As in Files, another Books may use the folder at the same time.
+   Assert (Probe_Writer = 0, "a second process can use the folder too");
    declare
       C, D : Books.Settings.Config;
    begin
@@ -224,7 +226,7 @@ begin
    Edit (S, 2, Note, Blue);
    Assert (S.Marks (2).Quote = "Hello" and then S.Marks (2).Note = Note, "note");
    declare
-      Pending : constant Pending_Save := Capture (S);
+      Pending : Pending_Save := Capture (S);
       Original : constant Annotations.Vector := S.Marks;
    begin
       S.Marks.Clear;
@@ -416,6 +418,88 @@ begin
       Assert (Export (Back, Root & "/marks.md", Markdown => True), "export");
       Assert (Ada.Strings.Fixed.Index (To_String (Read (Root & "/marks.md", 65_536)), "in two") > 0,
               "the export holds the marks set aside");
+   end;
+   --  Two Books using one folder, as Files does: each save takes in what
+   --  the other saved since.
+   declare
+      use Books.Settings;
+      Shared : constant String := Ada.Directories.Full_Name (Root & "/shared");
+      First, Second : Owner;
+      A, B : Session;
+      C1, C2, C3 : Config;
+      L1, L2, L3 : Books.Statistics.Log;
+      Held : Hold;
+      Book_Key : constant String := [1 .. 64 => 'a'];
+      Other_Key : constant String := [1 .. 64 => 'b'];
+      function Notes (Of_Session : Session) return String is
+         Result : Unbounded_String;
+      begin
+         for M of Of_Session.Marks loop
+            Append (Result, M.Note & ";");
+         end loop;
+         return To_String (Result);
+      end Notes;
+   begin
+      Assert (Acquire (First, Shared) and then Acquire (Second, Shared), "both use the folder");
+      --  Settings: each keeps what it changed and takes in the other's.
+      Assert (Load (First, C1) and then Load (Second, C2), "both read the settings");
+      C1.Look := Dark_Look;
+      Remember (C1, Shared & "/one.epub");
+      Assert (Save (First, C1), "the first saves");
+      C2.Margin := 50;
+      Remember (C2, Shared & "/two.epub");
+      Assert (Save (Second, C2) and then C2.Look = Dark_Look and then C2.Margin = 50, "the first's look taken in");
+      Assert (C2.Recent.Last_Index = 2 and then C2.Recent (1) = Shared & "/two.epub"
+              and then C2.Recent (2) = Shared & "/one.epub", "recent books merged");
+      Assert (Load (First, C3) and then C3.Look = Dark_Look and then C3.Margin = 50, "both kept");
+      --  The first saves again: what the second did stays; it forgets a book.
+      C1.Bindings (2) := Contents;
+      C1.Recent.Delete_First;
+      Assert (Save (First, C1) and then C1.Margin = 50 and then C1.Bindings (2) = Contents
+              and then C1.Recent.Last_Index = 1 and then C1.Recent (1) = Shared & "/two.epub",
+              "a book forgotten stays forgotten" & C1.Recent.Last_Index'Image);
+      Assert (Merged (C3, C3, C1).Margin = 50, "nothing changed, theirs");
+      --  Statistics: what each counted is added.
+      Assert (Books.Statistics.Load (First, L1) and then Books.Statistics.Load (Second, L2), "both read statistics");
+      Books.Statistics.Add (L1, Book_Key, 20_000, 60);
+      Books.Statistics.Finish (L1, Book_Key, 20_000);
+      Assert (Books.Statistics.Save (First, L1), "the first counts");
+      Books.Statistics.Add (L2, Book_Key, 20_000, 30);
+      Books.Statistics.Add (L2, Other_Key, 20_001, 5);
+      Assert (Books.Statistics.Save (Second, L2) and then Books.Statistics.Total (L2) = 95
+              and then Books.Statistics.Book (L2, Book_Key).Seconds = 90
+              and then Books.Statistics.Book (L2, Book_Key).Finished = 20_000, "the first's time added");
+      Books.Statistics.Add (L1, Book_Key, 20_001, 10);
+      Assert (Books.Statistics.Save (First, L1) and then Books.Statistics.Load (Second, L3)
+              and then Books.Statistics.Total (L3) = 105 and then Books.Statistics.Book (L3, Book_Key).Seconds = 100
+              and then Books.Statistics.Book (L3, Book_Key).Last = 20_001, "counted once each");
+      --  A book's notes: each one's are kept, a note deleted goes.
+      Open (A, File, Font, 150, 45);
+      Open (B, File, Font, 150, 45);
+      Assert (Load (First, A, Font) = Absent and then Load (Second, B, Font) = Absent, "both open the book");
+      A.Selection_Start := 4;
+      A.Selection_End := 9;
+      Annotate (A, "from A", Green);
+      Assert (Save (First, A) = Saved and then Notes (A) = "from A;", "the first's note");
+      B.Selection_Start := 4;
+      B.Selection_End := 9;
+      Annotate (B, "from B", Blue);
+      Assert (Save (Second, B) = Saved and then B.Marks.Last_Index = 2
+              and then Ada.Strings.Fixed.Index (Notes (B), "from A;") > 0
+              and then Ada.Strings.Fixed.Index (Notes (B), "from B;") > 0, "the first's note taken in: " & Notes (B));
+      Remove (A, 1);
+      Assert (Save (First, A) = Saved and then Notes (A) = "from B;", "a note deleted goes: " & Notes (A));
+      Edit (B, (if B.Marks (1).Note = "from B" then 1 else 2), "B again", Purple);
+      Assert (Save (Second, B) = Saved and then Notes (B) = "B again;", "edited, and the other's deletion kept");
+      Edit (A, 1, "A edits it", Gold);
+      Assert (Save (First, A) = Saved and then Notes (A) = "A edits it;", "edited on both: this one's");
+      --  The lock: waited for, then given up.
+      Assert (Lock (Shared & "/", Held), "the lock");
+      declare
+         Other_Hold : Hold;
+      begin
+         Assert (not Lock (Shared & "/", Other_Hold, Patience => 0.1), "a second waits, then gives up");
+      end;
    end;
    Assert (not Acquire (Store, ""), "release");
    Assert (Probe_Writer = 0, "another process can acquire after release");

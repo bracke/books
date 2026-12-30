@@ -27,16 +27,28 @@ package body Books.Storage is
 
    --  A mark's EPUB CFI: a point for a bookmark, a range for a highlight in
    --  one chapter, its start for one across chapters.
-   function Mark_CFI (S : Reader.Session; M : Reader.Annotation) return String is
+   function Mark_CFI (Pub : Publications.Publication; M : Reader.Annotation) return String is
      (if M.Is_Bookmark or else M.Limit.Spine /= M.First.Spine or else Length (M.Limit.Local_CFI) = 0
-      then CFI.Point (S.Pub, M.First.Spine, To_String (M.First.Local_CFI))
-      else CFI.Span (S.Pub, M.First.Spine, To_String (M.First.Local_CFI), To_String (M.Limit.Local_CFI)));
+      then CFI.Point (Pub, M.First.Spine, To_String (M.First.Local_CFI))
+      else CFI.Span (Pub, M.First.Spine, To_String (M.First.Local_CFI), To_String (M.Limit.Local_CFI)));
 
    --  The marks of the rendition read, then those set aside.
    function All_Marks (S : Reader.Session) return Reader.Annotations.Vector is
      (Reader.Annotations."&" (S.Marks, S.Aside));
 
-   function Snapshot (S : Reader.Session; Exporting : Boolean := False) return String is
+   --  A book's saved state, as its file holds it.
+   type State is record
+      Position : Locations.Anchor;
+      Options : Styles.Preferences;
+      Marks, Aside : Reader.Annotations.Vector;
+      --  Whether Position was kept in another rendition than the one read,
+      --  and that rendition's package.
+      Elsewhere : Boolean := False;
+      Kept_In : Unbounded_String;
+      Speed : Natural := 0;
+   end record;
+
+   function Encode (Pub : Publications.Publication; Value : State; Exporting : Boolean := False) return String is
       D : Document;
       Root : constant Node := D.New_Object;
       List : constant Node := D.New_Array;
@@ -70,20 +82,20 @@ package body Books.Storage is
       end Point;
    begin
       Number (Root, "schema", 1);
-      D.Set_Member (Root, "sha256", D.New_String (Key (S.Pub.ID)));
+      D.Set_Member (Root, "sha256", D.New_String (Key (Pub.ID)));
       if Exporting then
-         Text (Root, "title", S.Pub.Title);
-         Text (Root, "author", S.Pub.Creator);
+         Text (Root, "title", Pub.Title);
+         Text (Root, "author", Pub.Creator);
       else
-         Number (Root, "size", S.Options.Base_Size);
-         D.Set_Member (Root, "publisher", D.New_Boolean (S.Options.Publisher));
-         D.Set_Member (Root, "position", Point (Locations.Capture (S.Doc, Reader.Here (S).Offset)));
-         Text (Root, "rendition", S.Pub.Package_Path);
-         if S.Reading_Speed in Pace.Speed then
-            Number (Root, "reading_speed", S.Reading_Speed);
+         Number (Root, "size", Value.Options.Base_Size);
+         D.Set_Member (Root, "publisher", D.New_Boolean (Value.Options.Publisher));
+         D.Set_Member (Root, "position", Point (Value.Position));
+         Text (Root, "rendition", (if Value.Elsewhere then Value.Kept_In else Pub.Package_Path));
+         if Value.Speed in Pace.Speed then
+            Number (Root, "reading_speed", Value.Speed);
          end if;
       end if;
-      for M of All_Marks (S) loop
+      for M of Reader.Annotations."&" (Value.Marks, Value.Aside) loop
          declare
             Obj : constant Node := D.New_Object;
             Here : constant Boolean := Length (M.Rendition) = 0;
@@ -98,15 +110,15 @@ package body Books.Storage is
             D.Set_Member (Obj, "first", Point (M.First));
             D.Set_Member (Obj, "limit", Point (M.Limit));
             --  The rendition it was made in: the one read, or one set aside.
-            Text (Obj, "rendition", (if Here then S.Pub.Package_Path else M.Rendition));
+            Text (Obj, "rendition", (if Here then Pub.Package_Path else M.Rendition));
             if Exporting and then Here and then Length (M.First.Local_CFI) > 0 then
                --  For other reading systems: the mark's EPUB CFI, and its
                --  end's where it ends in another chapter.
-               Text (Obj, "epubcfi", To_Unbounded_String (Mark_CFI (S, M)));
+               Text (Obj, "epubcfi", To_Unbounded_String (Mark_CFI (Pub, M)));
                if not M.Is_Bookmark and then M.Limit.Spine /= M.First.Spine and then Length (M.Limit.Local_CFI) > 0
                then
                   Text (Obj, "epubcfi_end",
-                        To_Unbounded_String (CFI.Point (S.Pub, M.Limit.Spine, To_String (M.Limit.Local_CFI))));
+                        To_Unbounded_String (CFI.Point (Pub, M.Limit.Spine, To_String (M.Limit.Local_CFI))));
                end if;
             end if;
             D.Append (List, Obj);
@@ -114,16 +126,21 @@ package body Books.Storage is
       end loop;
       D.Set_Member (Root, "annotations", List);
       return Jsonlib.Serializers.To_String (D, Root);
+   end Encode;
+
+   function Snapshot (S : Reader.Session; Exporting : Boolean := False) return String is
+      Value : State;
+   begin
+      if not Exporting then
+         Value.Position := Locations.Capture (S.Doc, Reader.Here (S).Offset);
+      end if;
+      Value.Options := S.Options;
+      Value.Marks := S.Marks;
+      Value.Aside := S.Aside;
+      Value.Speed := S.Reading_Speed;
+      return Encode (S.Pub, Value, Exporting);
    end Snapshot;
 
-   type State is record
-      Position : Locations.Anchor;
-      Options : Styles.Preferences;
-      Marks, Aside : Reader.Annotations.Vector;
-      --  Whether Position was kept in another rendition than the one read.
-      Elsewhere : Boolean := False;
-      Speed : Natural := 0;
-   end record;
    Bad : exception;
    function Decode (Data : String; Pub : Publications.Publication; Options : Styles.Preferences;
                     Value : out State) return Outcome is
@@ -190,6 +207,9 @@ package body Books.Storage is
       Value.Options.Publisher := D.As_Boolean (Member (Root, "publisher", Boolean_Value));
       Value.Elsewhere := Is_Present (D.Member (Root, "rendition"))
         and then Text (Root, "rendition", 4096) /= Pub.Package_Path;
+      if Value.Elsewhere then
+         Value.Kept_In := Text (Root, "rendition", 4096);
+      end if;
       Value.Position := Point (Root, "position", Here => not Value.Elsewhere);
       if Is_Present (D.Member (Root, "reading_speed")) and then Number (Root, "reading_speed") in Pace.Speed then
          Value.Speed := Number (Root, "reading_speed");
@@ -243,49 +263,182 @@ package body Books.Storage is
       when Bad | Constraint_Error => return Invalid;
    end Decode;
 
-   function Save (Store : Files.Owner; S : Reader.Session; Reset : Boolean := False) return Outcome is
-     (Commit (Store, Capture (S, Reset)));
+   function Save (Store : Files.Owner; S : in out Reader.Session; Reset : Boolean := False) return Outcome is
+      Item : Pending_Save := Capture (S, Reset);
+      Status : constant Outcome := Commit (Store, Item);
+   begin
+      if Status = Saved then
+         if Item.Merged then
+            Adopt (S, Item);
+         else
+            S.Kept := Item.Written;
+         end if;
+      end if;
+      return Status;
+   end Save;
+
+   function Written (Item : Pending_Save) return String is (To_String (Item.Written));
+   function Taken_In (Item : Pending_Save) return Boolean is (Item.Merged);
+
+   procedure Adopt (S : in out Reader.Session; Item : Pending_Save) is
+      Value : State;
+   begin
+      if Decode (To_String (Item.Written), S.Pub, S.Options, Value) = Saved then
+         S.Marks.Move (Value.Marks);
+         S.Aside.Move (Value.Aside);
+         Reader.Resolve_Marks (S);
+         if S.Current_Mark > S.Marks.Last_Index then
+            S.Current_Mark := 0;
+         end if;
+         --  What this tab shows now: the place and options it has, the marks
+         --  taken in. A later save tells what changed since from it.
+         S.Kept := To_Unbounded_String (Snapshot (S));
+      end if;
+   exception
+      when others => null;
+   end Adopt;
+
+   function Same_Place (A, B : Locations.Anchor) return Boolean is
+     (A.Spine = B.Spine and then A.Offset = B.Offset and then A.Path = B.Path);
+
+   --  Base, Mine, Theirs merged as Commit tells.
+   function Merge (Base, Mine, Theirs : State) return State is
+      use type Reader.Annotation;
+      Result : State := Mine;
+      function Find (List : Reader.Annotations.Vector; ID : Unbounded_String; Found : out Reader.Annotation)
+        return Boolean is
+      begin
+         for M of List loop
+            if M.ID = ID then
+               Found := M;
+               return True;
+            end if;
+         end loop;
+         return False;
+      end Find;
+      function Find (Value : State; ID : Unbounded_String; Found : out Reader.Annotation) return Boolean is
+        (Find (Value.Marks, ID, Found) or else Find (Value.Aside, ID, Found));
+      procedure Merge_List (Mine_List, Theirs_List : Reader.Annotations.Vector;
+                            Into : out Reader.Annotations.Vector) is
+         B, T, M : Reader.Annotation;
+      begin
+         Into.Clear;
+         for Item of Mine_List loop
+            declare
+               In_Base : constant Boolean := Find (Base, Item.ID, B);
+            begin
+               if Find (Theirs, Item.ID, T) then
+                  Into.Append ((if In_Base and then Item = B then T else Item));
+               elsif not In_Base or else Item /= B then
+                  --  New here, or changed here where the other deleted it.
+                  Into.Append (Item);
+               end if;
+            end;
+         end loop;
+         for Item of Theirs_List loop
+            declare
+               In_Base : constant Boolean := Find (Base, Item.ID, B);
+            begin
+               if not Find (Mine, Item.ID, M) and then (not In_Base or else Item /= B) then
+                  --  New there, or changed there where this one deleted it.
+                  Into.Append (Item);
+               end if;
+            end;
+         end loop;
+      end Merge_List;
+   begin
+      if Same_Place (Mine.Position, Base.Position) and then Mine.Elsewhere = Base.Elsewhere then
+         Result.Position := Theirs.Position;
+         Result.Elsewhere := Theirs.Elsewhere;
+         Result.Kept_In := Theirs.Kept_In;
+      end if;
+      if Mine.Options.Base_Size = Base.Options.Base_Size then
+         Result.Options.Base_Size := Theirs.Options.Base_Size;
+      end if;
+      if Mine.Options.Publisher = Base.Options.Publisher then
+         Result.Options.Publisher := Theirs.Options.Publisher;
+      end if;
+      if Mine.Speed = Base.Speed then
+         Result.Speed := Theirs.Speed;
+      end if;
+      Merge_List (Mine.Marks, Theirs.Marks, Result.Marks);
+      Merge_List (Mine.Aside, Theirs.Aside, Result.Aside);
+      --  The file holds no more: those taken in from the other dropped first.
+      while Result.Marks.Last_Index + Result.Aside.Last_Index > 256 loop
+         if Result.Aside.Last_Index > Mine.Aside.Last_Index then
+            Result.Aside.Delete_Last;
+         else
+            Result.Marks.Delete_Last;
+         end if;
+      end loop;
+      return Result;
+   end Merge;
 
    function Capture (S : Reader.Session; Reset : Boolean := False) return Pending_Save is
    begin
       if not S.Writable or else S.Loading or else S.Status /= Errors.OK then
          return (others => <>);
       end if;
-      return (To_Unbounded_String (Snapshot (S)), S.Pub, S.Options, Reset);
+      return (Data => To_Unbounded_String (Snapshot (S)), Pub => S.Pub, Options => S.Options, Reset => Reset,
+              Base => S.Kept, others => <>);
    exception
       when others => return (others => <>);
    end Capture;
 
-   function Commit (Store : Files.Owner; Item : Pending_Save) return Outcome is
+   function Commit (Store : Files.Owner; Item : in out Pending_Save) return Outcome is
       Path : constant String := Files.Folder (Store) & Key (Item.Pub.ID) & ".json";
       Reset : constant Boolean := Item.Reset;
       Previous : State;
+      Guard : Files.Hold;
+      Data : Unbounded_String := Item.Data;
    begin
-      if Files.Folder (Store) = "" or else Length (Item.Data) not in 1 .. Maximum then
+      Item.Written := Null_Unbounded_String;
+      Item.Merged := False;
+      if Files.Folder (Store) = "" or else Length (Item.Data) not in 1 .. Maximum
+        or else not Files.Lock (Files.Folder (Store), Guard)
+      then
          return Unavailable;
       end if;
-      declare
-         Data : constant String := To_String (Item.Data);
-      begin
-         if not Hostkit.Fs.Entry_Is_Absent (Path) then
-            declare
-               Old : constant String := To_String (Files.Read (Path, Maximum));
-               Status : constant Outcome := Decode (Old, Item.Pub, Item.Options, Previous);
-            begin
-               if Status /= Saved then
-                  return Status;
-               elsif not Reset and then Old = Data then
-                  return Saved;
-               elsif not Reset and then not Files.Write (Path & ".bak", Old, True) then
+      if not Hostkit.Fs.Entry_Is_Absent (Path) then
+         declare
+            Old : constant String := To_String (Files.Read (Path, Maximum));
+            Status : constant Outcome := Decode (Old, Item.Pub, Item.Options, Previous);
+            Base, Mine : State;
+         begin
+            if Status /= Saved then
+               return Status;
+            elsif not Reset and then Old /= To_String (Item.Base) and then Old /= To_String (Data)
+              and then Decode (To_String (Data), Item.Pub, Item.Options, Mine) = Saved
+            then
+               --  Saved by another Books since the tab read it: taken in. With
+               --  nothing read before, every note is new and the rest the tab's.
+               if Length (Item.Base) = 0 or else Decode (To_String (Item.Base), Item.Pub, Item.Options, Base) /= Saved
+               then
+                  Base := Mine;
+                  Base.Marks.Clear;
+                  Base.Aside.Clear;
+               end if;
+               Data := To_Unbounded_String (Encode (Item.Pub, Merge (Base, Mine, Previous)));
+               Item.Merged := Data /= Item.Data;
+               if Length (Data) > Maximum then
                   return Unavailable;
                end if;
-            end;
-         end if;
-         if Reset and then not Files.Write (Path & ".bak", Data, True) then
-            return Unavailable;
-         end if;
-         return (if Files.Write (Path, Data, True) then Saved else Unavailable);
-      end;
+            end if;
+            if not Reset and then Old = To_String (Data) then
+               Item.Written := Data;
+               return Saved;
+            elsif not Reset and then not Files.Write (Path & ".bak", Old, True) then
+               return Unavailable;
+            end if;
+         end;
+      end if;
+      if Reset and then not Files.Write (Path & ".bak", To_String (Data), True) then
+         return Unavailable;
+      elsif Files.Write (Path, To_String (Data), True) then
+         Item.Written := Data;
+         return Saved;
+      end if;
+      return Unavailable;
    exception
       when others => return Unavailable;
    end Commit;
@@ -295,16 +448,21 @@ package body Books.Storage is
       Value : State;
       Status : Outcome;
       Old : constant Styles.Preferences := S.Options;
+      Text : Unbounded_String;
    begin
       S.Writable := False;
+      S.Kept := Null_Unbounded_String;
       if Files.Folder (Store) = "" or else S.Loading or else S.Status /= Errors.OK then
          return Unavailable;
       elsif Hostkit.Fs.Entry_Is_Absent (Path) and then Hostkit.Fs.Entry_Is_Absent (Path & ".bak") then
          S.Writable := True;
          return Absent;
       end if;
+      if not Hostkit.Fs.Entry_Is_Absent (Path) then
+         Text := Files.Read (Path, Maximum);
+      end if;
       Status := (if Hostkit.Fs.Entry_Is_Absent (Path) then Invalid
-                 else Decode (To_String (Files.Read (Path, Maximum)), S.Pub, S.Options, Value));
+                 else Decode (To_String (Text), S.Pub, S.Options, Value));
       if Status = Invalid and then not Hostkit.Fs.Entry_Is_Absent (Path & ".bak") then
          declare
             Backup : constant String := To_String (Files.Read (Path & ".bak", Maximum));
@@ -318,6 +476,7 @@ package body Books.Storage is
                if not Files.Write (Path, Backup) then
                   return Unavailable;
                end if;
+               Text := To_Unbounded_String (Backup);
                Status := Recovered;
             end if;
          end;
@@ -341,6 +500,7 @@ package body Books.Storage is
          Reader.Resolve_Marks (S);
          S.Current_Mark := 0;
          S.Writable := True;
+         S.Kept := Text;
       end if;
       return Status;
    exception
@@ -387,7 +547,7 @@ package body Books.Storage is
             Plain (M.Rendition);
             Append (Result, ")");
          elsif Length (M.First.Local_CFI) > 0 then
-            Append (Result, LF & LF & "`" & Mark_CFI (S, M) & "`");
+            Append (Result, LF & LF & "`" & Mark_CFI (S.Pub, M) & "`");
          end if;
          Append (Result, LF & LF & "> ");
          Plain (M.Quote);

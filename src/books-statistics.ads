@@ -30,6 +30,9 @@ package Books.Statistics is
       Days : Day_Maps.Map;
       Books : Book_Maps.Map;
       Dirty : Boolean := False;
+      --  The file's text as this Books last read or wrote it: what another
+      --  Books counted since is told from it.
+      Kept : Ada.Strings.Unbounded.Unbounded_String;
    end record;
 
    --  The local day of Moment.
@@ -79,6 +82,12 @@ package Books.Statistics is
    --  Read statistics.json, or its .bak where it is damaged; an empty log
    --  where there is none. False where neither can be read.
    function Load (Store : Files.Owner; L : out Log) return Boolean;
-   --  Write L where it changed, the file before it kept as .bak.
+   --  Write L where it changed, the file before it kept as .bak. What
+   --  another Books counted since this one last read or wrote the file is
+   --  taken in first (Merge).
    function Save (Store : Files.Owner; L : in out Log) return Boolean;
+   --  Base, Mine and Theirs merged: the time Mine counted since Base added to
+   --  Theirs', each day and each book; a book's last day the later, the day
+   --  it was first finished the earlier.
+   function Merge (Base, Mine, Theirs : Log) return Log;
 end Books.Statistics;

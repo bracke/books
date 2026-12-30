@@ -352,6 +352,21 @@ package body Books.Desktop is
                return;
             end select;
          end if;
+         if Status = Storage.Saved then
+            if Saving.Revision /= Saving_Revision then
+               --  Changed meanwhile: what was written is its base unless
+               --  another Books' state was taken in, which a later save
+               --  merges again from the base it had.
+               if not Storage.Taken_In (Frozen) then
+                  Saving.Kept := To_Unbounded_String (Storage.Written (Frozen));
+               end if;
+            elsif Storage.Taken_In (Frozen) then
+               --  Another Books' notes taken in, shown here as Files does.
+               Storage.Adopt (Saving.all, Frozen);
+            else
+               Saving.Kept := To_Unbounded_String (Storage.Written (Frozen));
+            end if;
+         end if;
          if Saving.Revision = Saving_Revision then
             Saving.Save_Error_Pending := Status /= Storage.Saved;
             Saving.Dirty := Saving.Save_Error_Pending;
@@ -2584,7 +2599,23 @@ package body Books.Desktop is
                   V.Preferences.Base_Size := S.Options.Base_Size;
                   V.Preferences.Publisher := S.Options.Publisher;
                   if Persistent then
-                     V.Save_Failed := not Settings.Save (Store, V.Preferences);
+                     declare
+                        Before : constant Settings.Config := V.Preferences;
+                     begin
+                        V.Save_Failed := not Settings.Save (Store, V.Preferences);
+                        --  What another Books saved meanwhile, taken in, in force here, as Files does.
+                        if V.Preferences.Locale /= Before.Locale then
+                           Change_Language (V.Preferences.Locale);
+                        end if;
+                        if Settings."/=" (V.Preferences.Look, Before.Look) then
+                           V.Theme := Looks.Apply (V.Preferences.Look);
+                        end if;
+                        if V.Preferences.Mode /= Before.Mode then
+                           V.Display := Display_Mode'Val (V.Preferences.Mode);
+                        end if;
+                        V.Margin := (if V.Preferences.Margin /= Before.Margin then V.Preferences.Margin else V.Margin);
+                        V.Column := (if V.Preferences.Column /= Before.Column then V.Preferences.Column else V.Column);
+                     end;
                   end if;
                when K.Right | K.Page_Down => Do_Action (Reader.Next_Chapter);
                when K.Left | K.Page_Up => Do_Action (Reader.Previous_Chapter);

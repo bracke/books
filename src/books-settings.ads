@@ -1,4 +1,5 @@
 with Ada.Containers.Indefinite_Vectors;
+with Ada.Strings.Unbounded;
 with Books.Files;
 with Books.Localization;
 with Books.Pace;
@@ -66,8 +67,21 @@ package Books.Settings is
       Recovered : Boolean := False;
       Recent : Paths.Vector;
       Writable : Boolean := True;
+      --  The file's text as this Books last read or wrote it: what another
+      --  Books changed since is told from it.
+      Kept : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    procedure Remember (Value : in out Config; Path : String);
    function Load (Store : Files.Owner; Value : out Config) return Boolean;
-   function Save (Store : Files.Owner; Value : Config) return Boolean;
+   --  Write Value, as Files saves its settings: what another Books saved
+   --  since this one last read or wrote the file is taken in first, each
+   --  setting this one has not changed since then taking the other's value,
+   --  and the recent books merged (those this one opened first, then the
+   --  other's, without those this one forgot). Value is what was written.
+   function Save (Store : Files.Owner; Value : in out Config) return Boolean;
+   --  Base, Mine, Theirs merged so: each setting Mine changed from Base
+   --  keeps Mine's value, the others take Theirs'; the recent books those
+   --  Mine opened since Base first, then Theirs' without them and without
+   --  those Mine forgot.
+   function Merged (Base, Mine, Theirs : Config) return Config;
 end Books.Settings;

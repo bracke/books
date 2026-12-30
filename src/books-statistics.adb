@@ -331,6 +331,7 @@ package body Books.Statistics is
       elsif Hostkit.Fs.Entry_Is_Absent (Path) and then Hostkit.Fs.Entry_Is_Absent (Path & ".bak") then
          return True;
       elsif not Hostkit.Fs.Entry_Is_Absent (Path) and then Decode (To_String (Files.Read (Path, Maximum)), L) then
+         L.Kept := Files.Read (Path, Maximum);
          return True;
       elsif not Hostkit.Fs.Entry_Is_Absent (Path & ".bak")
         and then Decode (To_String (Files.Read (Path & ".bak", Maximum)), L)
@@ -353,29 +354,77 @@ package body Books.Statistics is
          return False;
    end Load;
 
+   function Merge (Base, Mine, Theirs : Log) return Log is
+      Result : Log := Theirs;
+      function Sum (Was, Mine_Now, Base_Then : Natural; Most : Natural) return Natural is
+        (if Mine_Now <= Base_Then then Was
+         elsif Mine_Now - Base_Then > Most - Natural'Min (Was, Most) then Most
+         else Was + (Mine_Now - Base_Then));
+   begin
+      for C in Mine.Days.Iterate loop
+         declare
+            On : constant Day := Day_Maps.Key (C);
+            Then_Was : constant Natural := (if Base.Days.Contains (On) then Base.Days (On) else 0);
+            There : constant Natural := (if Result.Days.Contains (On) then Result.Days (On) else 0);
+         begin
+            Result.Days.Include (On, Sum (There, Day_Maps.Element (C), Then_Was, Max_Seconds));
+         end;
+      end loop;
+      for C in Mine.Books.Iterate loop
+         declare
+            Name : constant String := Book_Maps.Key (C);
+            Here : constant Book_Record := Book_Maps.Element (C);
+            Then_Was : constant Book_Record := (if Base.Books.Contains (Name) then Base.Books (Name) else (others => <>));
+            There : Book_Record := (if Result.Books.Contains (Name) then Result.Books (Name) else (others => <>));
+         begin
+            There.Seconds := Sum (There.Seconds, Here.Seconds, Then_Was.Seconds, Natural'Last);
+            There.Last := Day'Max (There.Last, Here.Last);
+            if Here.Finished /= No_Day and then (There.Finished = No_Day or else Here.Finished < There.Finished) then
+               There.Finished := Here.Finished;
+            end if;
+            Result.Books.Include (Name, There);
+         end;
+      end loop;
+      Trim (Result);
+      Result.Dirty := Mine.Dirty;
+      Result.Kept := Theirs.Kept;
+      return Result;
+   end Merge;
+
    function Save (Store : Files.Owner; L : in out Log) return Boolean is
       Path : constant String := Files.Folder (Store) & "statistics.json";
+      Guard : Files.Hold;
    begin
       if not L.Dirty then
          return True;
-      elsif Files.Folder (Store) = "" then
+      elsif Files.Folder (Store) = "" or else not Files.Lock (Files.Folder (Store), Guard) then
          return False;
+      end if;
+      if not Hostkit.Fs.Entry_Is_Absent (Path) then
+         declare
+            Before : constant String := To_String (Files.Read (Path, Maximum));
+            Old, Base : Log;
+         begin
+            if Decode (Before, Old) then
+               if Before /= To_String (L.Kept) then
+                  --  Counted by another Books since this one read it: taken in.
+                  if Length (L.Kept) = 0 or else not Decode (To_String (L.Kept), Base) then
+                     Base := (others => <>);
+                  end if;
+                  L := Merge (Base, L, Old);
+               end if;
+               if not Files.Write (Path & ".bak", Before, True) then
+                  return False;
+               end if;
+            end if;
+         end;
       end if;
       declare
          Data : constant String := Encode (L);
-         Old : Log;
       begin
-         if not Hostkit.Fs.Entry_Is_Absent (Path) then
-            declare
-               Before : constant String := To_String (Files.Read (Path, Maximum));
-            begin
-               if Decode (Before, Old) and then not Files.Write (Path & ".bak", Before, True) then
-                  return False;
-               end if;
-            end;
-         end if;
          if Files.Write (Path, Data, True) then
             L.Dirty := False;
+            L.Kept := To_Unbounded_String (Data);
             return True;
          end if;
          return False;

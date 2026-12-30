@@ -21,9 +21,33 @@ package body Books.Files is
 
    overriding procedure Finalize (Store : in out Owner) is
    begin
-      Hostkit.Locks.Release (Store.Guard);
       Store.Root := Null_Unbounded_String;
    end Finalize;
+
+   overriding procedure Finalize (Item : in out Hold) is
+   begin
+      Hostkit.Locks.Release (Item.Guard);
+   end Finalize;
+
+   function Lock (Folder : String; Item : in out Hold; Patience : Duration := 2.0) return Boolean is
+      Path : constant String := Folder & "writer.lock";
+      Waited : Duration := 0.0;
+      Outcome : Hostkit.Locks.Lock_Outcome;
+   begin
+      Hostkit.Locks.Release (Item.Guard);
+      if Folder = "" or else FS.Is_Link (Path) then
+         return False;
+      end if;
+      loop
+         Outcome := Hostkit.Locks.Acquire (Path, Hostkit.Locks.Lock_Exclusive, False, Item.Guard);
+         exit when Outcome /= Hostkit.Locks.Lock_Busy or else Waited >= Patience;
+         delay 0.02;
+         Waited := Waited + 0.02;
+      end loop;
+      return Outcome in Hostkit.Locks.Lock_Ok | Hostkit.Locks.Lock_Unsupported;
+   exception
+      when others => return False;
+   end Lock;
 
    function Folder (Store : Owner) return String is (To_String (Store.Root));
 
@@ -32,8 +56,6 @@ package body Books.Files is
       Finalize (Store);
       if Path = "" or else not Hostkit.Private_Paths.Ensure_Directory (Path)
         or else FS.Is_Link (Path & "/writer.lock")
-        or else Hostkit.Locks.Acquire (Path & "/writer.lock", Hostkit.Locks.Lock_Exclusive,
-                                       False, Store.Guard) /= Hostkit.Locks.Lock_Ok
       then
          return False;
       end if;
