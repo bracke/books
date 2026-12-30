@@ -374,7 +374,8 @@ package body Books.Statistics is
          declare
             Name : constant String := Book_Maps.Key (C);
             Here : constant Book_Record := Book_Maps.Element (C);
-            Then_Was : constant Book_Record := (if Base.Books.Contains (Name) then Base.Books (Name) else (others => <>));
+            Then_Was : constant Book_Record :=
+              (if Base.Books.Contains (Name) then Base.Books (Name) else (others => <>));
             There : Book_Record := (if Result.Books.Contains (Name) then Result.Books (Name) else (others => <>));
          begin
             There.Seconds := Sum (There.Seconds, Here.Seconds, Then_Was.Seconds, Natural'Last);

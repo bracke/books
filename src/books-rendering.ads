@@ -44,6 +44,11 @@ package Books.Rendering is
       First_Tab : Positive := 1;
       Tab_Seen : Natural := 0;
       Tab_Drag, Tab_Drop : Natural := 0;
+      --  While a tab of another window is dragged over this one's bar or
+      --  toolbar, where it would come in (Join_Place); 0 for nowhere.
+      Tab_Join : Natural := 0;
+      --  The dragged tab would leave for a window of its own.
+      Tab_Out : Boolean := False;
       Panel_Width : Positive range 160 .. 560 := 280;
       Info : Boolean := False;
       --  The settings panel (Settings_Form):
@@ -295,7 +300,7 @@ package Books.Rendering is
    --  A tab's right-click menu, as Files' tab menu.
    Tab_Items : constant Action_List :=
      [Settings.Open_Book, Settings.Unassigned, Settings.Close_Tab, Settings.Close_Other_Tabs, Settings.Close_Tabs_Right,
-      Settings.Unassigned, Settings.Reopen_Tab];
+      Settings.Unassigned, Settings.Tab_To_Window, Settings.Reopen_Tab];
    --  The menu open: the tab's when Menu_Tab names one, else the text's.
    function Menu_Items (V : View) return Action_List is (if V.Menu_Tab > 0 then Tab_Items else Context_Items);
    --  Its place: at (Menu_X, Menu_Y), moved in to stay inside the window.
@@ -306,8 +311,9 @@ package Books.Rendering is
    --  one; all only with a book shown.
    function Context_Enabled (S : access constant Reader.Session; Row : Positive) return Boolean;
    --  Whether row Row of the menu open can run: for a tab's, closing the
-   --  others with more than one tab, closing those to its right with one
-   --  there, reopening with a tab closed; for the text's, Context_Enabled.
+   --  others or moving it to a window of its own with more than one tab,
+   --  closing those to its right with one there, reopening with a tab
+   --  closed; for the text's, Context_Enabled.
    function Menu_Enabled (V : View; S : access constant Reader.Session; Row : Positive) return Boolean;
    --  The bundled face the interface falls back to for Arabic script.
    Arabic_Face : constant String := "NotoSansArabicUI-Regular.ttf";
@@ -392,6 +398,23 @@ package Books.Rendering is
       Tab : Natural := 0;
    end record;
    function Tab_Hit_At (V : View; X, Y : Integer) return Tab_Hit;
+   --  Where a tab dragged from From and let go at X, Y goes, as Files'
+   --  Gestures.Tab_Drop_At: Target the place it moves to among the tabs (0
+   --  for none), Window whether it leaves for another window or one of its
+   --  own. On a scroll button it goes past the tabs shown on that side, on
+   --  the bar past the last tab it goes last; well off the bar, on the page
+   --  or out of the window (Off), it leaves; on the toolbar it stays. The
+   --  only tab leaves only when let go out of the window, to join another.
+   type Tab_Drop is record
+      Target : Natural := 0;
+      Window : Boolean := False;
+   end record;
+   function Tab_Drop_At (V : View; From : Positive; X, Y : Integer; Off : Boolean) return Tab_Drop;
+   --  Where a tab let go at X, Y in this window from another comes in among
+   --  its tabs, as Files' Gestures.Join_Place: before or after the tab it is
+   --  over, by which half, last on the bar or toolbar past them; 0 for
+   --  nowhere (on the page, with a prompt or menu open, no bar or tab).
+   function Join_Place (V : View; X, Y : Integer) return Natural;
    --  The application atlas: as wide as a chapter's book-font sheet, and as
    --  high as lets the two, combined for a frame, stay within the most a
    --  glyph atlas the window uploads holds.

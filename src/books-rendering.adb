@@ -503,6 +503,50 @@ package body Books.Rendering is
       return (others => <>);
    end Tab_Hit_At;
 
+   function Tab_Drop_At (V : View; From : Positive; X, Y : Integer; Off : Boolean) return Tab_Drop is
+      Hit : constant Tab_Hit := (if Off then (others => <>) else Tab_Hit_At (V, X, Y));
+      Strip : constant Tab_Strip := Strip_Of (V);
+      Over : Natural;
+   begin
+      if V.Focus_Mode or else From > V.Count then
+         return (others => <>);
+      elsif V.Count < 2 then
+         return (Target => 0, Window => Off);
+      end if;
+      Over :=
+        (case Hit.Part is
+            when Earlier_Tabs => Integer'Max (1, Strip.First - 1),
+            when Later_Tabs => Natural'Min (V.Count, Strip.First + Strip.Shown),
+            when others => Hit.Tab);
+      if Over /= 0 then
+         return (Target => (if Over /= From then Over else 0), Window => False);
+      elsif not Off and then Y >= 0 and then Y < Tab_Bar (V) then
+         return (Target => (if From /= V.Count then V.Count else 0), Window => False);
+      elsif Off or else Y >= Top (V) then
+         return (Target => 0, Window => True);
+      end if;
+      return (others => <>);
+   end Tab_Drop_At;
+
+   function Join_Place (V : View; X, Y : Integer) return Natural is
+      Hit : Tab_Hit;
+   begin
+      if V.Focus_Mode or else V.Input /= Reading or else V.Count = 0 or else X < 0 or else Y < 0
+        or else X >= V.Width or else Y >= Top (V)
+      then
+         return 0;
+      end if;
+      Hit := Tab_Hit_At (V, X, Y);
+      if Hit.Part not in Tab_Name | Tab_Close or else Hit.Tab = 0 then
+         return V.Count + 1;
+      end if;
+      declare
+         Place : constant Tab_Place := Place_Of (Strip_Of (V), Hit.Tab);
+      begin
+         return (if X < Place.X + Place.Width / 2 then Hit.Tab else Hit.Tab + 1);
+      end;
+   end Join_Place;
+
    function Context_Height (V : View; Row : Positive) return Positive is
      (if Settings."=" (Menu_Items (V) (Row), Settings.Unassigned) then Px (V, 9) else Px (V, 28));
 
@@ -558,7 +602,7 @@ package body Books.Rendering is
       end if;
       return (case Items (Row) is
                  when Settings.Unassigned => False,
-                 when Settings.Close_Other_Tabs => V.Count > 1,
+                 when Settings.Close_Other_Tabs | Settings.Tab_To_Window => V.Count > 1,
                  when Settings.Close_Tabs_Right => V.Menu_Tab < V.Count,
                  when Settings.Reopen_Tab => V.Reopenable,
                  when others => True);
@@ -2419,9 +2463,21 @@ package body Books.Rendering is
                       Place.Name_X + Place.Name_Width, (if Showing then Text_Color else Muted_Text_Color), 13.0);
                Describe (Role_Tab, Name, Place.X, 0, Place.Width, Bar_H, Selected => Showing,
                          Description => (if Path = "" then Name else Path));
-               if V.Tab_Drag > 0 and then Index = V.Tab_Drop and then Index /= V.Tab_Drag then
+               --  Where a tab dragged would go, as Files marks it: one from
+               --  another window before the tab it comes in at, or after the
+               --  last; one of these before or after where it moves to; one
+               --  leaving for a window of its own underlined.
+               if V.Tab_Join > 0 then
+                  if Index = V.Tab_Join then
+                     Box (Place.X, 0, 3, Bar_H, Selection_Color);
+                  elsif Index = V.Count and then V.Tab_Join > Index and then Place.Width > 3 then
+                     Box (Place.X + Place.Width - 3, 0, 3, Bar_H, Selection_Color);
+                  end if;
+               elsif V.Tab_Drag > 0 and then Index = V.Tab_Drop and then Index /= V.Tab_Drag then
                   Box ((if Index > V.Tab_Drag and then Place.Width > 3 then Place.X + Place.Width - 3 else Place.X),
                        0, 3, Bar_H, Selection_Color);
+               elsif V.Tab_Out and then Index = V.Tab_Drag then
+                  Box (Place.X, Bar_H - 3, Place.Width, 3, Selection_Color);
                end if;
                if (Showing or else Over_It) and then Place.Close_Width > 0 then
                   declare

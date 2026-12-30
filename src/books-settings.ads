@@ -8,7 +8,7 @@ with Guikit.Draw;
 
 package Books.Settings is
    type Action is (Unassigned, Open_Book, Recent_Books, Close_Tab, Next_Tab, Close_Other_Tabs, Close_Tabs_Right,
-                   Reopen_Tab, Export_JSON, Export_MD,
+                   Tab_To_Window, Reopen_Tab, Export_JSON, Export_MD,
                    Copy_Text, Copy_Formatted, Select_All, Find, Previous_Hit, Next_Hit, Bookmark, Highlight, Add_Note,
                    Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,
@@ -84,4 +84,6 @@ package Books.Settings is
    --  Mine opened since Base first, then Theirs' without them and without
    --  those Mine forgot.
    function Merged (Base, Mine, Theirs : Config) return Config;
+   --  The text Save writes for Value: two settings alike give the same.
+   function Encode (Value : Config) return String;
 end Books.Settings;

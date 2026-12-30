@@ -259,7 +259,8 @@ package body Books.Settings is
       Result.Recent := Opened;
       for Name of Theirs.Recent loop
          exit when Result.Recent.Last_Index >= 20;
-         if not Opened.Contains (Name) and then not (Base.Recent.Contains (Name) and then not Mine.Recent.Contains (Name))
+         if not Opened.Contains (Name)
+           and then not (Base.Recent.Contains (Name) and then not Mine.Recent.Contains (Name))
          then
             Result.Recent.Append (Name);
          end if;

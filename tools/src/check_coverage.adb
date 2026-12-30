@@ -42,6 +42,11 @@ begin
         Arguments ([Argument ("--headless-gui"), Argument ("tests/fixtures/basic.epub")]));
    Run ("commands", ".", "./bin/books",
         Arguments ([Argument ("--headless-smoke"), Argument ("tests/fixtures/basic.epub")]));
+   --  The books the tests leave: a narrated one, and one with a picture.
+   Run ("narration", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/narrated.epub")]));
+   Run ("picture", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/picture.epub")]));
    Run ("help", ".", "./bin/books", Arguments ([Argument ("--help")]));
    Run ("version", ".", "./bin/books", Arguments ([Argument ("--version")]));
    Run ("empty", ".", "./bin/books", Arguments ([Argument ("--headless-gui")]));

@@ -283,6 +283,63 @@ begin
       Assert (not Strip.Scrolls and then Strip.Edges (3) <= V.Width - Strip.Button_W
               and then Place_Of (Strip, 3).Width > 7 * 18, "a long name squeezed to fit");
       V.Tab_Names (3) := To_Unbounded_String ("Three");
+      --  Where a dragged tab goes, as Files': onto a tab, past the last on
+      --  the bar, away below the toolbar or out of the window, nowhere on the
+      --  toolbar; the only tab only out of the window, to join another.
+      declare
+         Bar : constant Tab_Strip := Strip_Of (V);
+         Mid : constant Integer := Books.Rendering.Tab_Bar (V) / 2;
+         Below : constant Integer := Books.Rendering.Top (V) + 5;
+         On_Tools : constant Integer := Books.Rendering.Tab_Bar (V) + 5;
+         function X_Of (I : Positive) return Integer is (Place_Of (Bar, I).Name_X + 2);
+         Nowhere : constant Tab_Drop := (others => <>);
+      begin
+         Assert (Tab_Drop_At (V, 1, X_Of (3), Mid, False) = (Target => 3, Window => False), "onto a tab");
+         Assert (Tab_Drop_At (V, 2, X_Of (2), Mid, False) = Nowhere, "onto itself");
+         Assert (Tab_Drop_At (V, 1, V.Width - 2, Mid, False) = (Target => 3, Window => False), "past the last");
+         Assert (Tab_Drop_At (V, 3, V.Width - 2, Mid, False) = Nowhere, "the last past the last");
+         Assert (Tab_Drop_At (V, 1, 10, Below, False) = (Target => 0, Window => True), "below the toolbar");
+         Assert (Tab_Drop_At (V, 1, 10, On_Tools, False) = Nowhere, "on the toolbar");
+         Assert (Tab_Drop_At (V, 1, -5, Mid, True) = (Target => 0, Window => True), "out of the window");
+         Assert (Tab_Drop_At (V, 4, X_Of (3), Mid, False) = Nowhere, "a tab there is not");
+         Assert (Join_Place (V, X_Of (2), Mid) = 2, "joining before the tab, its left half");
+         Assert (Join_Place (V, Place_Of (Bar, 2).X + Place_Of (Bar, 2).Width - 2, Mid) = 3, "after it, its right");
+         Assert (Join_Place (V, 10, On_Tools) = 4 and then Join_Place (V, V.Width - 2, Mid) = 4, "last past them");
+         Assert (Join_Place (V, 10, Below) = 0 and then Join_Place (V, -1, Mid) = 0, "nowhere on the page or off");
+         V.Input := Context_Menu;
+         Assert (Join_Place (V, X_Of (2), Mid) = 0, "nowhere with a menu open");
+         V.Input := Reading;
+         declare
+            Only : View := V;
+         begin
+            Only.Count := 1;
+            Assert (Tab_Drop_At (Only, 1, 10, Below, False) = Nowhere
+                    and then Tab_Drop_At (Only, 1, -5, Mid, True) = (Target => 0, Window => True), "the only tab");
+            Only.Focus_Mode := True;
+            Assert (Tab_Drop_At (Only, 1, -5, Mid, True) = Nowhere and then Join_Place (Only, 10, Mid) = 0,
+                    "no bar in focus mode");
+         end;
+         --  Marked as Files marks it: where it comes in from another
+         --  window, before a tab or after the last; a tab leaving
+         --  underlined.
+         Draw (S'Access, V, Font, Frame);
+         declare
+            Plain : constant Natural := Frame.Rectangle_Vertex_Count;
+         begin
+            for Mark in 1 .. 4 loop
+               V.Tab_Join := Mark;
+               Draw (S'Access, V, Font, Frame);
+               Assert (Frame.Rectangle_Vertex_Count > Plain, "the place it comes in marked" & Mark'Image);
+            end loop;
+            V.Tab_Join := 0;
+            V.Tab_Drag := 2;
+            V.Tab_Out := True;
+            Draw (S'Access, V, Font, Frame);
+            Assert (Frame.Rectangle_Vertex_Count > Plain, "the tab leaving underlined");
+            V.Tab_Drag := 0;
+            V.Tab_Out := False;
+         end;
+      end;
       --  Drawn: the bar a tab list, each tab named and described by its
       --  path, the shown one selected, its close button and the hovered
       --  tab's, the new-tab button; a tab's tooltip its path.
@@ -331,6 +388,7 @@ begin
          V.Menu_Y := 20;
          Assert (Menu_Items (V) = Tab_Items and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Tab))
                  and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Other_Tabs))
+                 and then Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Tab_To_Window))
                  and then not Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Close_Tabs_Right))
                  and then not Menu_Enabled (V, S'Access, Row_Of (Books.Settings.Reopen_Tab))
                  and then not Menu_Enabled (V, S'Access, 2) and then not Menu_Enabled (V, S'Access, 50),
@@ -344,12 +402,13 @@ begin
          Assert (Count_Of (Guikit.Draw.Role_List, "Tabs") = 1
                  and then Count_Of (Guikit.Draw.Role_Button, "Close other tabs") = 1
                  and then Count_Of (Guikit.Draw.Role_Button, "Close tabs to the right") = 1
+                 and then Count_Of (Guikit.Draw.Role_Button, "Move tab to new window") = 1
                  and then Count_Of (Guikit.Draw.Role_Button, "Reopen closed tab") = 1, "the tab's menu drawn");
          declare
             MX, MY, MW, MH : Natural;
          begin
             Context_Region (V, MX, MY, MW, MH);
-            Assert (MH = 2 * Books.Rendering.Px (V, 4) + 5 * Books.Rendering.Px (V, 28) + 2 * Books.Rendering.Px (V, 9)
+            Assert (MH = 2 * Books.Rendering.Px (V, 4) + 6 * Books.Rendering.Px (V, 28) + 2 * Books.Rendering.Px (V, 9)
                     and then Context_Row_At (V, MX + 5, MY + Books.Rendering.Px (V, 4) + 3) = 1,
                     "its rows" & MH'Image);
          end;

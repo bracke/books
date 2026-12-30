@@ -24,6 +24,9 @@ begin
    --  clip to clip (silence), or refused where there is no sound output.
    Run ("narration", ".", "./bin/books",
         Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/narrated.epub")]));
+   --  A book with a picture, written by the tests: opened in the viewer.
+   Run ("picture", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/picture.epub")]));
    Run ("open at a CFI", ".", "./bin/books",
         Arguments ([Argument ("--headless-gui"),
                     Argument ("tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)")]));

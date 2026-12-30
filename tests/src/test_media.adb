@@ -1297,5 +1297,12 @@ begin
               "no room within ten seconds" & Status'Image);
       Release (Full);
    end;
-   Ada.Directories.Delete_File (File);
+   --  Left for the smoke (as the narrated book is): a book with a picture
+   --  on its first page, which it opens in the viewer.
+   Fixtures.Write (File, Fixtures.Build
+     (Package_XML => Ada.Strings.Fixed.Insert (Fixtures.OPF, Start,
+                                               "<item id='pic' href='image' media-type='image/png'/>"),
+      Picture => PNG,
+      Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>before <img src='image' alt='a map'/>"
+      & " after</p></body></html>"));
 end Test_Media;

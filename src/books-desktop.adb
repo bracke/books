@@ -48,6 +48,8 @@ with Glfw.Windows.Drop.Paths;
 with Glfw.Windows.Full_Screen;
 with Glfw.Windows.Content_Scale;
 with Glfw.Windows.Cursor_Shape;
+with Glfw.Windows.Focusing;
+with Books.Sessions;
 with Guikit.Command_Palette;
 with Guikit.Input;
 with Guikit.Settings_Panel;
@@ -109,6 +111,11 @@ package body Books.Desktop is
       Dirty : Boolean := True;
       --  Whether the pointer is over the window: off it, nothing is hovered.
       Inside : Boolean := True;
+      --  When the pointer last came into it, for a tab let go outside another
+      --  window where the system does not tell where windows are.
+      Entered_At : Ada.Calendar.Time := Ada.Calendar.Time_Of (1901, 1, 1);
+      --  Where it is on the screen with no window system to ask (the smoke).
+      Left, Top : Integer := 0;
       --  Whether the pointer is reflected: the view is drawn mirrored.
       Mirrored : Boolean := False;
       --  The last press, for counting a double or triple click.
@@ -116,6 +123,8 @@ package body Books.Desktop is
       Presses : Positive := 1;
    end record;
    type Handle is access all Window;
+   --  Its name inside Run, where Handle is the event handler's.
+   subtype Window_Handle is Handle;
    overriding procedure Character_Entered (Object : not null access Window; Char : Wide_Wide_Character);
    overriding procedure Key_Changed
      (Object : not null access Window; Key : K.Key; Scancode : K.Scancode; Action : K.Action; Mods : K.Modifiers);
@@ -208,6 +217,9 @@ package body Books.Desktop is
       use type Glfw.Input.Mouse.Enter_Action;
    begin
       Object.Inside := Action = Glfw.Input.Mouse.Entering;
+      if Object.Inside then
+         Object.Entered_At := Ada.Calendar.Clock;
+      end if;
       Object.Dirty := True;
    end Mouse_Entered;
 
@@ -230,12 +242,13 @@ package body Books.Desktop is
    end Refresh;
 
    type Tab is access Reader.Session;
+   type Tab_Array is array (0 .. 32) of Tab;
    procedure Free is new Ada.Unchecked_Deallocation (Reader.Session, Tab);
    procedure Free_Window is new Ada.Unchecked_Deallocation (Window, Handle);
 
    function Run (First_Path : Positive; Headless, Smoke : Boolean) return Books.Errors.Code is
       use type Glfw.Size, GPU.Vulkan_Status;
-      Tabs : array (0 .. 32) of Tab := [others => null];
+      Tabs : Tab_Array := [others => null];
       V : View;
       Font : Textrender.Renderer;
       Batch : GPU.Submission_Batch;
@@ -287,12 +300,67 @@ package body Books.Desktop is
       function Active return Tab is (Tabs (V.Current));
       --  Tabs closed, the last at the end, to open again where they were.
       type Closed_Tab is record
-         Path : Unbounded_String;
+         Kept : Sessions.Kept_Tab;
          Index : Positive := 1;
       end record;
       package Closed_Tabs is new Ada.Containers.Vectors (Positive, Closed_Tab);
       Closed : Closed_Tabs.Vector;
-      Most_Closed : constant := 16;
+      --  As many as Files keeps a window (Max_Closed_Tabs).
+      Most_Closed : constant := Sessions.Max_Closed;
+      --  A tab as it opens again, as Files keeps one: its book, where Back
+      --  and Forward go, what is selected.
+      function Kept_Of (T : Tab) return Sessions.Kept_Tab is
+         Result : Sessions.Kept_Tab := Sessions.Plain (To_String (T.Path));
+      begin
+         if T.Loading or else T.Status /= OK then
+            return Result;
+         end if;
+         for Each of T.Past loop
+            Result.Back.Append (Sessions.Place'(Chapter => Positive (Each.Spine), Offset => Each.Offset));
+         end loop;
+         for Each of T.Future loop
+            Result.Forward.Append (Sessions.Place'(Chapter => Positive (Each.Spine), Offset => Each.Offset));
+         end loop;
+         if T.Selection_End > T.Selection_Start then
+            Result.Chapter := Positive (Reader.Here (T.all).Spine);
+            Result.First := T.Selection_Start;
+            Result.Limit := T.Selection_End;
+         end if;
+         return Result;
+      end Kept_Of;
+      --  Tabs opened again, waiting to be loaded to take back what they had:
+      --  each by the request it was loaded for.
+      type Coming_Back is record
+         Request : Types.Generation;
+         Kept : Sessions.Kept_Tab;
+      end record;
+      package Coming_Back_Vectors is new Ada.Containers.Vectors (Positive, Coming_Back);
+      Returning : Coming_Back_Vectors.Vector;
+      --  A tab loaded given back its history, places in its book only, and
+      --  its selection where it is in the chapter shown.
+      procedure Bring_Back (T : Tab; Kept : Sessions.Kept_Tab) is
+         function In_Book (Chapter : Positive) return Boolean is
+           (for some Item of T.Pub.Spine => Positive (Item.ID) = Chapter);
+      begin
+         T.Past.Clear;
+         T.Future.Clear;
+         for Each of Kept.Back loop
+            if In_Book (Each.Chapter) then
+               T.Past.Append (Reader.Location'(Spine => Types.Occurrence_ID (Each.Chapter), Offset => Each.Offset));
+            end if;
+         end loop;
+         for Each of Kept.Forward loop
+            if In_Book (Each.Chapter) then
+               T.Future.Append (Reader.Location'(Spine => Types.Occurrence_ID (Each.Chapter), Offset => Each.Offset));
+            end if;
+         end loop;
+         if Kept.Chapter > 0 and then Positive (Reader.Here (T.all).Spine) = Kept.Chapter
+           and then Kept.Limit <= Length (T.Doc.Visible)
+         then
+            T.Selection_Start := Kept.First;
+            T.Selection_End := Kept.Limit;
+         end if;
+      end Bring_Back;
       use type Types.Generation;
       use type Reader.Command, Reader.Operation;
       Serial, Running : Types.Generation := 1;
@@ -305,6 +373,71 @@ package body Books.Desktop is
       Saving : Tab;
       Saving_Revision : Types.Generation := 1;
       Frozen : Storage.Pending_Save;
+      --  Several windows, as Files has. The variables of Run hold the state
+      --  of the window served (Served); each other's waits in its slot
+      --  (Serve). Its number for the screen reader, whether it is to close,
+      --  and whether Ctrl+Q is closing them all.
+      use type Guikit.Accessibility.Window_Id;
+      Served : Positive := 1;
+      Window_Number : Guikit.Accessibility.Window_Id := 1;
+      Next_Number : Guikit.Accessibility.Window_Id := 2;
+      Doomed : Boolean := False;
+      Quitting : Boolean := False;
+      --  The window whose tab the loader works for.
+      Work_Window : Guikit.Accessibility.Window_Id := 1;
+      --  When the window served last had the focus: a window closing hands
+      --  its closed tabs to the one used last, and of windows over each other
+      --  a tab let go goes to that one.
+      Focused_At : Ada.Calendar.Time := Ada.Calendar.Clock;
+      --  Where a dragged tab was let go to leave its bar (Files'
+      --  Tab_Let_Go): in its window's own coordinates, unmirrored, whether
+      --  out of that window, and when; that window and tab.
+      type Tab_Let_Go is record
+         Pending, Outside : Boolean := False;
+         Window : Guikit.Accessibility.Window_Id := 1;
+         Tab : Positive := 1;
+         X, Y : Float := 0.0;
+         At_Time : Ada.Calendar.Time := Ada.Calendar.Clock;
+      end record;
+      Tab_Off : Tab_Let_Go;
+      --  A dragged tab held over a scroll button: when the bar next scrolls,
+      --  350 ms after it came there and then each 200 ms, as in Files.
+      Drag_Scroll_Holding : Boolean := False;
+      Drag_Scroll_At : Ada.Calendar.Time := Ada.Calendar.Clock;
+      --  The settings as last written or read, and as last seen: a change is
+      --  written at once, one held (a key repeating, the wheel, the window
+      --  resized, the reading speed learned) once it has rested 500 ms, as
+      --  Files writes its own (Window_Policy.Held_Save_Due).
+      Prefs_Written, Prefs_Seen : Unbounded_String;
+      Prefs_Changed_At : Ada.Calendar.Time := Ada.Calendar.Clock;
+      Prefs_Held, Held_Input : Boolean := False;
+      Seen_Width, Seen_Height, Seen_Speed : Integer := 0;
+      --  The shared settings the window served last put in force.
+      type In_Force is record
+         Locale : Localization.Language := Localization.Automatic;
+         Look : Settings.Appearance := Settings.System_Look;
+         Mode : Natural := 0;
+         Margin : Natural := 36;
+         Column : Positive := 820;
+      end record;
+      Applied : In_Force;
+      --  Serve window Window: its state in the variables, the one served
+      --  before kept in its slot. Settings and statistics stay as they are.
+      procedure Serve (Window : Positive);
+      function Window_Count return Positive;
+      --  The window numbered Number; 0 where it closed.
+      function Window_Of (Number : Guikit.Accessibility.Window_Id) return Natural;
+      --  The window Window's own.
+      function Handle_Of (Window : Positive) return Window_Handle;
+      --  The shown tab in a window of its own, as Files' Move Tab to New Window.
+      procedure Tab_To_Window;
+      --  The shown tab moved into the Into-th window, at Place among its
+      --  tabs; a window left with none goes.
+      procedure Move_Into (Into : Positive; Place : Positive);
+      --  The windows and their tabs kept for the next start (Sessions).
+      procedure Keep_Session;
+      --  The window served closed on the screen, its tabs gone.
+      procedure Close_Native;
       task Writer with Storage_Size => 16 * 1024 * 1024 is
          entry Start;
          entry Collect (Result : out Storage.Outcome);
@@ -502,8 +635,13 @@ package body Books.Desktop is
             end if;
             declare
                Finished : Tab := Work;
+               Back : constant Positive := Served;
+               Owner : constant Natural := Window_Of (Work_Window);
             begin
                Work := null;
+               if Owner > 0 then
+                  Serve (Owner);
+               end if;
                for I in 1 .. V.Count loop
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
@@ -574,6 +712,15 @@ package body Books.Desktop is
                         end if;
                         Settings.Remember (V.Preferences, To_String (Finished.Path));
                      end if;
+                     --  A tab opened again takes back what it had.
+                     for Index in reverse 1 .. Returning.Last_Index loop
+                        if Returning (Index).Request = Finished.Request then
+                           if Finished.Status = OK then
+                              Bring_Back (Finished, Returning (Index).Kept);
+                           end if;
+                           Returning.Delete (Index);
+                        end if;
+                     end loop;
                      --  The CFI it was opened at, over where it was left.
                      if Finished.Status = OK and then Length (Finished.Open_At) > 0 then
                         Reader.Go_To_CFI (Finished.all, Font, To_String (Finished.Open_At));
@@ -587,6 +734,7 @@ package body Books.Desktop is
                   end if;
                end loop;
                Free (Finished);
+               Serve (Back);
             end;
          end if;
          for I in 1 .. V.Count loop
@@ -604,12 +752,14 @@ package body Books.Desktop is
                Work.Options.Area := Area_Width (V);
                Running := Tabs (I).Request;
                Work.Request := Running;
+               Work_Window := Window_Number;
                Loader.Start (Work);
                exit;
             elsif Tabs (I).Pending /= Reader.Idle then
                Work := new Reader.Session;
                Running := Tabs (I).Request;
                Reader.Start_Work (Tabs (I).all, Work.all);
+               Work_Window := Window_Number;
                Loader.Start (Work);
                exit;
             end if;
@@ -957,6 +1107,130 @@ package body Books.Desktop is
 
       --  A book's path, or its path and an EPUB CFI to open it at
       --  ("book.epub#epubcfi(/6/4!/4/2/1:3)"), unless a file has that name.
+      procedure Add (Given : String; Allow_Duplicate : Boolean := False);
+      --  A tab opened as Kept: its book, and once loaded what it had.
+      procedure Open_As (Kept : Sessions.Kept_Tab) is
+         Before : constant Natural := V.Count;
+      begin
+         Add (To_String (Kept.Path), Allow_Duplicate => True);
+         if V.Count = Before + 1
+           and then (not Kept.Back.Is_Empty or else not Kept.Forward.Is_Empty or else Kept.Chapter > 0)
+         then
+            Returning.Append (Coming_Back'(Request => Active.Request, Kept => Kept));
+         end if;
+      end Open_As;
+
+      --  Whether Path names a file there.
+      function There (Path : String) return Boolean is
+      begin
+         return Ada.Directories.Exists (Path)
+           and then Ada.Directories."=" (Ada.Directories.Kind (Path), Ada.Directories.Ordinary_File);
+      exception
+         when others =>
+            return False;
+      end There;
+
+      --  The window served's tabs told the language in force.
+      procedure Retell_Tabs is
+      begin
+         --  The language chooses among a book's renditions too.
+         for I in 1 .. V.Count loop
+            if Tabs (I) /= null then
+               Tabs (I).Locked_Text := To_Unbounded_String (Localization.Text ("notice.drm_chapter"));
+            end if;
+            if Tabs (I) /= null and then not Tabs (I).Loading then
+               Reader.Set_Language (Tabs (I).all, Font, Localization.Locale_Code);
+            end if;
+         end loop;
+      end Retell_Tabs;
+
+      procedure Change_Language (To : Language) is
+      begin
+         V.Preferences.Locale := To;
+         Select_Language (To);
+         Retell_Tabs;
+         Applied.Locale := To;
+      end Change_Language;
+
+      --  The settings shared by every window put in force in the one served
+      --  where they changed since it last did, as each of Files' windows
+      --  adopts another's settings (Adopt_Shared_Settings): changed in
+      --  another window, or taken in from another Books.
+      procedure Follow_Settings is
+         P : Settings.Config renames V.Preferences;
+      begin
+         if P.Locale /= Applied.Locale then
+            Select_Language (P.Locale);
+            Retell_Tabs;
+         end if;
+         if Settings."/=" (P.Look, Applied.Look) then
+            V.Theme := Looks.Apply (P.Look);
+         end if;
+         if P.Mode /= Applied.Mode then
+            V.Display := Display_Mode'Val (P.Mode);
+         end if;
+         if P.Margin /= Applied.Margin then
+            V.Margin := P.Margin;
+         end if;
+         if P.Column /= Applied.Column then
+            V.Column := P.Column;
+         end if;
+         if Win /= null and then Applied /= (P.Locale, P.Look, P.Mode, P.Margin, P.Column) then
+            Win.Dirty := True;
+         end if;
+         Applied := (P.Locale, P.Look, P.Mode, P.Margin, P.Column);
+      end Follow_Settings;
+
+      --  The settings as they are noted as those written and last seen.
+      procedure Written_Now is
+      begin
+         Prefs_Written := To_Unbounded_String (Settings.Encode (V.Preferences));
+         Prefs_Seen := Prefs_Written;
+         Seen_Width := V.Preferences.Width;
+         Seen_Height := V.Preferences.Height;
+         Seen_Speed := V.Preferences.Reading_Speed;
+      end Written_Now;
+
+      --  The settings written, as Files writes its own after each change:
+      --  what another Books saved meanwhile is taken in and put in force here.
+      function Write_Preferences return Boolean is
+         Saved : constant Boolean := Settings.Save (Store, V.Preferences);
+      begin
+         --  In force here at once, in the other windows as each is served.
+         Follow_Settings;
+         Written_Now;
+         return Saved;
+      end Write_Preferences;
+
+      --  Settings changed since they were written: written now, or once a
+      --  held change has rested.
+      procedure Tend_Preferences is
+         Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+      begin
+         if Persistent then
+            declare
+               Text_Now : constant String := Settings.Encode (V.Preferences);
+            begin
+               if Text_Now /= To_String (Prefs_Seen) then
+                  Prefs_Held := Held_Input or else V.Preferences.Width /= Seen_Width
+                    or else V.Preferences.Height /= Seen_Height or else V.Preferences.Reading_Speed /= Seen_Speed;
+                  Prefs_Seen := To_Unbounded_String (Text_Now);
+                  Prefs_Changed_At := Now;
+                  Seen_Width := V.Preferences.Width;
+                  Seen_Height := V.Preferences.Height;
+                  Seen_Speed := V.Preferences.Reading_Speed;
+               end if;
+               if Text_Now /= To_String (Prefs_Written)
+                 and then (not Prefs_Held or else Now - Prefs_Changed_At >= 0.5)
+                 and then not Write_Preferences
+               then
+                  V.Save_Failed := True;
+               end if;
+            end;
+         end if;
+         Held_Input := False;
+      end Tend_Preferences;
+
       procedure Add (Given : String; Allow_Duplicate : Boolean := False) is
          --  A name the host cannot have (one with a colon, on Windows) names
          --  no file.
@@ -1020,7 +1294,7 @@ package body Books.Desktop is
             if not Headless and then not Smoke and then not Active.Loading and then Active.Status = OK then
                Statistics.Close (Read_Tracker, V.Stats, Storage.Key (Active.Pub.ID), Ada.Calendar.Clock);
             end if;
-            Closed.Append (Closed_Tab'(Path => Active.Path, Index => V.Current));
+            Closed.Append (Closed_Tab'(Kept => Kept_Of (Active), Index => V.Current));
             if Natural (Closed.Length) > Most_Closed then
                Closed.Delete_First;
             end if;
@@ -1084,22 +1358,61 @@ package body Books.Desktop is
          Drag_Tab := 0;
       end Close_Tabs;
 
-      --  The tab closed last opened again, at the place it had.
+      --  The tab closed last opened again, at the place it had; one whose
+      --  book is gone is passed over for the one closed before it, as Files
+      --  passes over a folder gone.
       procedure Reopen is
+         Before : constant Natural := V.Count;
       begin
-         if not Closed.Is_Empty then
+         while not Closed.Is_Empty and then V.Count = Before loop
             declare
                Last : constant Closed_Tab := Closed.Last_Element;
-               Before : constant Natural := V.Count;
             begin
                Closed.Delete_Last;
-               Add (To_String (Last.Path), Allow_Duplicate => True);
-               if V.Count = Before + 1 and then Last.Index < V.Count then
-                  Move_Tab (V.Count, Last.Index);
+               if There (To_String (Last.Kept.Path)) then
+                  Open_As (Last.Kept);
+                  if V.Count = Before + 1 and then Last.Index < V.Count then
+                     Move_Tab (V.Count, Last.Index);
+                  end if;
                end if;
             end;
-         end if;
+         end loop;
       end Reopen;
+
+      --  Ctrl+Q, as in Files: every window closes, each asked first where it
+      --  has changes it could not save.
+      procedure Quit_All is
+         Back : constant Positive := Served;
+      begin
+         Quitting := True;
+         for Window in 1 .. Window_Count loop
+            Serve (Window);
+            Flush;
+            if (for some I in 1 .. V.Count => Tabs (I).Dirty) then
+               V.Input := Unsaved_Quit;
+               V.Buffer := Null_Unbounded_String;
+               Win.Dirty := True;
+               Serve (Back);
+               return;
+            end if;
+         end loop;
+         Serve (Back);
+         Quit := True;
+      end Quit_All;
+
+      --  The window served closes once its tabs have: the last one quits
+      --  Books; while Ctrl+Q closes them all, the others are asked next.
+      procedure Leave_Window is
+      begin
+         if Quitting then
+            Doomed := Window_Count > 1;
+            Quit_All;
+         elsif Window_Count > 1 then
+            Doomed := True;
+         else
+            Quit := True;
+         end if;
+      end Leave_Window;
 
       procedure Request_Close (All_Tabs : Boolean) is
       begin
@@ -1111,7 +1424,8 @@ package body Books.Desktop is
             V.Buffer := Null_Unbounded_String;
             Win.Dirty := True;
          elsif All_Tabs then
-            Quit := True;
+            V.Input := Reading;
+            Leave_Window;
          else
             V.Input := Reading;
             Close;
@@ -1121,7 +1435,14 @@ package body Books.Desktop is
       procedure Cleanup is
       begin
          Stop_Aloud;
-         Flush;
+         for Window in 1 .. Window_Count loop
+            Serve (Window);
+            Flush;
+         end loop;
+         --  The last windows going: they are the session kept.
+         if Persistent and then not Headless and then not Smoke then
+            Keep_Session;
+         end if;
          if not Headless and then not Smoke then
             Statistics.Stop (Read_Tracker, V.Stats, Ada.Calendar.Clock);
          end if;
@@ -1131,8 +1452,11 @@ package body Books.Desktop is
          if Stats_Writable and then not Statistics.Save (Store, V.Stats) then
             V.Save_Failed := True;
          end if;
-         while V.Count > 0 loop
-            Close;
+         for Window in 1 .. Window_Count loop
+            Serve (Window);
+            while V.Count > 0 loop
+               Close;
+            end loop;
          end loop;
          if Work /= null then
             Pump (Wait => True);
@@ -1151,16 +1475,11 @@ package body Books.Desktop is
             end;
          end if;
          if Started then
-            AT_Session.Forget (1);
+            for Window in reverse 1 .. Window_Count loop
+               Serve (Window);
+               Close_Native;
+            end loop;
             AT_Session.Stop;
-            GPU.Shutdown (Device);
-            if Win /= null then
-               if W.Initialized (Native) then
-                  Paths.Forget (Native);
-                  W.Destroy (Native);
-               end if;
-               Free_Window (Win);
-            end if;
             Glfw.Shutdown;
             Started := False;
          end if;
@@ -1274,7 +1593,9 @@ package body Books.Desktop is
                                else Tabs (I).Pub.Title);
             V.Tab_Paths (I) := Tabs (I).Path;
          end loop;
-         V.Reopenable := not Closed.Is_Empty;
+         --  Whether a closed tab's book is there is looked at as the tab menu
+         --  opens (Open_Tab_Menu), as Files looks.
+         V.Reopenable := not Closed.Is_Empty and then (V.Input /= Context_Menu or else V.Reopenable);
          --  A tab shown anew is brought into the bar's view.
          if V.Current > 0 and then V.Current /= V.Tab_Seen then
             V.First_Tab := First_Showing (Strip_Of (V), V.Current);
@@ -1313,7 +1634,8 @@ package body Books.Desktop is
          procedure Invoke (Item : Settings.Action) is
             Keys : constant array (Settings.Menu_Item) of K.Key :=
               [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
-               Settings.Next_Tab => K.Tab, Settings.Close_Other_Tabs | Settings.Close_Tabs_Right => K.Unknown,
+               Settings.Next_Tab => K.Tab,
+               Settings.Close_Other_Tabs | Settings.Close_Tabs_Right | Settings.Tab_To_Window => K.Unknown,
                Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E,
                Settings.Copy_Text | Settings.Copy_Formatted => K.C, Settings.Select_All => K.A, Settings.Find => K.F,
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
@@ -1329,7 +1651,10 @@ package body Books.Desktop is
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
          begin
-            if Item in Settings.Close_Other_Tabs | Settings.Close_Tabs_Right then
+            if Item = Settings.Tab_To_Window then
+               V.Input := Reading;
+               Tab_To_Window;
+            elsif Item in Settings.Close_Other_Tabs | Settings.Close_Tabs_Right then
                V.Input := Reading;
                if V.Current > 0 then
                   Close_Tabs (V.Current, Right_Only => Item = Settings.Close_Tabs_Right);
@@ -1530,6 +1855,7 @@ package body Books.Desktop is
             V.Menu_Row := 0;
             V.Menu_Tab := Index;
             V.Input := Context_Menu;
+            V.Reopenable := (for some Gone of Closed => There (To_String (Gone.Kept.Path)));
          end Open_Tab_Menu;
          --  Row Row of the menu open run: a tab's on that tab, shown first.
          procedure Run_Menu (Row : Positive) is
@@ -1586,20 +1912,6 @@ package body Books.Desktop is
             end loop;
             V.Selected := 1;
          end Select_Shown_Note;
-         procedure Change_Language (To : Language) is
-         begin
-            V.Preferences.Locale := To;
-            Select_Language (To);
-            --  The language chooses among a book's renditions too.
-            for I in 1 .. V.Count loop
-               if Tabs (I) /= null then
-                  Tabs (I).Locked_Text := To_Unbounded_String (Localization.Text ("notice.drm_chapter"));
-               end if;
-               if Tabs (I) /= null and then not Tabs (I).Loading then
-                  Reader.Set_Language (Tabs (I).all, Font, Localization.Locale_Code);
-               end if;
-            end loop;
-         end Change_Language;
          --  A field of the settings panel changed to Value: its setting is
          --  given it (Rendering.Setting_Fields names them), and the page is
          --  laid out again from the preferences where they shape it.
@@ -1959,7 +2271,12 @@ package body Books.Desktop is
                   Request_Close (V.Input = Unsaved_Quit);
                elsif Key = K.D and then E.Primary then
                   if V.Input = Unsaved_Quit then
-                     Quit := True;
+                     --  The changes given up, the window closes.
+                     for I in 1 .. V.Count loop
+                        Tabs (I).Dirty := False;
+                     end loop;
+                     V.Input := Reading;
+                     Leave_Window;
                   else
                      Active.Dirty := False;
                      Close;
@@ -2187,7 +2504,7 @@ package body Books.Desktop is
                W.Full_Screen.Enter (Native, Win.Saved);
             end if;
          elsif E.Primary and then Key = K.Q then
-            Request_Close (True);
+            Quit_All;
          elsif E.Primary and then Key = K.O then
             Prompt (Opening);
             Chooser.Browse (V.Picker, (if Smoke or else Headless then To_String (Scratch) else "."));
@@ -2270,17 +2587,36 @@ package body Books.Desktop is
                      Address : Unbounded_String;
                   begin
                      if E.Dragging and then Tab_Hit_At (V, Integer (AX), Integer (AY)).Part = Tab_Name then
-                        --  A tab dragged along the bar: marked where it would
-                        --  go, moved there when let go.
-                        V.Tab_Drag := Tab_Hit_At (V, Integer (AX), Integer (AY)).Tab;
-                        V.Tab_Drop := Tab_Hit_At (V, Integer (BX), Tab_Bar (V) / 2).Tab;
-                        if E.Last_Drag then
-                           if V.Tab_Drop in 1 .. V.Count and then V.Tab_Drop /= V.Tab_Drag then
-                              Move_Tab (V.Tab_Drag, V.Tab_Drop);
+                        --  A tab dragged, as in Files (Tab_Drop_At): along the
+                        --  bar it is marked where it would go and moved there
+                        --  when let go; well off the bar it leaves, into the
+                        --  window it is let go over at the tab bar or toolbar,
+                        --  else into one of its own (Detach).
+                        declare
+                           From : constant Positive := Tab_Hit_At (V, Integer (AX), Integer (AY)).Tab;
+                           Off : constant Boolean :=
+                             E.X < 0.0 or else E.Y < 0.0 or else E.X >= Float (X) or else E.Y >= Float (Y);
+                           Drop : constant Tab_Drop :=
+                             Tab_Drop_At (V, From, Integer (Float'Floor (BX)), Integer (Float'Floor (BY)), Off);
+                        begin
+                           V.Tab_Drag := From;
+                           V.Tab_Drop := Drop.Target;
+                           --  The only tab has a window of its own already.
+                           V.Tab_Out := Drop.Window and then V.Count > 1;
+                           if E.Last_Drag then
+                              if Drop.Target /= 0 then
+                                 Move_Tab (From, Drop.Target);
+                              elsif Drop.Window then
+                                 Tab_Off :=
+                                   (Pending => True, Outside => Off, Window => Window_Number, Tab => From,
+                                    X => (if Win.Mirrored and then not E.Framebuffer then Float (X) - E.X else E.X),
+                                    Y => E.Y, At_Time => Ada.Calendar.Clock);
+                              end if;
+                              V.Tab_Drag := 0;
+                              V.Tab_Drop := 0;
+                              V.Tab_Out := False;
                            end if;
-                           V.Tab_Drag := 0;
-                           V.Tab_Drop := 0;
-                        end if;
+                        end;
                         return;
                      elsif E.Dragging then
                         if S = null or else S.Loading or else S.Status /= OK then
@@ -2599,23 +2935,7 @@ package body Books.Desktop is
                   V.Preferences.Base_Size := S.Options.Base_Size;
                   V.Preferences.Publisher := S.Options.Publisher;
                   if Persistent then
-                     declare
-                        Before : constant Settings.Config := V.Preferences;
-                     begin
-                        V.Save_Failed := not Settings.Save (Store, V.Preferences);
-                        --  What another Books saved meanwhile, taken in, in force here, as Files does.
-                        if V.Preferences.Locale /= Before.Locale then
-                           Change_Language (V.Preferences.Locale);
-                        end if;
-                        if Settings."/=" (V.Preferences.Look, Before.Look) then
-                           V.Theme := Looks.Apply (V.Preferences.Look);
-                        end if;
-                        if V.Preferences.Mode /= Before.Mode then
-                           V.Display := Display_Mode'Val (V.Preferences.Mode);
-                        end if;
-                        V.Margin := (if V.Preferences.Margin /= Before.Margin then V.Preferences.Margin else V.Margin);
-                        V.Column := (if V.Preferences.Column /= Before.Column then V.Preferences.Column else V.Column);
-                     end;
+                     V.Save_Failed := not Write_Preferences;
                   end if;
                when K.Right | K.Page_Down => Do_Action (Reader.Next_Chapter);
                when K.Left | K.Page_Up => Do_Action (Reader.Previous_Chapter);
@@ -2685,6 +3005,624 @@ package body Books.Desktop is
       Tip_Over : Boolean := False;
       Tip_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
       Rest_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
+
+      --  What a window holds of its own; the rest (the loader, saving,
+      --  speech, the settings and statistics) all windows share.
+      type Window_State is record
+         Tabs : Tab_Array := [others => null];
+         V : View;
+         Batch : GPU.Submission_Batch;
+         Device : GPU.Vulkan_Renderer;
+         Result : GPU.Vulkan_Status := GPU.Vulkan_Not_Initialized;
+         Win : Window_Handle;
+         Was_Focused : Boolean := True;
+         Drag_Start : Reader.Drag_Origin;
+         Drag_Tab : Natural := 0;
+         Edge_Armed, Results_Announced : Boolean := False;
+         Pace_Tab, Pace_Chapter, Pace_Page, Pace_Words : Natural := 0;
+         Pace_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
+         Turns : Rendering.Turn_Watch := (Start => Ada.Calendar.Clock, others => <>);
+         Swallow : Natural := 0;
+         Edge_Due : Ada.Calendar.Time := Ada.Calendar.Clock;
+         Closed : Closed_Tabs.Vector;
+         Pointer_Over_Link : Boolean := False;
+         Tip_Tool : Tool := Tool'First;
+         Tip_Over : Boolean := False;
+         Tip_Since, Rest_Since : Ada.Calendar.Time := Ada.Calendar.Clock;
+         Number : Guikit.Accessibility.Window_Id := 1;
+         Doomed : Boolean := False;
+         Focused_At : Ada.Calendar.Time := Ada.Calendar.Clock;
+         Applied : In_Force;
+      end record;
+      type State_Access is access Window_State;
+      procedure Free_State is new Ada.Unchecked_Deallocation (Window_State, State_Access);
+      package Window_Vectors is new Ada.Containers.Vectors (Positive, State_Access);
+      --  One slot a window; the served one's is out of date while it is served.
+      Slots : Window_Vectors.Vector := Window_Vectors.To_Vector (null, 1);
+
+      procedure Keep (Into : in out State_Access) is
+      begin
+         if Into = null then
+            Into := new Window_State;
+         end if;
+         Into.all := (Tabs => Tabs, V => V, Batch => Batch, Device => Device, Result => Result, Win => Win,
+                      Was_Focused => Was_Focused, Drag_Start => Drag_Start, Drag_Tab => Drag_Tab,
+                      Edge_Armed => Edge_Armed, Results_Announced => Results_Announced, Pace_Tab => Pace_Tab,
+                      Pace_Chapter => Pace_Chapter, Pace_Page => Pace_Page, Pace_Words => Pace_Words,
+                      Pace_Since => Pace_Since, Turns => Turns, Swallow => Swallow, Edge_Due => Edge_Due,
+                      Closed => Closed, Pointer_Over_Link => Pointer_Over_Link, Tip_Tool => Tip_Tool,
+                      Tip_Over => Tip_Over, Tip_Since => Tip_Since, Rest_Since => Rest_Since,
+                      Number => Window_Number, Doomed => Doomed, Focused_At => Focused_At, Applied => Applied);
+      end Keep;
+
+      procedure Take (From : Window_State) is
+         Preferences : constant Settings.Config := V.Preferences;
+         Stats : constant Statistics.Log := V.Stats;
+      begin
+         Tabs := From.Tabs;
+         V := From.V;
+         V.Preferences := Preferences;
+         V.Stats := Stats;
+         Batch := From.Batch;
+         Device := From.Device;
+         Result := From.Result;
+         Win := From.Win;
+         Was_Focused := From.Was_Focused;
+         Drag_Start := From.Drag_Start;
+         Drag_Tab := From.Drag_Tab;
+         Edge_Armed := From.Edge_Armed;
+         Results_Announced := From.Results_Announced;
+         Pace_Tab := From.Pace_Tab;
+         Pace_Chapter := From.Pace_Chapter;
+         Pace_Page := From.Pace_Page;
+         Pace_Words := From.Pace_Words;
+         Pace_Since := From.Pace_Since;
+         Turns := From.Turns;
+         Swallow := From.Swallow;
+         Edge_Due := From.Edge_Due;
+         Closed := From.Closed;
+         Pointer_Over_Link := From.Pointer_Over_Link;
+         Tip_Tool := From.Tip_Tool;
+         Tip_Over := From.Tip_Over;
+         Tip_Since := From.Tip_Since;
+         Rest_Since := From.Rest_Since;
+         Window_Number := From.Number;
+         Doomed := From.Doomed;
+         Focused_At := From.Focused_At;
+         Applied := From.Applied;
+      end Take;
+
+      procedure Serve (Window : Positive) is
+      begin
+         if Window /= Served and then Window <= Slots.Last_Index then
+            Keep (Slots (Served));
+            Take (Slots (Window).all);
+            Served := Window;
+            Follow_Settings;
+         end if;
+      end Serve;
+
+      function Window_Count return Positive is (Slots.Last_Index);
+
+      function Window_Of (Number : Guikit.Accessibility.Window_Id) return Natural is
+      begin
+         for Window in 1 .. Slots.Last_Index loop
+            if (if Window = Served then Window_Number else Slots (Window).Number) = Number then
+               return Window;
+            end if;
+         end loop;
+         return 0;
+      end Window_Of;
+
+      function Handle_Of (Window : Positive) return Window_Handle is
+        (if Window = Served then Win else Slots (Window).Win);
+
+      --  The window served opened on the screen, with its callbacks.
+      procedure Open_Native is
+      begin
+         GPU.Configure_Window_Hints (Resizable => True, Visible => True);
+         W.Init (Native, Glfw.Size (V.Width), Glfw.Size (V.Height), Text ("title"));
+         W.Show (Native);
+         Paths.Watch (Native, Win.Drops'Access, Tabs'Last + 1);
+         AT_Session.Attach_Window (Window_Number, W.Native.Handle (Native));
+         W.Enable_Callback (Native, W.Callbacks.Key);
+         W.Enable_Callback (Native, W.Callbacks.Char);
+         W.Enable_Callback (Native, W.Callbacks.Mouse_Position);
+         W.Enable_Callback (Native, W.Callbacks.Mouse_Button);
+         W.Enable_Callback (Native, W.Callbacks.Mouse_Scroll);
+         W.Enable_Callback (Native, W.Callbacks.Mouse_Enter);
+         W.Enable_Callback (Native, W.Callbacks.Refresh);
+      end Open_Native;
+
+      procedure Close_Native is
+      begin
+         AT_Session.Forget (Window_Number);
+         GPU.Shutdown (Device);
+         if Win /= null then
+            if Started and then W.Initialized (Native) then
+               Paths.Forget (Native);
+               W.Destroy (Native);
+            end if;
+            Free_Window (Win);
+         end if;
+      end Close_Native;
+
+      --  The window served gone, its tabs closed, another served instead.
+      procedure Remove_Window is
+         Gone : State_Access := Slots (Served);
+      begin
+         while Work /= null and then Work_Window = Window_Number loop
+            Pump (Wait => True);
+         end loop;
+         --  Closed from the last, so the first opens again first.
+         V.Current := V.Count;
+         while V.Count > 0 loop
+            Close;
+         end loop;
+         --  Its tabs, and those closed in it, can be opened again in the
+         --  window used last, after its own (Files' Hand_Over_Tabs).
+         declare
+            Heir : Natural := 0;
+         begin
+            for Window in 1 .. Window_Count loop
+               if Window /= Served
+                 and then (Heir = 0 or else Slots (Window).Focused_At > Slots (Heir).Focused_At)
+               then
+                  Heir := Window;
+               end if;
+            end loop;
+            if Heir /= 0 then
+               for Gone of Closed loop
+                  if Natural (Slots (Heir).Closed.Length) >= Most_Closed then
+                     Slots (Heir).Closed.Delete_First;
+                  end if;
+                  Slots (Heir).Closed.Append (Closed_Tab'(Kept => Gone.Kept, Index => Positive'Last));
+               end loop;
+            end if;
+         end;
+         Close_Native;
+         Free_State (Gone);
+         Slots.Delete (Served);
+         Served := Integer'Min (Served, Slots.Last_Index);
+         Take (Slots (Served).all);
+      end Remove_Window;
+
+      --  A new window's state, with the look and settings of the one served,
+      --  and its number.
+      function New_Window_State return State_Access is
+         Fresh : constant State_Access := new Window_State;
+      begin
+         Fresh.V.Width := V.Preferences.Width;
+         Fresh.V.Height := V.Preferences.Height;
+         Fresh.V.Scale := V.Scale;
+         Fresh.V.Theme := V.Theme;
+         Fresh.V.Display := V.Display;
+         Fresh.V.Margin := V.Margin;
+         Fresh.V.Column := V.Column;
+         Fresh.V.Mirrored := V.Mirrored;
+         Fresh.V.Preferences := V.Preferences;
+         Fresh.V.Stats := V.Stats;
+         Fresh.Win := new Window;
+         Fresh.Number := Next_Number;
+         Fresh.Focused_At := Ada.Calendar.Clock;
+         Fresh.Applied := Applied;
+         Next_Number := Next_Number + 1;
+         return Fresh;
+      end New_Window_State;
+
+      procedure Tab_To_Window is
+         Moving : constant Tab := Active;
+         Back : constant Positive := Served;
+         Fresh : State_Access := New_Window_State;
+      begin
+         if V.Count < 2 or else Moving = null then
+            Free_State (Fresh);
+            return;
+         end if;
+         while Work /= null loop
+            Pump (Wait => True);
+         end loop;
+         if Aloud_Tab = Moving then
+            Stop_Aloud;
+         end if;
+         --  Out of this window, the tabs after it moving up.
+         for I in V.Current .. V.Count - 1 loop
+            Tabs (I) := Tabs (I + 1);
+         end loop;
+         Tabs (V.Count) := null;
+         V.Count := V.Count - 1;
+         V.Current := Integer'Min (V.Current, V.Count);
+         Drag_Tab := 0;
+         V.Input := Reading;
+         Win.Dirty := True;
+         --  Into a new one, as large as this one is, as Files sizes it, the
+         --  same look, given the focus.
+         Fresh.Tabs (1) := Moving;
+         Fresh.V.Count := 1;
+         Fresh.V.Current := 1;
+         if Started and then not Headless and then Win /= null then
+            declare
+               Wide, High : Glfw.Size := 0;
+            begin
+               Win.Get_Size (Wide, High);
+               if Wide > 0 and then High > 0 then
+                  Fresh.V.Width := Positive (Wide);
+                  Fresh.V.Height := Positive (High);
+               end if;
+            end;
+         end if;
+         Slots.Append (Fresh);
+         Serve (Slots.Last_Index);
+         if Started then
+            Open_Native;
+            Glfw.Windows.Focusing.Request (Glfw.Windows.Window (Win.all)'Access);
+         end if;
+         Win.Dirty := True;
+         Serve (Back);
+      end Tab_To_Window;
+
+      procedure Move_Into (Into : Positive; Place : Positive) is
+         Moving : constant Tab := Active;
+         Back : constant Positive := Served;
+      begin
+         if Moving = null or else Into = Served or else Into > Window_Count
+           or else Slots (Into).V.Count >= Tabs'Last
+         then
+            return;
+         end if;
+         while Work /= null loop
+            Pump (Wait => True);
+         end loop;
+         if Aloud_Tab = Moving then
+            Stop_Aloud;
+         end if;
+         for I in V.Current .. V.Count - 1 loop
+            Tabs (I) := Tabs (I + 1);
+         end loop;
+         Tabs (V.Count) := null;
+         V.Count := V.Count - 1;
+         V.Current := Integer'Min (V.Current, V.Count);
+         Drag_Tab := 0;
+         V.Input := Reading;
+         Win.Dirty := True;
+         --  Its last tab gone, a window goes with it.
+         Doomed := Doomed or else V.Count = 0;
+         Serve (Into);
+         declare
+            At_Place : constant Positive := Positive'Min (Place, V.Count + 1);
+         begin
+            for I in reverse At_Place .. V.Count loop
+               Tabs (I + 1) := Tabs (I);
+            end loop;
+            Tabs (At_Place) := Moving;
+            V.Count := V.Count + 1;
+            V.Current := At_Place;
+            V.Panel := False;
+            V.Input := Reading;
+         end;
+         Focused_At := Ada.Calendar.Clock;
+         Win.Dirty := True;
+         if Started and then not Headless then
+            Glfw.Windows.Focusing.Request (Glfw.Windows.Window (Win.all)'Access);
+         end if;
+         Serve (Back);
+      end Move_Into;
+
+      --  The window over a point outside the Source-th, in that window's
+      --  coordinates, unmirrored; and the point in its own. Known: whether
+      --  the system tells where windows are (Wayland does not: each is at
+      --  0, 0), as Files' Window_Under.
+      type Under_Point is record
+         Window : Natural := 0;
+         X, Y : Float := 0.0;
+         Known : Boolean := False;
+      end record;
+
+      function Focused_Of (Window : Positive) return Ada.Calendar.Time is
+        (if Window = Served then Focused_At else Slots (Window).Focused_At);
+
+      --  The Window-th window's size and place on the screen; with no
+      --  window system (the headless smoke), its frame's size and the place
+      --  it was given.
+      procedure Size_Of (Window : Positive; Wide, High : out Natural) is
+         H : constant Window_Handle := Handle_Of (Window);
+         X, Y : Glfw.Size := 0;
+      begin
+         if H /= null and then Started and then not Headless then
+            H.Get_Size (X, Y);
+            Wide := Natural (X);
+            High := Natural (Y);
+         else
+            Wide := (if Window = Served then V.Width else Slots (Window).V.Width);
+            High := (if Window = Served then V.Height else Slots (Window).V.Height);
+         end if;
+      end Size_Of;
+
+      procedure Place_Of_Window (Window : Positive; X, Y : out Integer) is
+         H : constant Window_Handle := Handle_Of (Window);
+         At_X, At_Y : Glfw.Windows.Coordinate := 0;
+      begin
+         if H = null then
+            X := 0;
+            Y := 0;
+         elsif Started and then not Headless then
+            H.Get_Position (At_X, At_Y);
+            X := Integer (At_X);
+            Y := Integer (At_Y);
+         else
+            X := H.Left;
+            Y := H.Top;
+         end if;
+      end Place_Of_Window;
+
+      --  The pointer's place in the Window-th window, unmirrored.
+      function Raw_X (Window : Positive) return Float is
+         H : constant Window_Handle := Handle_Of (Window);
+         Wide, High : Natural;
+      begin
+         if H = null then
+            return 0.0;
+         elsif not H.Mirrored then
+            return H.X;
+         end if;
+         Size_Of (Window, Wide, High);
+         return Float (Wide) - H.X;
+      end Raw_X;
+
+      function Window_Under (Source : Positive; X, Y : Float) return Under_Point is
+         Result : Under_Point;
+         From_X, From_Y, At_X, At_Y : Integer;
+         Wide, High : Natural;
+         Here_X, Here_Y : Float;
+      begin
+         Place_Of_Window (Source, From_X, From_Y);
+         Result.Known := From_X /= 0 or else From_Y /= 0;
+         for Window in 1 .. Window_Count loop
+            if Window /= Source and then Handle_Of (Window) /= null then
+               Place_Of_Window (Window, At_X, At_Y);
+               Result.Known := Result.Known or else At_X /= 0 or else At_Y /= 0;
+               Size_Of (Window, Wide, High);
+               Here_X := X + Float (From_X - At_X);
+               Here_Y := Y + Float (From_Y - At_Y);
+               if Here_X >= 0.0 and then Here_Y >= 0.0 and then Here_X < Float (Wide) and then Here_Y < Float (High)
+                 and then (Result.Window = 0 or else Focused_Of (Window) > Focused_Of (Result.Window))
+               then
+                  Result := (Window => Window, X => Here_X, Y => Here_Y, Known => Result.Known);
+               end if;
+            end if;
+         end loop;
+         return (if Result.Known then Result else (others => <>));
+      end Window_Under;
+
+      --  The window other than Source the pointer came into since Since, and
+      --  where it is there.
+      function Window_Entered (Source : Positive; Since : Ada.Calendar.Time) return Under_Point is
+         Result : Under_Point;
+      begin
+         for Window in 1 .. Window_Count loop
+            if Window /= Source and then Handle_Of (Window) /= null and then Handle_Of (Window).Inside
+              and then Handle_Of (Window).Entered_At >= Since
+            then
+               Result := (Window => Window, X => Raw_X (Window), Y => Handle_Of (Window).Y, Known => False);
+            end if;
+         end loop;
+         return Result;
+      end Window_Entered;
+
+      --  Where a tab let go at Over comes in, 0 for nowhere (Join_Place).
+      function Join_At (Over : Under_Point) return Natural is
+         Its : constant View := (if Over.Window = Served then V else Slots (Over.Window).V);
+         Wide, High : Natural;
+         X : Integer;
+      begin
+         if Over.Window = 0 or else Handle_Of (Over.Window) = null then
+            return 0;
+         end if;
+         Size_Of (Over.Window, Wide, High);
+         if Wide = 0 or else High = 0 then
+            return 0;
+         end if;
+         X := Integer (Float'Floor (Over.X * Float (Its.Width) / Float (Wide)));
+         if Handle_Of (Over.Window).Mirrored then
+            X := Its.Width - 1 - X;
+         end if;
+         return Join_Place (Its, X, Integer (Float'Floor (Over.Y * Float (Its.Height) / Float (High))));
+      end Join_At;
+
+      --  The Window-th window's mark of where a tab would come in.
+      procedure Set_Join (Window : Positive; Place : Natural) is
+      begin
+         if Window = Served then
+            if V.Tab_Join /= Place then
+               V.Tab_Join := Place;
+               Win.Dirty := True;
+            end if;
+         elsif Slots (Window).V.Tab_Join /= Place then
+            Slots (Window).V.Tab_Join := Place;
+            if Slots (Window).Win /= null then
+               Slots (Window).Win.Dirty := True;
+            end if;
+         end if;
+      end Set_Join;
+
+      --  Mark, in the window a tab is dragged over from another, where it
+      --  would come in (Files' Mark_Join).
+      procedure Mark_Join is
+         Over : Under_Point;
+         Wide, High : Natural;
+      begin
+         for Window in 1 .. Window_Count loop
+            declare
+               H : constant Window_Handle := Handle_Of (Window);
+               Dragged : constant Natural := (if Window = Served then V.Tab_Drag else Slots (Window).V.Tab_Drag);
+            begin
+               if Over.Window = 0 and then Dragged /= 0 and then H /= null and then H.Pressed and then H.Turned then
+                  Size_Of (Window, Wide, High);
+                  if Raw_X (Window) < 0.0 or else H.Y < 0.0 or else Raw_X (Window) >= Float (Wide)
+                    or else H.Y >= Float (High)
+                  then
+                     Over := Window_Under (Window, Raw_X (Window), H.Y);
+                  end if;
+               end if;
+            end;
+         end loop;
+         for Window in 1 .. Window_Count loop
+            Set_Join (Window, (if Window = Over.Window then Join_At (Over) else 0));
+         end loop;
+      end Mark_Join;
+
+      --  Take the tab let go off its bar out of the window served: into the
+      --  window it was let go over, at the tab bar or toolbar, else into one
+      --  of its own; the only tab, let go anywhere else, stays (Files'
+      --  Detach). Where the system does not tell where windows are, the
+      --  window the pointer comes into within 250 ms is the one.
+      procedure Detach is
+         Off : constant Tab_Let_Go := Tab_Off;
+         Over : Under_Point;
+         Into, Place : Natural := 0;
+      begin
+         if Off.Tab > V.Count then
+            Tab_Off := (others => <>);
+            return;
+         end if;
+         if Off.Outside then
+            Over := Window_Under (Served, Off.X, Off.Y);
+            if not Over.Known then
+               Over := Window_Entered (Served, Off.At_Time);
+               if Over.Window = 0 and then not Headless and then Ada.Calendar.Clock < Off.At_Time + 0.25 then
+                  --  Asked again on the next pass.
+                  return;
+               end if;
+            end if;
+         end if;
+         Tab_Off := (others => <>);
+         if Over.Window /= 0 then
+            Place := Join_At (Over);
+            if Place /= 0 then
+               Into := Over.Window;
+            end if;
+         end if;
+         if V.Count < 2 and then Into = 0 then
+            return;
+         end if;
+         V.Current := Off.Tab;
+         if Into /= 0 then
+            Move_Into (Into, Place);
+         else
+            Tab_To_Window;
+         end if;
+      end Detach;
+
+      procedure Keep_Session is
+         Kept : Sessions.Window_Vectors.Vector;
+         Back : constant Positive := Served;
+
+         function Full (Path : Unbounded_String) return Unbounded_String is
+         begin
+            return To_Unbounded_String (Ada.Directories.Full_Name (To_String (Path)));
+         exception
+            when others =>
+               return Path;
+         end Full;
+      begin
+         for Window in 1 .. Window_Count loop
+            Serve (Window);
+            declare
+               One : Sessions.Saved_Window;
+            begin
+               for I in 1 .. V.Count loop
+                  if Tabs (I) /= null and then Length (Tabs (I).Path) > 0 then
+                     declare
+                        Kept : Sessions.Kept_Tab := Kept_Of (Tabs (I));
+                     begin
+                        Kept.Path := Full (Kept.Path);
+                        One.Tabs.Append (Kept);
+                     end;
+                     if I = V.Current then
+                        One.Active := Positive (One.Tabs.Length);
+                     end if;
+                  end if;
+               end loop;
+               for Gone of Closed loop
+                  declare
+                     Kept : Sessions.Kept_Tab := Gone.Kept;
+                  begin
+                     Kept.Path := Full (Kept.Path);
+                     One.Closed.Append (Sessions.Closed_Book'(Tab => Kept, Place => Gone.Index));
+                  end;
+               end loop;
+               if not One.Tabs.Is_Empty then
+                  Kept.Append (One);
+               end if;
+            end;
+         end loop;
+         Serve (Back);
+         Sessions.Save (Files.Folder (Store), Kept);
+      end Keep_Session;
+
+      --  The windows a session kept opened again: the first in the window
+      --  served, the others in windows of their own, opened on the screen
+      --  once Books has its first.
+      procedure Open_Session (Kept : Sessions.Window_Vectors.Vector) is
+         Back : constant Positive := Served;
+      begin
+         for Index in Kept.First_Index .. Kept.Last_Index loop
+            if Index > Kept.First_Index then
+               Slots.Append (New_Window_State);
+               Serve (Slots.Last_Index);
+            end if;
+            for Each of Kept (Index).Tabs loop
+               Open_As (Each);
+            end loop;
+            if Kept (Index).Active in 1 .. V.Count then
+               V.Current := Kept (Index).Active;
+            end if;
+            Closed.Clear;
+            for Gone of Kept (Index).Closed loop
+               Closed.Append (Closed_Tab'(Kept => Gone.Tab, Index => Gone.Place));
+            end loop;
+         end loop;
+         Serve (Back);
+      end Open_Session;
+
+      --  A dragged tab held over a scroll button scrolls the bar a tab at a
+      --  time (Files' Update_Tab_Drag).
+      procedure Drag_Scroll is
+         Now : constant Ada.Calendar.Time := Ada.Calendar.Clock;
+         Part : Tab_Part := No_Part;
+         Wide, High : Natural;
+      begin
+         if V.Tab_Drag /= 0 and then Win /= null and then Win.Pressed then
+            Size_Of (Served, Wide, High);
+            if Wide > 0 and then High > 0 then
+               declare
+                  X : Integer := Integer (Float'Floor (Raw_X (Served) * Float (V.Width) / Float (Wide)));
+                  Y : constant Integer := Integer (Float'Floor (Win.Y * Float (V.Height) / Float (High)));
+               begin
+                  if Win.Mirrored then
+                     X := V.Width - 1 - X;
+                  end if;
+                  Part := Tab_Hit_At (V, X, Y).Part;
+               end;
+            end if;
+         end if;
+         if Part not in Earlier_Tabs | Later_Tabs then
+            Drag_Scroll_Holding := False;
+         elsif not Drag_Scroll_Holding then
+            Drag_Scroll_Holding := True;
+            Drag_Scroll_At := Now + 0.35;
+         elsif Now >= Drag_Scroll_At then
+            Drag_Scroll_At := Now + 0.2;
+            declare
+               Strip : constant Tab_Strip := Strip_Of (V);
+            begin
+               V.First_Tab :=
+                 (if Part = Earlier_Tabs then Positive'Max (1, Strip.First - 1)
+                  else Positive'Min (Positive'Max (1, Strip.Count - Strip.Shown + 1), Strip.First + 1));
+            end;
+            Win.Dirty := True;
+         end if;
+      end Drag_Scroll;
       procedure Update_Pointer is
          X, Y : Glfw.Size;
          Over : Boolean := False;
@@ -2774,25 +3712,48 @@ package body Books.Desktop is
          end if;
       end Dispatch;
 
+      procedure Answer_Text (Text_Item : A11y.Hosts.Text_Request);
       procedure Service_Accessibility is
          Window_ID : Guikit.Accessibility.Window_Id;
          Item : A11y.Hosts.Request;
          Text_Item : A11y.Hosts.Text_Request;
       begin
          AT_Session.Service;
-         AT_Session.Set_Active (1);
+         --  The window with the focus is the one the screen reader is in.
+         for Window in 1 .. Window_Count loop
+            if Handle_Of (Window) /= null and then not Headless and then Handle_Of (Window).Focused then
+               AT_Session.Set_Active (if Window = Served then Window_Number else Slots (Window).Number);
+            end if;
+         end loop;
          while AT_Session.Next_Request (Window_ID, Item) loop
-            if Item.Kind = A11y.Hosts.Activate_Request then
+            if Item.Kind = A11y.Hosts.Activate_Request and then Window_Of (Window_ID) > 0 then
                declare
                   X : constant Float := Float (Guikit.Accessibility.Centre_X (Item));
                   Y : constant Float := Float (Guikit.Accessibility.Centre_Y (Item));
                begin
-                  Enqueue (Win, (Click => True, Framebuffer => True, X => X, Start_X => X, Y => Y,
-                                 Start_Y => Y, others => <>));
+                  Enqueue (Handle_Of (Window_Of (Window_ID)), (Click => True, Framebuffer => True, X => X,
+                                                               Start_X => X, Y => Y, Start_Y => Y, others => <>));
                end;
             end if;
          end loop;
          while AT_Session.Next_Text_Request (Window_ID, Text_Item) loop
+            if Window_Of (Window_ID) /= Served and then Window_Of (Window_ID) > 0 then
+               --  Answered in the window asked about.
+               declare
+                  Back : constant Positive := Served;
+               begin
+                  Serve (Window_Of (Window_ID));
+                  Answer_Text (Text_Item);
+                  Serve (Back);
+               end;
+            elsif Window_Of (Window_ID) > 0 then
+               Answer_Text (Text_Item);
+            end if;
+         end loop;
+      end Service_Accessibility;
+
+      procedure Answer_Text (Text_Item : A11y.Hosts.Text_Request) is
+      begin
             if Active /= null and then not Active.Loading
               and then Text_Item.Node in V.Access_Spans.First_Index .. V.Access_Spans.Last_Index
               and then V.Access_Spans (Text_Item.Node).Limit > V.Access_Spans (Text_Item.Node).First
@@ -2814,8 +3775,7 @@ package body Books.Desktop is
                   Win.Dirty := True;
                end;
             end if;
-         end loop;
-      end Service_Accessibility;
+      end Answer_Text;
 
       --  Exercise the real event translation and command paths without a native handle.
       function Exercise return Boolean is
@@ -2987,7 +3947,46 @@ package body Books.Desktop is
             if V.Zoom /= 1.0 or else V.Pan_X /= 0.0 then
                return Failed (GNAT.Source_Info.Line);
             end if;
+            --  = zooms as + does, - back; the wheel zooms; the arrows move it.
+            Character_Entered (Win, '=');
+            Character_Entered (Win, '=');
+            Character_Entered (Win, '-');
+            Drain;
+            if abs (V.Zoom - 1.25) > 0.001 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Enqueue (Win, (Wheel => 1.0, others => <>));
+            Drain;
+            if abs (V.Zoom - 1.5625) > 0.001 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            declare
+               X : constant Float := V.Pan_X;
+               Y : constant Float := V.Pan_Y;
+            begin
+               Press (K.Left);
+               Drain;
+               if V.Pan_X <= X then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Press (K.Right);
+               Press (K.Up);
+               Press (K.Down);
+               Drain;
+               if abs (V.Pan_X - X) > 0.01 or else abs (V.Pan_Y - Y) > 0.01 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
             Press (K.Escape);
+            Drain;
+            if V.Input /= Reading or else Reader.Viewing (Active.all) then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  Opened by a click on it, and closed by another.
+            Press (K.Z);
+            Drain;
+            Enqueue (Win, (Click => True, X => 5.0, Start_X => 5.0, Y => 5.0, Start_Y => 5.0, Framebuffer => True,
+                           others => <>));
             Drain;
             if V.Input /= Reading or else Reader.Viewing (Active.all) then
                return Failed (GNAT.Source_Info.Line);
@@ -3738,7 +4737,8 @@ package body Books.Desktop is
                end if;
                Press (K.Key_End);
                Drain;
-               if V.Menu_Row /= Tab_Items'Last - (if V.Reopenable then 0 else 2) then
+               --  The last row that can run: reopening, or else moving the tab.
+               if V.Menu_Row /= Tab_Items'Last - (if V.Reopenable then 0 else 1) then
                   return Failed (GNAT.Source_Info.Line);
                end if;
                V.Menu_Row := 5;
@@ -3755,6 +4755,384 @@ package body Books.Desktop is
                end loop;
                if V.Count /= Count or else V.Current /= Count or else Active.Path /= Path or else Active.Status /= OK
                then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+            --  A tab moved to a window of its own, as Files does: it leaves
+            --  this window's bar and is the new window's only tab; that
+            --  window's close button closes it alone, and Books goes on.
+            declare
+               Count : constant Positive := V.Count;
+               Moved : constant Tab := Active;
+               Path : constant String := To_String (Moved.Path);
+               Row : Positive := 1;
+            begin
+               for I in Tab_Items'Range loop
+                  if Settings."=" (Tab_Items (I), Settings.Tab_To_Window) then
+                     Row := I;
+                  end if;
+               end loop;
+               Enqueue (Win, (Context => True, X => Name_Of (V.Current), Y => Bar_Y, Framebuffer => True,
+                              others => <>));
+               Drain;
+               if V.Input /= Context_Menu or else not Menu_Enabled (V, Active, Row) then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               V.Menu_Row := Row;
+               Press (K.Enter);
+               Drain;
+               if Window_Count /= 2 or else V.Count /= Count - 1 or else Served /= 1
+                 or else (for some I in 1 .. V.Count => Tabs (I) = Moved)
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Serve (2);
+               Render;
+               if Served /= 2 or else V.Count /= 1 or else Active /= Moved or else Window_Number = 1
+                 or else Batch.Glyph_Vertex_Count = 0 or else Window_Of (Window_Number) /= 2
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Request_Close (True);
+               if not Doomed or else Quit then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Remove_Window;
+               if Window_Count /= 1 or else Served /= 1 or else V.Count /= Count - 1 or else Doomed then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               --  With one tab left there is none to move.
+               Tab_To_Window;
+               if Window_Count /= 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Add (Path, Allow_Duplicate => True);
+               while Active.Loading loop
+                  Pump (Wait => True);
+               end loop;
+            end;
+            --  Dragged off the bar, below the toolbar, a tab gets a window of
+            --  its own, as in Files; dragged out of that window over this
+            --  one's toolbar, it comes back in last, and its window, left
+            --  with none, goes.
+            declare
+               Before : constant Positive := V.Count;
+               Moved : constant Tab := Tabs (V.Count);
+               Below : constant Float := Float (Rendering.Top (V) + 20);
+               Tools : constant Float := Float (Tab_Bar (V) + 5);
+            begin
+               Enqueue (Win, (Click => True, Dragging => True, First_Drag => True, X => 30.0, Y => Below,
+                              Start_X => Name_Of (V.Count), Start_Y => Bar_Y, Framebuffer => True, others => <>));
+               Drain;
+               if not V.Tab_Out or else V.Tab_Drop /= 0 or else V.Tab_Drag /= V.Count then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Render;
+               Enqueue (Win, (Click => True, Dragging => True, Last_Drag => True, X => 30.0, Y => Below,
+                              Start_X => Name_Of (V.Count), Start_Y => Bar_Y, Framebuffer => True, others => <>));
+               Drain;
+               if not Tab_Off.Pending or else Tab_Off.Outside or else V.Tab_Out or else Window_Count /= 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Detach;
+               if Window_Count /= 2 or else V.Count /= Before - 1 or else Tab_Off.Pending
+                 or else Slots (2).Tabs (1) /= Moved
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Slots (1).Win.Inside := True;
+               Slots (1).Win.Entered_At := Ada.Calendar.Clock + 60.0;
+               Slots (1).Win.X := 10.0;
+               Slots (1).Win.Y := Tools;
+               Serve (2);
+               Render;
+               Enqueue (Win, (Click => True, Dragging => True, Last_Drag => True, X => -10.0, Y => Bar_Y,
+                              Start_X => Name_Of (1), Start_Y => Bar_Y, Framebuffer => True, others => <>));
+               Drain;
+               if not Tab_Off.Pending or else not Tab_Off.Outside then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Mark_Join;
+               Detach;
+               if Served /= 2 or else V.Count /= 0 or else not Doomed or else Slots (1).V.Count /= Before
+                 or else Slots (1).Tabs (Before) /= Moved or else Slots (1).V.Current /= Before
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Remove_Window;
+               Slots (1).Win.Entered_At := Ada.Calendar.Clock - 60.0;
+               if Window_Count /= 1 or else Served /= 1 or else V.Count /= Before or else Active /= Moved then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+            --  With windows side by side, a tab dragged out of one over the
+            --  other's toolbar is marked where it would come in, and joins
+            --  that window there when let go.
+            declare
+               Before : constant Positive := V.Count;
+               Tools : constant Float := Float (Tab_Bar (V) + 5);
+               Wide : constant Positive := V.Width;
+            begin
+               V.Current := V.Count;
+               Tab_To_Window;
+               if Window_Count /= 2 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Win.Left := 100;
+               Win.Top := 100;
+               Slots (2).Win.Left := 100 + Wide;
+               Slots (2).Win.Top := 100;
+               Serve (2);
+               Render;
+               V.Tab_Drag := 1;
+               Win.Pressed := True;
+               Win.Turned := True;
+               Win.X := 10.0 - Float (Wide);
+               Win.Y := Tools;
+               Mark_Join;
+               if Slots (1).V.Tab_Join /= Before then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Enqueue (Win, (Click => True, Dragging => True, Last_Drag => True, X => 10.0 - Float (Wide),
+                              Y => Tools, Start_X => Name_Of (1), Start_Y => Bar_Y, Framebuffer => True,
+                              others => <>));
+               Drain;
+               Win.Pressed := False;
+               Win.Turned := False;
+               Detach;
+               if not Doomed or else Slots (1).V.Count /= Before then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Remove_Window;
+               Mark_Join;
+               if Window_Count /= 1 or else V.Count /= Before or else V.Tab_Join /= 0 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Win.Left := 0;
+               Win.Top := 0;
+            end;
+            --  Held over a scroll button, a dragged tab scrolls the bar.
+            declare
+               Wide : constant Positive := V.Width;
+               First : Positive;
+            begin
+               V.Width := 160;
+               V.First_Tab := 1;
+               Render;
+               First := Strip_Of (V).First;
+               V.Tab_Drag := 1;
+               Win.Pressed := True;
+               Win.X := Float (Strip_Of (V).Later_X + Strip_Of (V).Button_W / 2);
+               Win.Y := Bar_Y;
+               Drag_Scroll;
+               Drag_Scroll_At := Ada.Calendar.Clock - 1.0;
+               Drag_Scroll;
+               if Strip_Of (V).Scrolls and then V.First_Tab <= First then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Win.Pressed := False;
+               V.Tab_Drag := 0;
+               Drag_Scroll;
+               V.Width := Wide;
+               V.First_Tab := 1;
+               Render;
+            end;
+            --  Scrolled through in one long column, and back.
+            declare
+               Shown_As : constant Display_Mode := V.Display;
+            begin
+               V.Display := Continuous;
+               for Step in 1 .. 12 loop
+                  Press (K.Down);
+               end loop;
+               Drain;
+               for Step in 1 .. 12 loop
+                  Press (K.Up);
+               end loop;
+               Drain;
+               V.Display := Shown_As;
+               V.Scroll := 0;
+            end;
+            --  A note shown scrolls with the arrows, any other key closes it.
+            V.Note := To_Unbounded_String ("a note");
+            Press (K.Down);
+            Press (K.Page_Down);
+            Press (K.Up);
+            Press (K.Page_Up);
+            Drain;
+            if Length (V.Note) = 0 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            if Length (V.Note) /= 0 then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  A closed tab whose book is gone is passed over, and not offered.
+            declare
+               Before : constant Positive := V.Count;
+               Gone : constant Closed_Tab := (Kept => Sessions.Plain ("/nowhere/gone.epub"), Index => 1);
+               Had : Sessions.Kept_Tab := Kept_Of (Active);
+            begin
+               --  It comes back with its history and what was selected.
+               Had.Back.Clear;
+               Had.Back.Append (Sessions.Place'(Chapter => Positive (Reader.Here (Active.all).Spine), Offset => 0));
+               Had.Back.Append (Sessions.Place'(Chapter => 9_999, Offset => 0));
+               Had.Forward.Append (Sessions.Place'(Chapter => Positive (Reader.Here (Active.all).Spine), Offset => 1));
+               Had.Chapter := Positive (Reader.Here (Active.all).Spine);
+               Had.First := 0;
+               Had.Limit := 3;
+               Closed.Clear;
+               Closed.Append (Closed_Tab'(Kept => Had, Index => Positive'Last));
+               Closed.Append (Gone);
+               Press (K.T, True, True);
+               Drain;
+               while Active.Loading loop
+                  Pump (Wait => True);
+               end loop;
+               if V.Count /= Before + 1 or else not Closed.Is_Empty or else Active.Past.Last_Index /= 1
+                 or else Active.Future.Last_Index /= 1 or else Active.Selection_End /= 3
+                 or else not Returning.Is_Empty
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               --  Closed again, it keeps them.
+               if Kept_Of (Active).Back.Last_Index /= 1 or else Kept_Of (Active).Limit /= 3 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Press (K.W, True);
+               Drain;
+               Closed.Clear;
+               Closed.Append (Gone);
+               Enqueue (Win, (Context => True, X => Name_Of (V.Current), Y => Bar_Y, Framebuffer => True,
+                              others => <>));
+               Drain;
+               if V.Input /= Context_Menu or else V.Reopenable or else V.Count /= Before then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Press (K.Escape);
+               Drain;
+               Closed.Clear;
+            end;
+            --  The windows kept for the next start, and opened again: the
+            --  tabs, the one shown.
+            declare
+               Kept : Sessions.Window_Vectors.Vector;
+            begin
+               Keep_Session;
+               Kept := Sessions.Take (Files.Folder (Store));
+               if Kept.Last_Index /= 1 or else Natural (Kept (1).Tabs.Length) /= V.Count
+                 or else Kept (1).Active /= V.Current
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Kept (1).Closed.Append
+                 (Sessions.Closed_Book'(Tab => Sessions.Plain (To_String (Active.Path)), Place => 1));
+               declare
+                  First : constant Sessions.Saved_Window := Kept (1);
+               begin
+                  Kept.Append (First);
+               end;
+               Slots.Append (New_Window_State);
+               Serve (2);
+               Open_Session (Kept);
+               for Window in reverse 2 .. Window_Count loop
+                  Serve (Window);
+                  while (for some I in 1 .. V.Count => Tabs (I).Loading) loop
+                     Pump (Wait => True);
+                  end loop;
+                  if V.Count /= Natural (Kept (1).Tabs.Length) or else V.Current /= Kept (1).Active
+                    or else Natural (Closed.Length) /= 1
+                  then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+               end loop;
+               --  Closing, a window hands its tabs to the one used last.
+               Serve (3);
+               Remove_Window;
+               if Served /= 2 or else Natural (Closed.Length) /= 1 + Kept (1).Tabs.Last_Index + 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Remove_Window;
+               if Window_Count /= 1 or else Served /= 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Closed.Clear;
+            end;
+            --  A setting changed is written at once, as Files writes its own;
+            --  one held, once it has rested.
+            declare
+               Margin : constant Natural := V.Preferences.Margin;
+               Read_Back : Settings.Config;
+            begin
+               Written_Now;
+               V.Preferences.Margin := Margin + 1;
+               Tend_Preferences;
+               if not Settings.Load (Store, Read_Back) or else Read_Back.Margin /= Margin + 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               V.Preferences.Margin := Margin;
+               Held_Input := True;
+               Tend_Preferences;
+               if not Settings.Load (Store, Read_Back) or else Read_Back.Margin /= Margin + 1 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Prefs_Changed_At := Ada.Calendar.Clock - 1.0;
+               Tend_Preferences;
+               if not Settings.Load (Store, Read_Back) or else Read_Back.Margin /= Margin then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+            end;
+            --  A setting changed in one window is in force in the others too,
+            --  as each of Files' windows adopts another's.
+            declare
+               Had : constant Settings.Config := V.Preferences;
+               Code : constant String := Localization.Locale_Code;
+               Moved : constant String := To_String (Tabs (V.Count).Path);
+               Before : constant Natural := V.Count;
+            begin
+               V.Current := V.Count;
+               Tab_To_Window;
+               if Window_Count /= 2 then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Serve (2);
+               V.Preferences.Margin := Had.Margin + 2;
+               V.Preferences.Column := Had.Column + 10;
+               V.Preferences.Mode := (Had.Mode + 1) mod 3;
+               V.Preferences.Look :=
+                 (if Settings."=" (Had.Look, Settings.Sepia_Look) then Settings.Dark_Look else Settings.Sepia_Look);
+               V.Preferences.Locale := (if Had.Locale = Danish then Swedish else Danish);
+               Tend_Preferences;
+               if V.Margin /= Had.Margin + 2 or else Localization.Locale_Code = Code then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Serve (1);
+               if V.Margin /= Had.Margin + 2 or else V.Column /= Had.Column + 10
+                 or else Display_Mode'Pos (V.Display) /= (Had.Mode + 1) mod 3
+                 or else Localization.Locale_Code = Code
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               V.Preferences.Margin := Had.Margin;
+               V.Preferences.Column := Had.Column;
+               V.Preferences.Mode := Had.Mode;
+               V.Preferences.Look := Had.Look;
+               V.Preferences.Locale := Had.Locale;
+               Tend_Preferences;
+               if V.Margin /= Had.Margin or else Localization.Locale_Code /= Code then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Serve (2);
+               if V.Margin /= Had.Margin or else Localization.Locale_Code /= Code then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Remove_Window;
+               Add (Moved, Allow_Duplicate => True);
+               while (for some I in 1 .. V.Count => Tabs (I).Loading) loop
+                  Pump (Wait => True);
+               end loop;
+               if Window_Count /= 1 or else V.Count /= Before then
                   return Failed (GNAT.Source_Info.Line);
                end if;
             end;
@@ -3788,6 +5166,48 @@ package body Books.Desktop is
          Press (K.Escape);
          Drain;
          Active.Writable := True;
+         --  With two windows, a book loads for the other while this one is
+         --  served, and Ctrl+Q asks in the one whose changes cannot be
+         --  saved; given up there, every window closes.
+         Add (To_String (Original.Path), Allow_Duplicate => True);
+         while Active.Loading loop
+            Pump (Wait => True);
+         end loop;
+         Tab_To_Window;
+         if Window_Count /= 2 or else Served /= 1 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Serve (2);
+         Add (To_String (Original.Path), Allow_Duplicate => True);
+         Pump;
+         Serve (1);
+         while Work /= null loop
+            Pump (Wait => True);
+         end loop;
+         Serve (2);
+         if V.Count /= 2 or else Active.Loading or else Active.Status /= OK then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Active.Writable := False;
+         Changed;
+         Serve (1);
+         Press (K.Q, True);
+         Drain;
+         if Quit or else Served /= 1 or else Slots (2).V.Input /= Unsaved_Quit or else not Quitting then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Serve (2);
+         Press (K.D, True);
+         Drain;
+         if not Quit or else not Doomed then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Quit := False;
+         Quitting := False;
+         Remove_Window;
+         if Window_Count /= 1 or else Served /= 1 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
          Press (K.W, True);
          Press (K.Q, True);
          Drain;
@@ -3796,91 +5216,25 @@ package body Books.Desktop is
 
       FW, FH : Glfw.Size;
       Deadline : constant Ada.Calendar.Time := Ada.Calendar.Clock + 20.0;
-   begin
-      V.Height := 768;
-      if not Initialize (Font) or else (not Headless and then not Hostkit.Host.Has_Window_Server) then
-         return (if Headless then Layout_Error else Window_Error);
-      end if;
-      if not Headless and then not Smoke then
-         Persistent := Files.Acquire (Store, Files.Directory);
-         V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
-         Stats_Writable := Persistent and then Statistics.Load (Store, V.Stats);
-         Reduced_Motion := not Headless and then Hostkit.Appearance.Reduced_Motion;
-         Select_Language (V.Preferences.Locale);
-         V.Width := V.Preferences.Width;
-         V.Height := V.Preferences.Height;
-         V.Theme := Looks.Apply (V.Preferences.Look);
-         V.Display := Display_Mode'Val (V.Preferences.Mode);
-         V.Margin := V.Preferences.Margin;
-         V.Column := V.Preferences.Column;
-      end if;
-      for I in First_Path .. Ada.Command_Line.Argument_Count loop
-         Add (Ada.Command_Line.Argument (I));
-         if Headless then
-            while Active.Loading loop
-               Pump (Wait => True);
-            end loop;
-            Render;
-            if Active.Status /= OK or else Batch.Glyph_Vertex_Count = 0
-              or else (Ada.Strings.Fixed.Index (Ada.Command_Line.Argument (I), "#epubcfi(") /= 0
-                       and then Active.Notice /= OK)
-            then
-               declare
-                  Error : constant Code :=
-                    (if Active.Status /= OK then Active.Status elsif Batch.Glyph_Vertex_Count = 0 then Layout_Error
-                     else Active.Notice);
-               begin
-                  Cleanup;
-                  return Error;
-               end;
-            end if;
-         end if;
-      end loop;
-      if Headless then
-         if Active = null then
-            Render;
-            Success := Batch.Glyph_Vertex_Count > 0;
-         else
-            Success := not Smoke or else Exercise;
-         end if;
-         if Win /= null then
-            Free_Window (Win);
-         end if;
-         Cleanup;
-         return (if Success and then not V.Save_Failed then OK else Layout_Error);
-      end if;
-      declare
-         --  On macOS the files Finder opens Books with arrive as an event,
-         --  during Glfw.Init for the one it is launched with.
-         Receiving : constant Boolean := Glfw.Open_Requests.Install with Unreferenced;
+      --  Set when the loop is to end: a smoke run done or past its time, or
+      --  a frame that could not be shown.
+      Stopping : Boolean := False;
+      --  Whether the live smoke has moved a tab to a new window.
+      Moved_Once : Boolean := False;
+      --  One pass of the event loop for the window served: its events, then
+      --  its frame where it changed. Moving_Now: whether a page turn of it
+      --  is sliding, asking for the next frame soon.
+      procedure Serve_Window (Moving_Now : in out Boolean) is
       begin
-         Glfw.Init;
-      end;
-      Started := True;
-      Guikit.Device_Memory.Set_Limit (Guikit.Device_Memory.Amount (Books.Limits.Device_Memory));
-      GPU.Configure_Window_Hints (Resizable => True, Visible => True);
-      Win := new Window;
-      W.Init (Native, Glfw.Size (V.Width), Glfw.Size (V.Height), Text ("title"));
-      W.Show (Native);
-      Paths.Watch (Native, Win.Drops'Access, Tabs'Last + 1);
-      AT_Session.Start;
-      AT_Session.Attach_Window (1, W.Native.Handle (Native));
-      W.Enable_Callback (Native, W.Callbacks.Key);
-      W.Enable_Callback (Native, W.Callbacks.Char);
-      W.Enable_Callback (Native, W.Callbacks.Mouse_Position);
-      W.Enable_Callback (Native, W.Callbacks.Mouse_Button);
-      W.Enable_Callback (Native, W.Callbacks.Mouse_Scroll);
-      W.Enable_Callback (Native, W.Callbacks.Mouse_Enter);
-      W.Enable_Callback (Native, W.Callbacks.Refresh);
-      while not Quit loop
          if W.Should_Close (Native) then
             W.Set_Should_Close (Native, False);
             Request_Close (True);
-            exit when Quit;
+            return;
          end if;
          if Smoke and then Ada.Calendar.Clock >= Deadline then
             Success := False;
-            exit;
+            Stopping := True;
+            return;
          end if;
          Service_Accessibility;
          Service_Saves;
@@ -3902,6 +5256,9 @@ package body Books.Desktop is
                Reduced_Motion := Hostkit.Appearance.Reduced_Motion;
             end if;
             Was_Focused := Now_Focused;
+            if Now_Focused then
+               Focused_At := Ada.Calendar.Clock;
+            end if;
          end;
          Edge_Scroll (Ada.Calendar.Clock);
          Update_Pointer;
@@ -3913,9 +5270,15 @@ package body Books.Desktop is
             V.Overflow := False;
          end if;
          for I in 1 .. Win.Count loop
+            Held_Input := Held_Input or else Win.Input (I).Repeated or else Win.Input (I).Wheel /= 0.0;
             Dispatch (Win.Input (I));
          end loop;
          Win.Count := 0;
+         if Tab_Off.Pending and then Tab_Off.Window = Window_Number then
+            Detach;
+         end if;
+         Drag_Scroll;
+         Tend_Preferences;
          Prefetch;
          Count_Words;
          Take_Lookup;
@@ -3966,11 +5329,132 @@ package body Books.Desktop is
             then
                Success := False;
             end if;
-            exit when not Win.Dirty and then
-              (not Success or else (Smoke and then (Active = null or else not Active.Loading)));
+            if not Win.Dirty and then
+              (not Success or else (Smoke and then (Active = null or else not Active.Loading)))
+            then
+               if Success and then Smoke and then not Headless and then not Moved_Once and then V.Count > 1 then
+                  --  The live smoke moves a tab to a window of its own,
+                  --  which must show it too before the run ends.
+                  Moved_Once := True;
+                  Tab_To_Window;
+               elsif not Success or else Served = Window_Count then
+                  Stopping := True;
+                  return;
+               end if;
+            end if;
          end if;
-         GPU.Wait_For_Events (if Rendering.Moving (V) then 0.008 else 0.05);
+         Moving_Now := Moving_Now or else Rendering.Moving (V);
+      end Serve_Window;
+
+   begin
+      V.Height := 768;
+      if not Initialize (Font) or else (not Headless and then not Hostkit.Host.Has_Window_Server) then
+         return (if Headless then Layout_Error else Window_Error);
+      end if;
+      if not Headless and then not Smoke then
+         Persistent := Files.Acquire (Store, Files.Directory);
+         V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
+         Stats_Writable := Persistent and then Statistics.Load (Store, V.Stats);
+         Reduced_Motion := not Headless and then Hostkit.Appearance.Reduced_Motion;
+         Select_Language (V.Preferences.Locale);
+         V.Width := V.Preferences.Width;
+         V.Height := V.Preferences.Height;
+         V.Theme := Looks.Apply (V.Preferences.Look);
+         V.Display := Display_Mode'Val (V.Preferences.Mode);
+         V.Margin := V.Preferences.Margin;
+         V.Column := V.Preferences.Column;
+         Applied := (V.Preferences.Locale, V.Preferences.Look, V.Preferences.Mode, V.Preferences.Margin,
+                     V.Preferences.Column);
+         Written_Now;
+         --  Started with no book named, the windows and tabs open when Books
+         --  last ended, as Files opens its session.
+         if Persistent and then First_Path > Ada.Command_Line.Argument_Count then
+            Open_Session (Sessions.Take (Files.Folder (Store)));
+         end if;
+      end if;
+      for I in First_Path .. Ada.Command_Line.Argument_Count loop
+         Add (Ada.Command_Line.Argument (I));
+         if Headless then
+            while Active.Loading loop
+               Pump (Wait => True);
+            end loop;
+            Render;
+            if Active.Status /= OK or else Batch.Glyph_Vertex_Count = 0
+              or else (Ada.Strings.Fixed.Index (Ada.Command_Line.Argument (I), "#epubcfi(") /= 0
+                       and then Active.Notice /= OK)
+            then
+               declare
+                  Error : constant Code :=
+                    (if Active.Status /= OK then Active.Status elsif Batch.Glyph_Vertex_Count = 0 then Layout_Error
+                     else Active.Notice);
+               begin
+                  Cleanup;
+                  return Error;
+               end;
+            end if;
+         end if;
       end loop;
+      if Headless then
+         if Active = null then
+            Render;
+            Success := Batch.Glyph_Vertex_Count > 0;
+         else
+            Success := not Smoke or else Exercise;
+         end if;
+         if Win /= null then
+            Free_Window (Win);
+         end if;
+         Cleanup;
+         return (if Success and then not V.Save_Failed then OK else Layout_Error);
+      end if;
+      declare
+         --  On macOS the files Finder opens Books with arrive as an event,
+         --  during Glfw.Init for the one it is launched with.
+         Receiving : constant Boolean := Glfw.Open_Requests.Install with Unreferenced;
+      begin
+         Glfw.Init;
+      end;
+      Started := True;
+      Guikit.Device_Memory.Set_Limit (Guikit.Device_Memory.Amount (Books.Limits.Device_Memory));
+      Win := new Window;
+      AT_Session.Start;
+      Open_Native;
+      --  The other windows a session opened again.
+      for Window in 2 .. Window_Count loop
+         Serve (Window);
+         Open_Native;
+      end loop;
+      Serve (1);
+      Serving :
+      while not Quit loop
+         declare
+            Moving_Now : Boolean := False;
+         begin
+            Mark_Join;
+            for Window in 1 .. Window_Count loop
+               Serve (Window);
+               Serve_Window (Moving_Now);
+               exit Serving when Quit or else Stopping;
+            end loop;
+            --  Windows closed meanwhile.
+            for Window in reverse 1 .. Window_Count loop
+               Serve (Window);
+               if Doomed and then Window_Count > 1 then
+                  Remove_Window;
+               elsif Doomed then
+                  Quit := True;
+               end if;
+            end loop;
+            --  Ctrl+Q given up in every window.
+            if Quitting and then V.Input /= Unsaved_Quit
+              and then (for all Window in 1 .. Window_Count =>
+                          Window = Served or else Slots (Window).V.Input /= Unsaved_Quit)
+            then
+               Quitting := False;
+            end if;
+            GPU.Wait_For_Events (if Moving_Now then 0.008 else 0.05);
+         end;
+      end loop Serving;
       Cleanup;
       return (if Success then OK elsif Headless then Layout_Error else Window_Error);
    exception

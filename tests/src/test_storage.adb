@@ -12,6 +12,7 @@ with Books.Localization;
 with Books.Reader; use Books.Reader;
 with Books.Rendering;
 with Books.Errors; use Books.Errors;
+with Books.Sessions;
 with Books.Locations;
 with Books.Documents;
 with Fixtures;
@@ -459,6 +460,42 @@ begin
               and then C1.Recent.Last_Index = 1 and then C1.Recent (1) = Shared & "/two.epub",
               "a book forgotten stays forgotten" & C1.Recent.Last_Index'Image);
       Assert (Merged (C3, C3, C1).Margin = 50, "nothing changed, theirs");
+      --  Every setting this one changed keeps its value.
+      declare
+         Base, Mine, Theirs, Result : Config;
+      begin
+         Mine.Width := 1200;
+         Mine.Look := Sepia_Look;
+         Mine.Font.Regular := To_Unbounded_String ("/fonts/a.ttf");
+         Mine.Spacing := 150;
+         Mine.Paragraphs := 4;
+         Mine.Align := Books.Styles.Justified;
+         Mine.Hyphenate := Books.Styles.Hyphenation_On;
+         Mine.Turns := Slide_Turn;
+         Mine.Narration_Speed := 120;
+         Mine.Voice_Speed := 130;
+         Mine.Narration_Volume := 40;
+         Mine.Reading_Speed := 400;
+         Mine.Mode := 2;
+         Mine.Margin := 60;
+         Mine.Column := 700;
+         Mine.Base_Size := 24;
+         Mine.Publisher := False;
+         Mine.Locale := Books.Localization.French;
+         Theirs.Margin := 20;
+         Theirs.Bindings (1) := Find;
+         Result := Merged (Base, Mine, Theirs);
+         Assert (Result.Width = 1200 and then Result.Look = Sepia_Look and then Result.Font = Mine.Font
+                 and then Result.Spacing = 150 and then Result.Paragraphs = 4
+                 and then Books.Styles."=" (Result.Align, Books.Styles.Justified)
+                 and then Books.Styles."=" (Result.Hyphenate, Books.Styles.Hyphenation_On)
+                 and then Result.Turns = Slide_Turn and then Result.Narration_Speed = 120
+                 and then Result.Voice_Speed = 130 and then Result.Narration_Volume = 40
+                 and then Result.Reading_Speed = 400 and then Result.Mode = 2 and then Result.Margin = 60
+                 and then Result.Column = 700 and then Result.Base_Size = 24 and then not Result.Publisher
+                 and then Result.Locale = Books.Localization.French and then Result.Bindings (1) = Find,
+                 "each changed setting is this one's, the others the other's");
+      end;
       --  Statistics: what each counted is added.
       Assert (Books.Statistics.Load (First, L1) and then Books.Statistics.Load (Second, L2), "both read statistics");
       Books.Statistics.Add (L1, Book_Key, 20_000, 60);
@@ -469,6 +506,20 @@ begin
       Assert (Books.Statistics.Save (Second, L2) and then Books.Statistics.Total (L2) = 95
               and then Books.Statistics.Book (L2, Book_Key).Seconds = 90
               and then Books.Statistics.Book (L2, Book_Key).Finished = 20_000, "the first's time added");
+      --  Nothing more counted here: the other's left as they are.
+      declare
+         Same : constant Books.Statistics.Log := Books.Statistics.Merge (L2, L2, L3);
+      begin
+         Assert (Books.Statistics.Total (Same) = Books.Statistics.Total (L3), "nothing counted, theirs");
+      end;
+      declare
+         Full, Base_Log, Mine_Log : Books.Statistics.Log;
+      begin
+         Books.Statistics.Add (Full, Book_Key, 20_002, Books.Statistics.Max_Seconds - 10);
+         Books.Statistics.Add (Mine_Log, Book_Key, 20_002, 100);
+         Assert (Books.Statistics.Between (Books.Statistics.Merge (Base_Log, Mine_Log, Full), 20_002, 20_002)
+                 = Books.Statistics.Max_Seconds, "a day holds no more");
+      end;
       Books.Statistics.Add (L1, Book_Key, 20_001, 10);
       Assert (Books.Statistics.Save (First, L1) and then Books.Statistics.Load (Second, L3)
               and then Books.Statistics.Total (L3) = 105 and then Books.Statistics.Book (L3, Book_Key).Seconds = 100
@@ -511,5 +562,140 @@ begin
       when File_Error => null;
    end;
    Assert (not Write (Root & "/missing/path", "data"), "unwritable target");
+   --  The session, as Files keeps its own: written, read back, taken once,
+   --  with only the books still there, each tab with its history and what
+   --  was selected.
+   declare
+      use Books.Sessions;
+      Windows : Window_Vectors.Vector;
+      One, Two : Saved_Window;
+      Got : Window_Vectors.Vector;
+      Full : Kept_Tab := Plain (File);
+      Old : Kept_Tab := Plain (Root & "/old.epub");
+
+      function Paths (Tabs : Tab_Vectors.Vector) return String is
+         Result : Unbounded_String;
+      begin
+         for Each of Tabs loop
+            Append (Result, Each.Path & ";");
+         end loop;
+         return To_String (Result);
+      end Paths;
+
+      function Same (A, B : Kept_Tab) return Boolean is
+        (A.Path = B.Path and then Place_Vectors."=" (A.Back, B.Back) and then Place_Vectors."=" (A.Forward, B.Forward)
+         and then A.Chapter = B.Chapter and then A.First = B.First and then A.Limit = B.Limit);
+   begin
+      Full.Back.Append (Place'(Chapter => 2, Offset => 10));
+      Full.Back.Append (Place'(Chapter => 3, Offset => 0));
+      Full.Forward.Append (Place'(Chapter => 4, Offset => 7));
+      Full.Chapter := 3;
+      Full.First := 5;
+      Full.Limit := 9;
+      Old.Back.Append (Place'(Chapter => 1, Offset => 1));
+      One.Tabs.Append (Full);
+      One.Tabs.Append (Plain (Root & "/gone.epub"));
+      One.Tabs.Append (Plain (Copy));
+      One.Active := 2;
+      One.Closed.Append (Closed_Book'(Tab => Old, Place => 4));
+      Two.Tabs.Append (Plain ("bad" & ASCII.LF & "name"));
+      Two.Tabs.Append (Plain (Copy));
+      Two.Active := 1;
+      Windows.Append (One);
+      Windows.Append (Two);
+      Got := Parse (Text_Of (Windows));
+      Assert (Got.Last_Index = 2 and then Paths (Got (1).Tabs) = Paths (One.Tabs) and then Got (1).Active = 2
+              and then Got (1).Closed.Last_Index = 1 and then Got (1).Closed (1).Place = 4
+              and then Got (1).Closed (1).Tab.Path = Root & "/old.epub", "a session read back");
+      Assert (Same (Got (1).Tabs (1), Full) and then Same (Got (1).Closed (1).Tab, Old)
+              and then Got (1).Tabs (3).Back.Is_Empty and then Got (1).Tabs (3).Chapter = 0,
+              "each tab's history and selection read back");
+      Assert (Got (2).Tabs.Last_Index = 1 and then Got (2).Tabs (1).Path = Copy and then Got (2).Active = 1,
+              "a name with a line end left out, the one after it shown");
+      Got := Parse ("tab=/a" & ASCII.LF & "active=9" & ASCII.LF & "junk" & ASCII.LF & "active=x" & ASCII.LF
+                    & "closed=y:/b" & ASCII.LF & "closed=:/c" & ASCII.LF & "window" & ASCII.LF & "window");
+      Assert (Got.Last_Index = 1 and then Got (1).Tabs.Last_Index = 1 and then Got (1).Active = 1
+              and then Got (1).Closed.Is_Empty, "tabs before a window line, bad lines passed over, no empty window");
+      Got := Parse ("back=1:2" & ASCII.LF & "window" & ASCII.LF & "tab=/a" & ASCII.LF & "back=x:1" & ASCII.LF
+                    & "back=0:1" & ASCII.LF & "forward=2" & ASCII.LF & "back=3:" & ASCII.LF & "selected=1:5:5"
+                    & ASCII.LF & "selected=1:9" & ASCII.LF & "selected=:1:2" & ASCII.LF & "selected=x:1:2"
+                    & ASCII.LF & "back=5:6" & ASCII.LF & "closed=1:/b" & ASCII.LF & "forward=7:8" & ASCII.LF
+                    & "selected=2:1:4");
+      Assert (Got.Last_Index = 1 and then Got (1).Tabs (1).Back.Last_Index = 1
+              and then Got (1).Tabs (1).Back (1) = Place'(Chapter => 5, Offset => 6)
+              and then Got (1).Tabs (1).Forward.Is_Empty and then Got (1).Tabs (1).Chapter = 0
+              and then Got (1).Closed (1).Tab.Forward.Last_Index = 1 and then Got (1).Closed (1).Tab.Chapter = 2
+              and then Got (1).Closed (1).Tab.Limit = 4,
+              "history before any tab, bad places and empty selections passed over");
+      declare
+         Many : Unbounded_String;
+      begin
+         for I in 1 .. Max_Windows + 2 loop
+            Append (Many, "window" & ASCII.LF);
+            for J in 1 .. Max_Tabs + 2 loop
+               Append (Many, "tab=/t" & ASCII.LF);
+               if J in 1 | Max_Tabs + 2 then
+                  for H in 1 .. Max_History + 2 loop
+                     Append (Many, "back=1:" & Natural'Image (H) (2 .. Natural'Image (H)'Last) & ASCII.LF);
+                  end loop;
+               end if;
+            end loop;
+            for J in 1 .. Max_Closed + 2 loop
+               Append (Many, "closed=1:/c" & J'Image & ASCII.LF);
+            end loop;
+         end loop;
+         Got := Parse (To_String (Many));
+         Assert (Got.Last_Index = Max_Windows and then Got (1).Tabs.Last_Index = Max_Tabs
+                 and then Got (1).Closed.Last_Index = Max_Closed
+                 and then Got (1).Closed (Max_Closed).Tab.Path = "/c" & Natural'Image (Max_Closed + 2),
+                 "held to the limits, the latest closed kept");
+         Assert (Got (1).Tabs (1).Back.Last_Index = Max_History
+                 and then Got (1).Tabs (1).Back (Max_History).Offset = Max_History + 2
+                 and then Got (1).Tabs (Max_Tabs).Back.Is_Empty,
+                 "a history held to its limit, the latest kept, and none for a tab past the limit");
+      end;
+      --  A session too large for its extras keeps the books, the open tabs'
+      --  extras first, then the last closed.
+      declare
+         Big : Saved_Window;
+         Heavy : Kept_Tab := Plain ("/h");
+         Text : Unbounded_String;
+      begin
+         for J in 1 .. 14_000 loop
+            Heavy.Back.Append (Place'(Chapter => 99_999, Offset => 99_999_999));
+         end loop;
+         Big.Tabs.Append (Heavy);
+         Big.Tabs.Append (Heavy);
+         Big.Closed.Append (Closed_Book'(Tab => Heavy, Place => 1));
+         Big.Closed.Append (Closed_Book'(Tab => Heavy, Place => 2));
+         Windows.Clear;
+         Windows.Append (Big);
+         Text := To_Unbounded_String (Text_Of (Windows));
+         Assert (Length (Text) <= Max_Text and then Index (Text, "tab=/h") > 0
+                 and then Index (Text, "closed=2:/h") > 0, "every book kept within the size");
+         Got := Parse (To_String (Text));
+         Assert (not Got (1).Tabs (1).Back.Is_Empty and then not Got (1).Tabs (2).Back.Is_Empty
+                 and then Got (1).Closed (1).Tab.Back.Is_Empty and then not Got (1).Closed (2).Tab.Back.Is_Empty,
+                 "the open tabs' history kept first, then the last closed one's");
+         Windows.Clear;
+         Windows.Append (One);
+         Windows.Append (Two);
+      end;
+      Save (Root, Windows);
+      Assert (Ada.Directories.Exists (Path_For (Root)), "a session kept");
+      Got := Take (Root);
+      Assert (not Ada.Directories.Exists (Path_For (Root)), "taken once");
+      Assert (Got.Last_Index = 2 and then Got (1).Tabs.Last_Index = 2 and then Got (1).Tabs (2).Path = Copy
+              and then Got (1).Active = 1 and then Got (1).Closed.Last_Index = 1 and then Same (Got (1).Tabs (1), Full),
+              "a book gone left out, its shown tab giving way to the first");
+      Assert (Take (Root).Is_Empty and then Take ("").Is_Empty and then Path_For ("") = "", "nothing left");
+      Two.Tabs.Clear;
+      Two.Tabs.Append (Plain (Root & "/gone.epub"));
+      Windows.Replace_Element (2, Two);
+      Save (Root, Windows);
+      Assert (Take (Root).Last_Index = 1, "a window with no book there left out");
+      Save ("", Windows);
+      Save (Root & "/missing/folder", Windows);
+   end;
    Ada.Directories.Delete_Tree (Root);
 end Test_Storage;

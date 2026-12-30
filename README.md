@@ -57,8 +57,19 @@ The tab bar looks like Files': across the top, over the toolbar or a prompt, eac
 book's title, shortened in the middle when long, and, shown or under the pointer, a close button;
 the shown tab opens onto the toolbar. Rest the pointer on a tab for its path. Drag a tab along the
 bar to move it; + opens a book in a new tab. Tabs too many for the bar scroll with the buttons at
-either end. Right-click a tab for its menu: close it, the others or those to its right, or reopen
-the tab closed last (also Ctrl+Shift+T), at the place it had.
+either end. Right-click a tab for its menu: close it, the others or those to its right, move it to a
+new window, or reopen the tab closed last (also Ctrl+Shift+T), at the place it had, with its
+Back and Forward history and what was selected; one whose book is gone is passed over. As in Files, each window has its own tabs and keeps the
+last 25 closed; a window's close button closes it alone, handing its tabs to the window used
+last to reopen, and Ctrl+Q closes them all, asking first in any with notes that could not be
+saved. Drag a tab along the bar to move it there, or off the bar, onto the page or out of the
+window, to give it a window of its own as large as the one it left; let go over another
+window's tab bar or toolbar, it joins that window where the bar marks it, and a window left
+with no tab closes. Held over a scroll button, a dragged tab scrolls the bar. Started with no
+book named, Books opens the windows and tabs open when it last ended, each tab with its
+history and selection. A setting changed in one window, such as the language or theme, is in
+force in all of them. Several Books may run at once, sharing their saved state: each save takes
+in what the others saved, and settings are saved as they change (a held change once it rests).
 The toolbar looks like Files': icon buttons in groups, the menu at its right end. A button
 lights up under the pointer, shows as on while its panel or full screen is, and dims while it
 can do nothing. Rest the pointer on one for its name and key.

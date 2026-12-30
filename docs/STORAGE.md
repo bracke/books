@@ -19,6 +19,25 @@ read or wrote it, and a save takes in what another Books saved since:
 - statistics: the time this Books counted since is added to the other's, each day and book; a
   book's last day is the later, its first finish the earlier.
 
+Settings are written as they change, as Files writes its own: a change at once, one held (a
+key repeating, the wheel, the window resized, the reading speed learned) once it has rested
+500 ms, and again as Books ends.
+
+session.conf, as Files keeps its own, holds the windows and tabs open when Books last ended:
+written when the last window goes, with every window going then, and taken (read and
+removed) by the next start that names no book, so a second Books started meanwhile opens as a
+plain start does. For each window a line "window", a line "tab=" and its book for each tab in
+order, "active=" and the number of the one shown, then "closed=", a tab's place, a colon and
+its book for each tab closed in it, the last closed last. After a tab's line, open or closed,
+come what it opens again with: "back=" and "forward=" for each place its history goes to, the
+chapter in the reading order and an offset in its text with a colon between, oldest first, and
+"selected=" the chapter, start and end of what was selected. A book whose path holds a line end
+is left out; a book gone by the next start is left out, and a window left with none. At most
+16 windows, 32 tabs, 25 closed tabs and 256 places of history each are read, and 1 MiB: where
+a session would be larger, the books are all kept and the extras of the open tabs first, then
+of the last closed. A place outside the book reopened is dropped, and a selection kept only
+where its chapter is the one shown. Where a book was left is in its own state, not here.
+
 The command smoke uses its own temporary directory. Package inspection and headless frame
 rendering leave user settings alone.
 
