@@ -432,6 +432,9 @@ begin
       Held : Hold;
       Book_Key : constant String := [1 .. 64 => 'a'];
       Other_Key : constant String := [1 .. 64 => 'b'];
+      --  As Remember keeps them: full names, with this system's separators.
+      One : constant String := Ada.Directories.Full_Name (Shared & "/one.epub");
+      Two : constant String := Ada.Directories.Full_Name (Shared & "/two.epub");
       function Notes (Of_Session : Session) return String is
          Result : Unbounded_String;
       begin
@@ -445,19 +448,19 @@ begin
       --  Settings: each keeps what it changed and takes in the other's.
       Assert (Load (First, C1) and then Load (Second, C2), "both read the settings");
       C1.Look := Dark_Look;
-      Remember (C1, Shared & "/one.epub");
+      Remember (C1, One);
       Assert (Save (First, C1), "the first saves");
       C2.Margin := 50;
-      Remember (C2, Shared & "/two.epub");
+      Remember (C2, Two);
       Assert (Save (Second, C2) and then C2.Look = Dark_Look and then C2.Margin = 50, "the first's look taken in");
-      Assert (C2.Recent.Last_Index = 2 and then C2.Recent (1) = Shared & "/two.epub"
-              and then C2.Recent (2) = Shared & "/one.epub", "recent books merged");
+      Assert (C2.Recent.Last_Index = 2 and then C2.Recent (1) = Two
+              and then C2.Recent (2) = One, "recent books merged");
       Assert (Load (First, C3) and then C3.Look = Dark_Look and then C3.Margin = 50, "both kept");
       --  The first saves again: what the second did stays; it forgets a book.
       C1.Bindings (2) := Contents;
       C1.Recent.Delete_First;
       Assert (Save (First, C1) and then C1.Margin = 50 and then C1.Bindings (2) = Contents
-              and then C1.Recent.Last_Index = 1 and then C1.Recent (1) = Shared & "/two.epub",
+              and then C1.Recent.Last_Index = 1 and then C1.Recent (1) = Two,
               "a book forgotten stays forgotten" & C1.Recent.Last_Index'Image);
       Assert (Merged (C3, C3, C1).Margin = 50, "nothing changed, theirs");
       --  Every setting this one changed keeps its value.
