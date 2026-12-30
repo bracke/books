@@ -4899,7 +4899,11 @@ package body Books.Desktop is
                      delay 0.01;
                   end loop;
                   Follow_Video;
-                  if Movie_Tab /= S or else not Movie_Hidden then
+                  --  Without a sound output (a build machine) it cannot be
+                  --  heard, and nothing is left playing.
+                  if (if Audiolib.Playback.Output_Available then Movie_Tab /= S or else not Movie_Hidden
+                      else Movie_Tab /= null and then not Movie_Hidden)
+                  then
                      return Failed (GNAT.Source_Info.Line);
                   end if;
                   Stop_Video;
