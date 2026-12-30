@@ -18,6 +18,8 @@ with Books.Localization;
 with Books.Settings;
 with Books.Styles;
 with Books.Rendering; use Books.Rendering;
+with Books.Printing;
+with Hostkit.Printing;
 with Books.Errors; use Books.Errors;
 with Books.Navigation;
 with Books.CFI;
@@ -258,6 +260,49 @@ begin
       Open (R, Book, Font, 200, 400);
       Assert (R.Status = OK and then R.Flow.Pages = 1, "a book for the screen reader" & R.Flow.Pages'Image);
       Assert (R.Bytes = Long_Long_Integer (Ada.Directories.Size (Book)), "its size on disk" & R.Bytes'Image);
+      --  The print panel's fields, by key: copies held to 1 .. 99, and a
+      --  value that does not read keeping the field.
+      declare
+         Panel : View;
+         use type Books.Printing.Extent;
+         use type Hostkit.Printing.Paper_Size;
+         use type Hostkit.Printing.Paper_Orientation;
+      begin
+         Apply_Print (Panel, "PRINTER", "Office");
+         Apply_Print (Panel, "PAGES", "WHOLE_BOOK");
+         Apply_Print (Panel, "COPIES", "500");
+         Apply_Print (Panel, "SIDES", "TWO");
+         Apply_Print (Panel, "PAPER", "A5");
+         Apply_Print (Panel, "ORIENTATION", "LANDSCAPE");
+         Apply_Print (Panel, "PAPER", "napkin");
+         Apply_Print (Panel, "NOTHING", "x");
+         Assert (To_String (Panel.Print_Choice.Printer) = "Office"
+                 and then Panel.Print_Choice.Pages = Books.Printing.Whole_Book
+                 and then Panel.Print_Choice.Copies = Books.Printing.Most_Copies and then Panel.Print_Choice.Two_Sided
+                 and then Panel.Print_Choice.Paper = Hostkit.Printing.A5
+                 and then Panel.Print_Choice.Orientation = Hostkit.Printing.Landscape, "print fields");
+         Apply_Print (Panel, "COPIES", "0");
+         Assert (Panel.Print_Choice.Copies = 1, "at least one copy");
+      end;
+      --  A book kept as a folder: the bytes of its files, those below too;
+      --  -1 for a path that cannot be read.
+      declare
+         Folder : constant String := "obj/sized-folder";
+         Measured : Session;
+      begin
+         if Ada.Directories.Exists (Folder) then
+            Ada.Directories.Delete_Tree (Folder);
+         end if;
+         Ada.Directories.Create_Path (Folder & "/OEBPS/text");
+         Fixtures.Write (Folder & "/mimetype", "application/epub+zip");
+         Fixtures.Write (Folder & "/OEBPS/a.css", "p {}");
+         Fixtures.Write (Folder & "/OEBPS/text/c.xhtml", "<html/>");
+         Prepare (Measured, Folder, 200, 400);
+         Assert (Measured.Bytes = 20 + 4 + 7, "a folder's size" & Measured.Bytes'Image);
+         Ada.Directories.Delete_Tree (Folder);
+         Prepare (Measured, Folder, 200, 400);
+         Assert (Measured.Bytes = -1, "a missing one's" & Measured.Bytes'Image);
+      end;
       V.Display := Single;
       V.Spoken := Null_Unbounded_String;
       V.Announcement := Null_Unbounded_String;
@@ -1402,6 +1447,13 @@ begin
       Open (S, File, Font, 300, 600);
       Assert (S.Flow.Rows (3).Y = S.Flow.Rows (2).Y and then S.Flow.Rows (3).X > 0.0
               and then S.Flow.Rows (3).X <= S.Flow.Rows (2).Width + 0.01, "a float shrinks to its content");
+      --  A right float that shrinks keeps to the right, its background too.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter ("float:right;background:red;border:1px solid",
+                                                                    "f", "")));
+      Open (S, File, Font, 300, 600);
+      Assert (S.Flow.Rows (2).X > 200.0 and then S.Flow.Rows (3).X = 0.0
+              and then (for some D of S.Flow.Decorations => D.X > 200.0 and then D.Width < 100.0),
+              "a right float shrinks, keeping right" & S.Flow.Rows (2).X'Image);
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
         ("float:left;width:60px", "f f f f f f f f f f f f f f f f f f f f f f f f",
          "<p style='margin:0;clear:left'>c</p>")));
@@ -1469,6 +1521,14 @@ begin
       Assert (Near (Row (1).X + Row (1).Width, 290.0) and then Near (Row (1).Y, 550.0) and then Near (Row (2).Y, 300.0)
               and then Near (Row (3).X, 240.0),
               "absolute: right, bottom and a percentage" & Row (1).X'Image & Row (1).Y'Image & Row (2).Y'Image);
+      --  One placed from the right that shrinks to its text, its background
+      --  shrinking with it.
+      Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
+        ("<div style='margin:0;position:absolute;top:0;right:10px;background:red'><p style='margin:0'>r</p></div>")));
+      Open (S, File, Font, 300, 600);
+      Assert (Near (Row (1).X + Row (1).Width, 290.0)
+              and then (for some D of S.Flow.Decorations => D.X > 200.0 and then D.X + D.Width <= 290.5),
+              "absolute from the right, shrunk with its box" & Row (1).X'Image);
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Chapter
         ("<p style='margin:0'>a</p><div style='position:relative;margin:200px 0 0 40px'><p style='margin:0'>x</p>"
          & "<p style='margin:0;position:absolute;top:10px;left:5px'>in</p></div>")));

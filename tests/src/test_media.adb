@@ -997,6 +997,17 @@ begin
                                         "properties='rendition:layout-reflowable'", Viewport));
       Books.Reader.Open (S, File, Font, 300, 200);
       Assert (S.Status = OK and then not S.Doc.Fixed and then S.Flow.Pages > 1, "a reflowable page reflows");
+      --  A fixed page's boxes and column rules past its one page are cut
+      --  with its text; those on it moved with it.
+      Fixtures.Write (File, Fixed_Book ("<meta property='rendition:layout'>pre-paginated</meta>", "",
+                                        Viewport & "<style>p {background:yellow;border:1px solid}"
+                                        & " body {column-count:2;column-rule:1px solid}</style>"));
+      Books.Reader.Open (S, File, Font, 300, 200);
+      Assert (S.Status = OK and then S.Doc.Fixed and then S.Flow.Pages = 1
+              and then not S.Flow.Decorations.Is_Empty
+              and then (for all D of S.Flow.Decorations => D.First_Row <= S.Flow.Rows.Last_Index
+                        and then D.Last_Row <= S.Flow.Rows.Last_Index)
+              and then (for all R of S.Flow.Rules => R.Page = 1), "a fixed page's boxes cut with it");
    end;
    --  Stacking: each layer of the page, back to front, drawn whole over the
    --  ones before (levels of guikit's overlay): the flow, then positioned

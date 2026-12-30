@@ -217,5 +217,10 @@ begin
               and then Books.CFI.Occurrence (S.Pub, "epubcfi(/6/2[c]!/4)") = 1, "by place, the idref repeated");
       Assert (Books.CFI.Point (S.Pub, 2, "/4/2") = "epubcfi(/6/4[c]!/4/2)", "the second one's CFI");
    end;
+   --  A chapter with no text: its body, the only place there is.
+   Fixtures.Write (File, Fixtures.Build (Chapter_XML =>
+     "<html xmlns='http://www.w3.org/1999/xhtml'><head><title>t</title></head><body><div/></body></html>"));
+   Books.Reader.Open (S, File, Font, 600, 60);
+   Assert (S.Status = OK and then Local (0) = "/4", "no text: the body " & Local (0));
    Ada.Directories.Delete_File (File);
 end Test_CFI;

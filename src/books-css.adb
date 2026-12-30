@@ -319,7 +319,8 @@ package body Books.CSS is
 
    --  Scale multiplies absolute lengths, px and pt.
    function Dimension
-     (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False; Scale : Float := 1.0) return Float
+     (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False; Scale : Float := 1.0;
+      Bounded : Boolean := True) return Float
    is
       S : constant String := Trim (Raw);
       I : Positive := S'First;
@@ -351,7 +352,7 @@ package body Books.CSS is
             raise Invalid;
          end if;
       end;
-      if V not in Pixels then
+      if Bounded and then V not in Pixels then
          raise Invalid;
       end if;
       return V;
@@ -1318,7 +1319,10 @@ package body Books.CSS is
          Colon : constant Natural := Fixed.Index (S, ":");
          --  The viewport in CSS pixels; an em is 16 CSS pixels in queries.
          Viewport : constant Float := Float (Options.Width) / Options.Scale;
-         function Pixels_Of (V : String) return Float is (Dimension (Trim (V), 16.0, 16.0, Viewport));
+         --  Compared only, so not held to the lengths a box may have: a
+         --  query of 10000px is as valid as one of 100px.
+         function Pixels_Of (V : String) return Float is
+           (Dimension (Trim (V), 16.0, 16.0, Viewport, Bounded => False));
          function Dots_Of (V : String) return Float is
             T : constant String := Trim (V);
          begin

@@ -463,5 +463,122 @@ begin
    Assert (Item ("h1").Style.Hyphens = Manual_Hyphens and then Item ("h2").Style.Hyphens = Manual_Hyphens
            and then Item ("h3").Style.Hyphens = No_Hyphens and then Item ("h6").Style.Hyphens = Manual_Hyphens,
            "hyphenation off");
+   --  inherit and unset for every property the cascade knows: inherit
+   --  takes the parent's value, unset the parent's where it inherits and
+   --  the initial one elsewhere; the longhands read as their shorthands.
+   Read (Prefix & "<body><div id='ip' style=""font-size:20px;letter-spacing:2px;word-spacing:3px;color:green;"
+   & "z-index:4;column-count:3;column-gap:7px;column-rule-style:dotted;column-rule-width:5px;"
+   & "column-rule-color:red;outline-style:dashed;outline-width:6px;outline-color:blue;"
+   & "border-top-color:red;border-right-color:red;border-bottom-color:red;border-left-color:red;"
+   & "border-top-style:solid;border-right-style:solid;border-bottom-style:solid;"
+   & "border-left-style:solid;border-top-width:2px;border-right-width:3px;border-bottom-width:4px;"
+   & "border-left-width:5px;opacity:0.5;text-shadow:1px 1px 2px red;box-shadow:2px 2px 4px 1px blue;"
+   & "position:relative;top:1px;right:2px;bottom:3px;left:4px;float:left;clear:both;min-width:10px;"
+   & "max-width:90%;max-height:50px;box-sizing:border-box;list-style-type:square;quotes:'a' 'b';"
+   & "counter-reset:x 2;counter-increment:x 3;counter-set:x 4;flow-into:story;"
+   & "-webkit-region-break-before:always;-webkit-region-break-after:always;column-span:all;"
+   & "column-fill:auto;column-width:9em;vertical-align:super;text-transform:uppercase;"
+   & "font-variant-caps:small-caps"">"
+         & "<p id='ic' style=""background:inherit;background-color:inherit;border-bottom-color:inherit;"
+         & "border-bottom-style:inherit;border-bottom-width:inherit;border-left-color:inherit;"
+         & "border-left-style:inherit;border-left-width:inherit;border-right-color:inherit;"
+         & "border-right-style:inherit;border-right-width:inherit;border-top-color:inherit;"
+         & "border-top-style:inherit;border-top-width:inherit;bottom:inherit;box-decoration-break:inherit;"
+         & "box-shadow:inherit;box-sizing:inherit;break-after:inherit;break-before:inherit;"
+         & "break-inside:inherit;clear:inherit;color:inherit;column-count:inherit;column-fill:inherit;"
+         & "column-gap:inherit;column-rule-color:inherit;column-rule-style:inherit;"
+         & "column-rule-width:inherit;column-span:inherit;column-width:inherit;content:inherit;"
+         & "counter-increment:inherit;counter-reset:inherit;counter-set:inherit;direction:inherit;"
+         & "display:inherit;float:inherit;flow-from:inherit;flow-into:inherit;font-family:inherit;"
+         & "font-size:inherit;font-style:inherit;font-variant-caps:inherit;font-weight:inherit;"
+         & "height:inherit;hyphens:inherit;left:inherit;letter-spacing:inherit;line-height:inherit;"
+         & "list-style-type:inherit;margin-bottom:inherit;margin-left:inherit;margin-right:inherit;"
+         & "margin-top:inherit;max-height:inherit;max-width:inherit;min-width:inherit;opacity:inherit;"
+         & "orphans:inherit;outline:inherit;outline-color:inherit;outline-style:inherit;"
+         & "outline-width:inherit;padding-bottom:inherit;padding-left:inherit;padding-right:inherit;"
+         & "padding-top:inherit;position:inherit;quotes:inherit;right:inherit;text-align:inherit;"
+         & "text-decoration:inherit;text-indent:inherit;text-shadow:inherit;text-transform:inherit;"
+         & "top:inherit;vertical-align:inherit;-webkit-region-break-after:inherit;"
+         & "-webkit-region-break-before:inherit;white-space:inherit;widows:inherit;width:inherit;"
+         & "word-spacing:inherit;z-index:inherit;box-shadow:inherit"">x</p>"
+         & "<p id='iu' style=""background:unset;background-color:unset;border-bottom-color:unset;"
+         & "border-bottom-style:unset;border-bottom-width:unset;border-left-color:unset;"
+         & "border-left-style:unset;border-left-width:unset;border-right-color:unset;"
+         & "border-right-style:unset;border-right-width:unset;border-top-color:unset;"
+         & "border-top-style:unset;border-top-width:unset;bottom:unset;box-decoration-break:unset;"
+         & "box-shadow:unset;box-sizing:unset;break-after:unset;break-before:unset;break-inside:unset;"
+         & "clear:unset;color:unset;column-count:unset;column-fill:unset;column-gap:unset;"
+         & "column-rule-color:unset;column-rule-style:unset;column-rule-width:unset;column-span:unset;"
+         & "column-width:unset;content:unset;counter-increment:unset;counter-reset:unset;counter-set:unset;"
+         & "direction:unset;display:unset;float:unset;flow-from:unset;flow-into:unset;font-family:unset;"
+         & "font-size:unset;font-style:unset;font-variant-caps:unset;font-weight:unset;height:unset;"
+         & "hyphens:unset;left:unset;letter-spacing:unset;line-height:unset;list-style-type:unset;"
+         & "margin-bottom:unset;margin-left:unset;margin-right:unset;margin-top:unset;max-height:unset;"
+         & "max-width:unset;min-width:unset;opacity:unset;orphans:unset;outline:unset;outline-color:unset;"
+         & "outline-style:unset;outline-width:unset;padding-bottom:unset;padding-left:unset;"
+         & "padding-right:unset;padding-top:unset;position:unset;quotes:unset;right:unset;text-align:unset;"
+         & "text-decoration:unset;text-indent:unset;text-shadow:unset;text-transform:unset;top:unset;"
+         & "vertical-align:unset;-webkit-region-break-after:unset;-webkit-region-break-before:unset;"
+         & "white-space:unset;widows:unset;width:unset;word-spacing:unset;z-index:unset;"
+         & "box-shadow:unset"">y</p></div></body></html>");
+   declare
+      Up : constant Books.Styles.Computed := Item ("ip").Style;
+      Child : constant Books.Styles.Computed := Item ("ic").Style;
+      Unset : constant Books.Styles.Computed := Item ("iu").Style;
+   begin
+      Assert (Up.Size = 20.0 and then Up.Z_Index = 4 and then Up.Columns = 3 and then Up.Outline_Width = 6.0,
+              "the parent's own");
+      Assert (Child.Size = 20.0 and then Child.Letter_Spacing = Up.Letter_Spacing
+              and then Child.Word_Spacing = Up.Word_Spacing and then Child.Z_Index = 4 and then Child.Columns = 3
+              and then Child.Column_Gap = Up.Column_Gap and then Child.Outline_Width = 6.0
+              and then Child.Line_Width = Up.Line_Width and then Child.Opacity = Up.Opacity
+              and then Child.Box_Blur = Up.Box_Blur and then Child.Shadow_Blur = Up.Shadow_Blur
+              and then Child.Floating = Up.Floating and then Child.Position = Up.Position
+              and then Child.Offset = Up.Offset, "inherited, each property");
+      Assert (Unset.Size = 20.0 and then Unset.Letter_Spacing = Up.Letter_Spacing and then Unset.Z_Index = 0
+              and then Unset.Columns = 0 and then Unset.Outline_Width /= 6.0, "unset: inherited or initial");
+   end;
+   --  Media features: resolution in dppx, dpi and x (the reader's scale is
+   --  1), monochrome, grid and colour, ranges with width on either side,
+   --  height and aspect ratio never; and keywords that turn a property off.
+   Read (Prefix & "<head><style>"
+         & "@media (resolution: 1dppx) {#m1 {z-index:1}} @media (min-resolution: 96dpi) {#m2 {z-index:1}}"
+         & "@media (max-resolution: 2x) {#m3 {z-index:1}} @media (min-resolution: 3x) {#m4 {z-index:1}}"
+         & "@media (monochrome: 0) and (grid: 0) {#m5 {z-index:1}} @media (color: 8) {#m6 {z-index:1}}"
+         & "@media (max-monochrome: 4) {#m7 {z-index:1}} @media (100px &lt; width) {#m8 {z-index:1}}"
+         & "@media (10px &lt; width &lt; 9000px) {#m9 {z-index:1}} @media (height &gt; 10px) {#m10 {z-index:1}}"
+         & "@media (aspect-ratio: 1/1) {#m11 {z-index:1}} @media (orientation: landscape) {#m12 {z-index:1}}"
+         & "@media (width &lt;= 1px) {#m13 {z-index:1}}"
+         & "@media (width &lt; 9000px) {#d1 {z-index:1}} @media (10px&lt;width&lt;9000px) {#d2 {z-index:1}}"
+         & "@media (10px &lt; width &lt;= 9000px) {#d3 {z-index:1}}"
+         & "@media (10px &lt;= width &lt; 900px) {#d4 {z-index:1}}"
+         & "#n1 {float:left;float:none;position:relative;position:static;z-index:3;z-index:auto;clear:left;"
+         & "clear:right;clear:none;columns:3;column-count:auto;column-rule-style:solid;column-rule-style:none;"
+         & "min-width:5px;min-width:auto;max-width:5px;max-width:none;list-style-type:lower-latin;"
+         & "font-variant-caps:all-small-caps;font-variant-caps:normal;quotes:auto;"
+         & "-webkit-region-break-after:always;outline-style:solid;outline-width:2px;outline-color:red}"
+         & "</style></head><body>"
+         & "<p id='m1'>a</p><p id='m2'>a</p><p id='m3'>a</p><p id='m4'>a</p><p id='m5'>a</p><p id='m6'>a</p>"
+         & "<p id='m7'>a</p><p id='m8'>a</p><p id='m9'>a</p><p id='m10'>a</p><p id='m11'>a</p>"
+         & "<p id='m12'>a</p><p id='m13'>a</p><p id='n1'>b</p><p id='d1'>b</p><p id='d2'>b</p><p id='d3'>b</p>"
+         & "<p id='d4'>b</p></body></html>");
+   Assert (Item ("d1").Style.Z_Index = 1 and then Item ("d2").Style.Z_Index = 1
+           and then Item ("d3").Style.Z_Index = 1 and then Item ("d4").Style.Z_Index = 1,
+           "a query's length past a box's longest");
+   Assert (Item ("m1").Style.Z_Index = 1 and then Item ("m2").Style.Z_Index = 1
+           and then Item ("m3").Style.Z_Index = 1 and then Item ("m4").Style.Z_Index = 0
+           and then Item ("m5").Style.Z_Index = 1 and then Item ("m6").Style.Z_Index = 1
+           and then Item ("m7").Style.Z_Index = 1 and then Item ("m8").Style.Z_Index = 1
+           and then Item ("m9").Style.Z_Index = 1 and then Item ("m10").Style.Z_Index = 0
+           and then Item ("m11").Style.Z_Index = 0 and then Item ("m13").Style.Z_Index = 0, "media features");
+   declare
+      N : constant Books.Styles.Computed := Item ("n1").Style;
+   begin
+      Assert (N.Floating = No_Float and then N.Position = Static_Position and then not N.Stacked
+              and then N.Clearing = No_Clear and then N.Columns = 0 and then not N.Rule_On
+              and then N.Min_Width = 0.0 and then N.Max_Width = 0.0 and then N.Marker = Lower_Alpha
+              and then N.Caps = Normal_Caps and then N.Region_After and then N.Outlined
+              and then N.Outline_Width = 2.0, "keywords that turn properties off");
+   end;
    Ada.Directories.Delete_File (File);
 end Test_Documents;

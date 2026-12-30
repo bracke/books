@@ -1,3 +1,4 @@
+with Guikit.Vulkan;
 with Ada.Directories;
 with Ada.Streams;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -110,7 +111,21 @@ procedure Test_Printing is
       Books.Print_Jobs.Open (Work, S, Look, Choice, Result);
       if Result = Books.Print_Jobs.No_Renderer then
          --  No Vulkan renderer without a window here.
-         Ada.Text_IO.Put_Line ("SKIP printed pages: no renderer without a window");
+         --  Why, for a host where it is a surprise: the renderer's own
+         --  answer, small and at the page's size.
+         declare
+            Small, Page : Guikit.Vulkan.Vulkan_Renderer;
+            Small_Status : constant Guikit.Vulkan.Vulkan_Status := Guikit.Vulkan.Initialize_Headless (Small, 16, 16);
+            Page_Status : Guikit.Vulkan.Vulkan_Status;
+         begin
+            Guikit.Vulkan.Shutdown (Small);
+            P.Page_Pixels (Choice, W, H);
+            Page_Status := Guikit.Vulkan.Initialize_Headless (Page, W, H);
+            Guikit.Vulkan.Shutdown (Page);
+            Ada.Text_IO.Put_Line ("SKIP printed pages: no renderer without a window ("
+                                  & Small_Status'Image & ", at" & W'Image & " by" & H'Image & " "
+                                  & Page_Status'Image & ")");
+         end;
          return;
       end if;
       Assert (Result = Books.Print_Jobs.Ready, "the book laid out at the paper's size");

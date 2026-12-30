@@ -850,4 +850,60 @@ begin
                  "a formula's picture is no image of its own");
       end;
    end;
+   --  mspace's named widths, from 1/18 em to 7/18 em, each wider than the
+   --  last, and its widths in ex, px and pt.
+   Read ("<p>" & "<math" & M & " id='w0'><mi>c</mi><mspace width='veryverythinmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w1'><mi>c</mi><mspace width='verythinmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w2'><mi>c</mi><mspace width='thinmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w3'><mi>c</mi><mspace width='mediummathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w4'><mi>c</mi><mspace width='thickmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w5'><mi>c</mi><mspace width='verythickmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w6'><mi>c</mi><mspace width='veryverythickmathspace'/><mi>d</mi></math>"
+         & "<math" & M & " id='w7'><mi>c</mi><mspace width='2ex'/><mi>d</mi></math>"
+         & "<math" & M & " id='w8'><mi>c</mi><mspace width='30px'/><mi>d</mi></math>"
+         & "<math" & M & " id='w9'><mi>c</mi><mspace width='24pt'/><mi>d</mi></math>" & "</p>");
+   declare
+      function Gap (ID : String) return Float is
+         C : constant Books.Layout.Glyph := Find (Character'Pos ('c'), Element (ID));
+         D : constant Books.Layout.Glyph := Find (Character'Pos ('d'), Element (ID));
+      begin
+         return D.X - (C.X + C.Advance);
+      end Gap;
+   begin
+      for I in 1 .. 6 loop
+         Assert (Gap ("w" & Ada.Strings.Fixed.Trim (I'Image, Ada.Strings.Left))
+                 > Gap ("w" & Ada.Strings.Fixed.Trim (Integer'Image (I - 1), Ada.Strings.Left)),
+                 "named space" & I'Image);
+      end loop;
+      Assert (Gap ("w7") > 0.0 and then abs (Gap ("w8") - 30.0) < 1.5 and then abs (Gap ("w9") - 32.0) < 1.5,
+              "ex, px and pt" & Gap ("w7")'Image & Gap ("w8")'Image & Gap ("w9")'Image);
+   end;
+   --  Set without the maths font: a root drawn as its sign and a rule
+   --  over the radicand, its index smaller before it; fences stretched to
+   --  what they hold; each common shape as tall as the table says.
+   Read ("<math" & M & " display='block' id='pr'><msqrt><mfrac><mi>a</mi><mi>b</mi></mfrac></msqrt><mo>+</mo>"
+         & "<mroot><mi>x</mi><mn>3</mn></mroot><mo>=</mo><mrow><mo>(</mo><mfrac><mfrac><mi>p</mi><mi>q</mi></mfrac>"
+         & "<mi>j</mi></mfrac><mo>)</mo></mrow><mo>&#x2212;</mo><mi>&#x3B1;</mi><mo>,</mo><mi>g</mi><mo>*</mo>"
+         & "<mi>bdfhiklt</mi><mo>[</mo><mo>&#x2264;</mo><mo>]</mo><mo>&#x2211;</mo><mi>A</mi><mn>7</mn></math>");
+   declare
+      function Width_Of (C : Natural; Node : Positive) return Float is (if C + Node > 0 then 10.0 else 0.0);
+      function Set is new Books.Math.Typeset (Width_Of);
+      Plain : constant Books.Math.Box := Set (S.Doc, Element ("pr"), Face => null);
+      Signs, Rules : Natural := 0;
+      Paren_Scale : Float := 0.0;
+   begin
+      for P of Plain.Pieces loop
+         if P.Codepoint = 16#221A# then
+            Signs := Signs + 1;
+         elsif P.Codepoint = Books.Math.Bar then
+            Rules := Rules + 1;
+         elsif P.Codepoint = Character'Pos ('(') then
+            Paren_Scale := Float'Max (Paren_Scale, P.Scale);
+         end if;
+      end loop;
+      Assert (Signs = 2 and then Rules >= 4 and then (for all P of Plain.Pieces => P.Glyph = 0),
+              "roots without the font" & Signs'Image & Rules'Image);
+      Assert (Paren_Scale > 1.2 and then Plain.Height > 20.0 and then Plain.Depth > 10.0,
+              "fences stretched" & Paren_Scale'Image & Plain.Height'Image & Plain.Depth'Image);
+   end;
 end Test_Math;
