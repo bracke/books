@@ -189,12 +189,14 @@ begin
         & "<item id='a' href='audio/one.wav' media-type='audio/wav'/>"
         & "</manifest><spine><itemref idref='c'/><itemref idref='t'/><itemref idref='h'/></spine></package>";
       Chapter : Unbounded_String := To_Unbounded_String
-        ("<html xmlns='http://www.w3.org/1999/xhtml'><head><style>"
+        ("<html xmlns='http://www.w3.org/1999/xhtml' xmlns:epub='http://www.idpf.org/2007/ops'><head><style>"
          & ".-epub-media-overlay-active { background-color: #ffff00; color: #000080 }"
          & " p.-epub-media-overlay-active { color: #800000 }"
          & " .other .-epub-media-overlay-active { color: #008000 } .-epub-media-overlay-active:first-child"
          & " { background-color: #00ff00 } .-epub-media-overlay-active b { font-weight: bold;"
-         & " text-decoration: underline } .-epub-media-overlay-playing p { color: #808080 }</style></head><body>");
+         & " text-decoration: underline } .-epub-media-overlay-playing p { color: #808080; opacity: 0.5 }"
+         & " .-epub-media-overlay-active + p { font-style: italic; border: 2px solid #ff0000;"
+         & " outline: #0000ff dashed thick; text-shadow: 1px 2px 3px rgb(0, 0, 0), 4px 4px red }</style></head><body>");
       Smil : Unbounded_String := To_Unbounded_String (NS);
       Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
       Font : Textrender.Renderer;
@@ -202,8 +204,13 @@ begin
       First : Natural;
    begin
       for I in 1 .. 40 loop
-         Append (Chapter, "<p id='p" & Trim (I) & "'>" & (if I = 3 then "<b>" else "") & "Paragraph" & I'Image
-                 & (if I = 3 then "</b>" else "") & " is read aloud by the narrator of this book.</p>");
+         --  Marked in the chapter only: the 37th a page number, the 38th
+         --  and 39th in an aside.
+         Append (Chapter, (if I = 38 then "<aside>" else "") & "<p id='p" & Trim (I) & "'"
+                 & (if I = 37 then " epub:type='pagebreak'" else "") & ">" & (if I = 3 then "<b>" else "")
+                 & "Paragraph" & I'Image & (if I = 3 then "</b>" else "")
+                 & " is read aloud by the narrator of this book.</p>"
+                 & (if I = 39 then "</aside>" else ""));
          Append (Smil, "<par><text src='../one.xhtml#p" & Trim (I) & "'/><audio src='../audio/one.wav' clipBegin='"
                  & Trim (50 * (I - 1)) & "ms' clipEnd='" & Trim (50 * I) & "ms'/></par>");
       end loop;
@@ -268,6 +275,16 @@ begin
       Load_Narration (S, Stop, Status);
       Assert (Status = OK and then Natural (S.Narration.Length) = 41,
               "41 clips, the one whose audio the book lacks left out:" & S.Narration.Length'Image);
+      --  What the chapter says of them, where the narration file does not:
+      --  a page number; an aside, escaped past its last clip.
+      Assert (S.Narration (37).Kinds (Page_Numbers) and then not S.Narration (36).Kinds (Page_Numbers),
+              "a page number, by the chapter's epub:type");
+      Assert (S.Narration (38).Kinds (Sidebars) and then S.Narration (39).Kinds (Sidebars)
+              and then not S.Narration (40).Kinds (Sidebars), "an aside, as a sidebar");
+      Assert (S.Narration (38).Escape_End = S.Narration (39).Par
+              and then S.Narration (39).Escape_End = S.Narration (39).Par
+              and then S.Narration (40).Escape_End = 0 and then S.Narration (37).Escape_End = 0,
+              "the aside escaped past its last clip");
       --  From the start: the first paragraph, highlighted.
       Assert (Narrate_From (S, 0) = 1 and then S.Narrated = 1 and then S.Spoken_End > S.Spoken
               and then Ada.Strings.Fixed.Index (Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End), "Paragraph 1 ") = 1
@@ -287,9 +304,24 @@ begin
          --  Another, while it plays: the playback class's colour.
          Assert (Paint ("p5").Ink = "#808080" and then Length (Paint ("p5").Paper) = 0,
                  "the rest, while it plays: " & Show (Paint ("p5")));
+         Assert (Paint ("p5").Faded_Set and then Paint ("p5").Faded, "and fainter");
          Narrate (S, 2);
          Assert (Paint ("p2").Ink = "#800000" and then Paint ("p2").Paper = "#ffff00",
                  "the second: " & Show (Paint ("p2")));
+         --  The paragraph after it, reached by +: italic, in a border of its
+         --  own, and its bold text inside that border.
+         Assert (Paint ("p3").Slanted and then Paint ("p3").Italic and then Paint ("p3").Bordered
+                 and then Paint ("p3").Border_Width = 2 and then Paint ("p3").Border_Ink = "#ff0000"
+                 and then Paint ("p3", 1).Bordered, "the next, by +: " & Paint ("p3").Border_Width'Image);
+         Assert (not Paint ("p2").Slanted and then not Paint ("p4").Bordered, "not the one read, nor one past");
+         --  Its outline (thick: 5 pixels) and its first shadow, the blur left
+         --  out.
+         Assert (Paint ("p3").Outline_Width = 5 and then Paint ("p3").Outline_Ink = "#0000ff",
+                 "the outline:" & Paint ("p3").Outline_Width'Image);
+         Assert (Paint ("p3").Shadow_Set and then Paint ("p3").Shadowed and then Paint ("p3").Shadow_X = 1
+                 and then Paint ("p3").Shadow_Y = 2 and then Paint ("p3").Shadow_Ink = "rgb(0, 0, 0)",
+                 "the shadow:" & Paint ("p3").Shadow_X'Image & Paint ("p3").Shadow_Y'Image & " "
+                 & To_String (Paint ("p3").Shadow_Ink));
          --  A descendant reached by its own rule: bold and underlined, in
          --  the colours of the element around it.
          Narrate (S, 3);

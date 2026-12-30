@@ -63,6 +63,16 @@ package Books.Styles is
       Lines : Sides := [others => False];
       Kinds : Side_Kinds := [others => Solid];
       Inks : Side_Inks;
+      --  opacity (0 to 1); the outline, drawn where its style is one, its
+      --  width and colour ("" for the text's); the first text-shadow's
+      --  offset and colour, where there is one. Only narration draws them.
+      Opacity : Float range 0.0 .. 1.0 := 1.0;
+      Outlined : Boolean := False;
+      Outline_Width : Float range 0.0 .. 64.0 := 3.0;
+      Outline_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      Shadowed : Boolean := False;
+      Shadow_X, Shadow_Y : Float range -64.0 .. 64.0 := 0.0;
+      Shadow_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;
@@ -210,12 +220,29 @@ package Books.Styles is
    procedure Override (C : in out Computed; E : XML.Element; Options : Preferences);
    package Table is new Ada.Containers.Vectors (Positive, Computed);
    --  What a narration's class changes in how an element is drawn: its
-   --  colour and background colour ("" for unchanged), its decoration and
-   --  whether it is bold, where the class's rules set them.
+   --  colour and background colour ("" for unchanged), its decoration,
+   --  whether it is bold, whether italic, a border drawn round it (its
+   --  width in pixels, 0 for none, and colour, "" for the text's), whether
+   --  it is fainter, its outline and its text's shadow, where the class's
+   --  rules set them.
    type Narration_Paint is record
       Ink, Paper : Ada.Strings.Unbounded.Unbounded_String;
       Decorated, Underline, Strike : Boolean := False;
       Weighted, Bold : Boolean := False;
+      Slanted, Italic : Boolean := False;
+      Bordered : Boolean := False;
+      Border_Width : Natural := 0;
+      Border_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      --  Drawn fainter, where its opacity is under 0.75 (Books draws in its
+      --  theme's colours, so in its muted text colour); an outline round it
+      --  outside its border (width in pixels, 0 for none); a shadow under
+      --  its text, offset in pixels.
+      Faded_Set, Faded : Boolean := False;
+      Outline_Width : Natural := 0;
+      Outline_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      Shadow_Set, Shadowed : Boolean := False;
+      Shadow_X, Shadow_Y : Integer := 0;
+      Shadow_Ink : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    --  An element's paint, by its node.
    package Paints is new Ada.Containers.Ordered_Maps (Positive, Narration_Paint);

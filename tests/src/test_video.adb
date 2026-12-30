@@ -5,6 +5,7 @@ with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Documents;
+with Books.XML;
 with Books.Errors; use Books.Errors;
 with Books.Reader; use Books.Reader;
 with Books.Rendering;
@@ -78,7 +79,10 @@ procedure Test_Video is
      & "<audio id='a' controls='' src='media/tone.wav'>No sound here.</audio>"
      & "<audio id='h' src='media/tone.wav'>Hidden sound.</audio>"
      & "<video id='t' src='media/clip.y4m'><track kind='subtitles' src='media/de.srt' srclang='de'/>"
-     & "<track kind='chapters' src='media/en.vtt' default=''/><track src='media/en.vtt' srclang='en-GB'/></video>"
+     & "<track kind='chapters' src='media/en.vtt' default=''/><track src='media/en.vtt' srclang='en-GB'/>"
+     & "<track kind='descriptions' src='media/de.srt' srclang='de'/><track kind='metadata' src='media/en.vtt'/></video>"
+     & "<audio id='g' autoplay='' loop='' src='media/tone.wav'/>"
+     & "<audio id='m' autoplay='' muted='' src='media/tone.wav'/>"
      & "</body></html>";
    Font : Textrender.Renderer;
    S : aliased Session;
@@ -128,6 +132,19 @@ begin
          Assert (S.Doc.Videos.Contains (T) and then S.Doc.Videos (T).Track = "media/en.vtt"
                  and then S.Doc.Videos (T).Track_Kind = "vtt",
                  "the track in the book's language: " & To_String (S.Doc.Videos (T).Track));
+         --  Its chapters (the default one) and descriptions (the only one);
+         --  no metadata track.
+         Assert (S.Doc.Videos (T).Chapters = "media/en.vtt" and then S.Doc.Videos (T).Chapters_Kind = "vtt"
+                 and then S.Doc.Videos (T).Descriptions = "media/de.srt"
+                 and then S.Doc.Videos (T).Descriptions_Kind = "srt", "its chapters and descriptions");
+         Assert (S.Doc.Videos (V).Chapters = "" and then S.Doc.Videos (V).Descriptions = "", "none for the first");
+         --  A sound that plays itself, with no controls: heard while the
+         --  chapter is shown, not drawn; a muted one not at all.
+         Assert (S.Doc.Background_Node /= 0
+                 and then Books.XML.Get (S.Doc.Tree (S.Doc.Background_Node), "id") = "g", "the background sound");
+         Assert (S.Doc.Background.Path = "media/tone.wav" and then S.Doc.Background.Looping
+                 and then S.Doc.Background.Sound_Only and then not S.Doc.Videos.Contains (S.Doc.Background_Node),
+                 "the chapter's background sound");
       end;
       --  Their content is the fallback of readers without video.
       Assert (Index (S.Doc.Visible, "Fallback") = 0 and then Index (S.Doc.Visible, "No video") = 0,
@@ -210,15 +227,18 @@ begin
          T : constant Natural := Books.Documents.Anchor (S.Doc, "t");
       begin
          Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "media"));
-         Assert (Ask_Media (S, To_String (S.Doc.Videos (T).Path), To_String (S.Doc.Videos (T).Track)),
+         Assert (Ask_Media (S, To_String (S.Doc.Videos (T).Path), To_String (S.Doc.Videos (T).Track),
+                            To_String (S.Doc.Videos (T).Chapters), To_String (S.Doc.Videos (T).Descriptions)),
                  "its file asked for");
          Start_Work (S, Worker);
          Process (Worker, Font);
          Collect (S, Worker);
          Assert (S.Media_Status = OK and then S.Media_For = "media/clip.y4m"
                  and then Natural (Ada.Directories.Size (To_String (S.Media_File))) = Clip'Length
-                 and then Ada.Strings.Fixed.Index (To_String (S.Track_Data), "Hello") > 0,
-                 "its copy and its track, read");
+                 and then Ada.Strings.Fixed.Index (To_String (S.Track_Data), "Hello") > 0
+                 and then Ada.Strings.Fixed.Index (To_String (S.Chapters_Data), "Hello") > 0
+                 and then Ada.Strings.Fixed.Index (To_String (S.Descriptions_Data), "Hallo") > 0,
+                 "its copy and its tracks, read");
          Player.Play_File (To_String (S.Media_File), Status, Sound => False, Name_Shown => "Books");
          Assert (Status = Videolib.Ok, "it plays: " & Status'Image);
          while Player.Serial = 0 and then Ada.Calendar.Clock < Until_Time loop

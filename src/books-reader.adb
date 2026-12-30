@@ -4,6 +4,7 @@ with Ada.Unchecked_Deallocation;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Books.CFI;
+with Books.XML;
 with I18N.Segmentation;
 with Books.Sentences;
 with Books.Files;
@@ -858,13 +859,18 @@ package body Books.Reader is
    end Ask_Note;
 
 
-   function Ask_Media (S : in out Session; Path : String; Track : String := "") return Boolean is
+   function Ask_Media
+     (S : in out Session; Path : String; Track : String := ""; Chapters : String := ""; Descriptions : String := "")
+      return Boolean
+   is
    begin
       if S.Loading or else S.Pending /= Idle then
          return False;
       end if;
       S.Media_Wanted := To_Unbounded_String (Path);
       S.Track_Wanted := To_Unbounded_String (Track);
+      S.Chapters_Wanted := To_Unbounded_String (Chapters);
+      S.Descriptions_Wanted := To_Unbounded_String (Descriptions);
       S.Pending := Load_Media;
       return True;
    end Ask_Media;
@@ -1241,6 +1247,54 @@ package body Books.Reader is
       return "";
    end Narration_Path;
 
+   --  What the chapter's own text says of each clip's element and the
+   --  elements around it (Overlays.Element_Kinds): its kinds added to the
+   --  narration file's, and, where the file names no escapable structure,
+   --  the outermost escapable one in the text escaped to past the last clip
+   --  read inside it.
+   procedure Mark_From_Text (S : in out Session) is
+      EPUB : constant String := "http://www.idpf.org/2007/ops";
+      Doc : Documents.Chapter renames S.Doc;
+      Outer : array (1 .. Natural (S.Narration.Length)) of Natural := [others => 0];
+   begin
+      for I in Outer'Range loop
+         declare
+            Clip : Overlays.Clip renames S.Narration (I);
+            N : Natural :=
+              (if Length (Clip.Fragment) = 0 then 0 else Documents.Anchor (Doc, To_String (Clip.Fragment)));
+         begin
+            while N /= 0 loop
+               if not Doc.Tree (N).Is_Text then
+                  declare
+                     E : XML.Element renames Doc.Tree (N);
+                     Kinds : Overlays.Kind_Set;
+                     Escapes : Boolean;
+                  begin
+                     exit when To_String (E.Name) = "body";
+                     Overlays.Element_Kinds
+                       (To_String (E.Name), XML.Get (E, "type", EPUB), XML.Get (E, "role"), Kinds, Escapes);
+                     for K in Overlays.Skippable loop
+                        Clip.Kinds (K) := Clip.Kinds (K) or else Kinds (K);
+                     end loop;
+                     if Escapes then
+                        Outer (I) := N;
+                     end if;
+                  end;
+               end if;
+               N := Doc.Tree (N).Parent;
+            end loop;
+         end;
+      end loop;
+      for I in Outer'Range loop
+         if Outer (I) /= 0 and then S.Narration (I).Escape_End = 0 then
+            for J in I .. Outer'Last loop
+               exit when Outer (J) /= Outer (I);
+               S.Narration (I).Escape_End := Natural'Max (S.Narration (I).Escape_End, S.Narration (J).Par);
+            end loop;
+         end if;
+      end loop;
+   end Mark_From_Text;
+
    procedure Load_Narration (S : in out Session; Stop : Jobs.Cancellation; Status : out Errors.Code) is
       Path : constant String := Narration_Path (S);
       Chapter_Path : Unbounded_String;
@@ -1276,6 +1330,7 @@ package body Books.Reader is
          end loop;
          S.Narration := Kept;
       end;
+      Mark_From_Text (S);
       if Status = OK and then S.Narration.Is_Empty then
          Status := Missing;
       end if;
@@ -1402,6 +1457,32 @@ package body Books.Reader is
                      Result.Weighted := True;
                      Result.Bold := P.Bold;
                   end if;
+                  if not Result.Slanted and then P.Slanted then
+                     Result.Slanted := True;
+                     Result.Italic := P.Italic;
+                  end if;
+                  --  The nearest border: drawn round all of that element's
+                  --  text.
+                  if not Result.Faded_Set and then P.Faded_Set then
+                     Result.Faded_Set := True;
+                     Result.Faded := P.Faded;
+                  end if;
+                  if Result.Outline_Width = 0 and then P.Outline_Width > 0 then
+                     Result.Outline_Width := P.Outline_Width;
+                     Result.Outline_Ink := P.Outline_Ink;
+                  end if;
+                  if not Result.Shadow_Set and then P.Shadow_Set then
+                     Result.Shadow_Set := True;
+                     Result.Shadowed := P.Shadowed;
+                     Result.Shadow_X := P.Shadow_X;
+                     Result.Shadow_Y := P.Shadow_Y;
+                     Result.Shadow_Ink := P.Shadow_Ink;
+                  end if;
+                  if not Result.Bordered and then P.Bordered then
+                     Result.Bordered := True;
+                     Result.Border_Width := P.Border_Width;
+                     Result.Border_Ink := P.Border_Ink;
+                  end if;
                end;
             end if;
             exit when N = Top;
@@ -1436,7 +1517,9 @@ package body Books.Reader is
                end if;
             end loop;
          end if;
-         if Read /= 0 and then Node >= Read and then Node <= Doc.Tree (Read).Last then
+         --  The element read, its descendants, and the later siblings its
+         --  class reaches (+ or ~): all in its map.
+         if Read /= 0 and then Node >= Read then
             declare
                Found : constant Styles.Paint_Sets.Cursor := Doc.Active_Paints.Find (Read);
             begin
@@ -2301,6 +2384,10 @@ package body Books.Reader is
       Candidate.Large_Wanted := S.Large_Wanted;
       Candidate.Media_Wanted := S.Media_Wanted;
       Candidate.Track_Wanted := S.Track_Wanted;
+      Candidate.Chapters_Wanted := S.Chapters_Wanted;
+      Candidate.Descriptions_Wanted := S.Descriptions_Wanted;
+      Candidate.Chapters_Data := Null_Unbounded_String;
+      Candidate.Descriptions_Data := Null_Unbounded_String;
       Candidate.Media_File := Null_Unbounded_String;
       Candidate.Track_Data := Null_Unbounded_String;
       Candidate.Word_Counts := S.Word_Counts;
@@ -2331,16 +2418,26 @@ package body Books.Reader is
             --  Copied here, not on the window's task: the file can be large.
             Containers.Copy_Out (Candidate.Book, To_String (Candidate.Media_Wanted), Candidate.Stop,
                                  Candidate.Media_File, Candidate.Media_Status);
-            if Candidate.Media_Status = OK and then Length (Candidate.Track_Wanted) > 0 then
-               declare
-                  Data : constant Containers.Resource :=
-                    Containers.Read (Candidate.Book, To_String (Candidate.Track_Wanted), Candidate.Stop, 1_048_576);
+            declare
+               procedure Read_Track (Wanted : Unbounded_String; Into : out Unbounded_String) is
                begin
-                  if Data.Status = OK then
-                     Candidate.Track_Data := Data.Data;
+                  Into := Null_Unbounded_String;
+                  if Candidate.Media_Status = OK and then Length (Wanted) > 0 then
+                     declare
+                        Data : constant Containers.Resource :=
+                          Containers.Read (Candidate.Book, To_String (Wanted), Candidate.Stop, 1_048_576);
+                     begin
+                        if Data.Status = OK then
+                           Into := Data.Data;
+                        end if;
+                     end;
                   end if;
-               end;
-            end if;
+               end Read_Track;
+            begin
+               Read_Track (Candidate.Track_Wanted, Candidate.Track_Data);
+               Read_Track (Candidate.Chapters_Wanted, Candidate.Chapters_Data);
+               Read_Track (Candidate.Descriptions_Wanted, Candidate.Descriptions_Data);
+            end;
             if Candidate.Stop.Requested then
                Containers.Remove_Media (To_String (Candidate.Media_File));
                Candidate.Media_File := Null_Unbounded_String;
@@ -2406,9 +2503,13 @@ package body Books.Reader is
          S.Media_For := Candidate.Media_Wanted;
          S.Media_File := Candidate.Media_File;
          S.Track_Data := Candidate.Track_Data;
+         S.Chapters_Data := Candidate.Chapters_Data;
+         S.Descriptions_Data := Candidate.Descriptions_Data;
          S.Media_Status := Candidate.Media_Status;
          Candidate.Media_File := Null_Unbounded_String;
          Candidate.Track_Data := Null_Unbounded_String;
+         Candidate.Chapters_Data := Null_Unbounded_String;
+         Candidate.Descriptions_Data := Null_Unbounded_String;
          return;
       elsif Candidate.Pending = Look_Note then
          --  Notes that cannot be built are not shown; the link is followed.

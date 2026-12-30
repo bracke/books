@@ -67,6 +67,19 @@ package Books.Overlays is
    --  be moved to go from A to B.
    function Follows (A, B : Clip) return Boolean;
 
+   --  The skippable kinds an epub:type value (Kind, its words) names, and
+   --  whether it names an escapable structure.
+   function Kinds_Of (Kind : String) return Kind_Set;
+   function Escapable (Kind : String) return Boolean;
+
+   --  The kinds a chapter's element is, by its epub:type, its role (ARIA's
+   --  doc-pagebreak, doc-footnote, doc-endnote, doc-endnotes, doc-noteref,
+   --  doc-note and complementary) and its name (a table or list, or one of
+   --  their rows, cells or items; an aside with no epub:type is a sidebar),
+   --  and whether it is escapable (those, a figure, or an aside).
+   procedure Element_Kinds
+     (Name, Kind, Role : String; Kinds : out Kind_Set; Escapes : out Boolean);
+
    --  Whether a clip is part of a structure Skip leaves out.
    function Skipped (Item : Clip; Skip : Kind_Set) return Boolean is
      (for some K in Skippable => Skip (K) and then Item.Kinds (K));

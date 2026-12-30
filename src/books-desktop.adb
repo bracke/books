@@ -323,6 +323,15 @@ package body Books.Desktop is
       Movie_Sound_Only, Movie_Has_Script : Boolean := False;
       Subtitles_On : Boolean := True;
       Movie_File, Movie_Track, Movie_Track_Kind : Unbounded_String;
+      --  Its chapters track and its descriptions track, as asked for and as
+      --  read; the last description spoken (0 for none yet); whether they
+      --  are spoken (D); and whether it is the chapter's background sound,
+      --  heard while the chapter is shown, never drawn.
+      Movie_Chapters, Movie_Chapters_Kind, Movie_Descriptions, Movie_Descriptions_Kind : Unbounded_String;
+      Movie_Description_Cues : Videolib.Subtitles.Cue_Track;
+      Described : Natural := 0;
+      Describe_On : Boolean := False;
+      Movie_Hidden : Boolean := False;
       Movie_Duration : Natural := 0;
       Movie_Script : Videolib.Subtitles.Scripts.Script;
       Autoplayed_Tab : Tab;
@@ -829,6 +838,13 @@ package body Books.Desktop is
          Containers.Remove_Media (To_String (Movie_File));
          Movie_File := Null_Unbounded_String;
          Movie_Has_Script := False;
+         Movie_Hidden := False;
+         Movie_Description_Cues := Videolib.Subtitles.Empty;
+         V.Video_Marks.Clear;
+         if Described > 0 and then not Aloud then
+            Hostkit.Speech.Stop;
+         end if;
+         Described := 0;
          V.Video_Position := 0;
          V.Video_Duration := 0;
          Movie_Tab := null;
@@ -915,6 +931,7 @@ package body Books.Desktop is
             Movie.Seek (Videolib.Tick (Ms) * 1_000_000);
          end if;
          Movie_Serial := 0;
+         Described := 0;
          if Win /= null then
             Win.Dirty := True;
          end if;
@@ -958,8 +975,9 @@ package body Books.Desktop is
       --  there pauses, a paused one goes on, an ended one starts again.
       --  Reading aloud stops: one sound at a time.
       procedure Play_Video (S : Tab; Node : Positive) is
+         Hidden : constant Boolean := Node = S.Doc.Background_Node and then Length (S.Doc.Background.Path) > 0;
       begin
-         if not S.Doc.Videos.Contains (Node) then
+         if not Hidden and then not S.Doc.Videos.Contains (Node) then
             return;
          elsif Movie_Tab = S and then Movie_Node = Node and then Movie_Occurrence = Natural (S.Doc.Occurrence)
            and then not Movie_Waiting
@@ -970,8 +988,13 @@ package body Books.Desktop is
          Stop_Video;
          Stop_Aloud;
          declare
-            Item : constant Documents.Video := S.Doc.Videos (Node);
+            Item : constant Documents.Video := (if Hidden then S.Doc.Background else S.Doc.Videos (Node));
          begin
+            Movie_Hidden := Hidden;
+            Movie_Chapters := Item.Chapters;
+            Movie_Chapters_Kind := Item.Chapters_Kind;
+            Movie_Descriptions := Item.Descriptions;
+            Movie_Descriptions_Kind := Item.Descriptions_Kind;
             Movie_Tab := S;
             Movie_Node := Node;
             Movie_Occurrence := Natural (S.Doc.Occurrence);
@@ -983,12 +1006,15 @@ package body Books.Desktop is
             Movie_Track_Kind := Item.Track_Kind;
             Movie_Track := Item.Track;
             Movie_Waiting := True;
-            Movie_Asked := Reader.Ask_Media (S.all, To_String (Item.Path), To_String (Item.Track));
+            Movie_Asked := Reader.Ask_Media (S.all, To_String (Item.Path), To_String (Item.Track),
+                                             To_String (Item.Chapters), To_String (Item.Descriptions));
             if Movie_Asked then
                Pump;
             end if;
          end;
-         V.Announcement := To_Unbounded_String (Text ("video.playing"));
+         if not Hidden then
+            V.Announcement := To_Unbounded_String (Text ("video.playing"));
+         end if;
       end Play_Video;
 
       --  A click at X, Y of Page on video (or sound) Node: on the controls of
@@ -1006,8 +1032,23 @@ package body Books.Desktop is
                if Y >= Parts.Top and then X >= Parts.Bar_X - 4.0 and then X <= Parts.Bar_X + Parts.Bar_Width + 4.0
                  and then Movie_Duration > 0
                then
-                  Seek_Movie (Natural (Float (Movie_Duration)
-                                       * Float'Max (0.0, Float'Min (1.0, (X - Parts.Bar_X) / Parts.Bar_Width))));
+                  declare
+                     Wanted : Natural :=
+                       Natural (Float (Movie_Duration)
+                                * Float'Max (0.0, Float'Min (1.0, (X - Parts.Bar_X) / Parts.Bar_Width)));
+                  begin
+                     --  To a chapter's start where the click is within six
+                     --  pixels of its mark.
+                     for M of V.Video_Marks loop
+                        if abs (X - (Parts.Bar_X + Parts.Bar_Width * Float (M) / Float (Movie_Duration)))
+                          <= 6.0 * V.Scale
+                        then
+                           Wanted := M;
+                           exit;
+                        end if;
+                     end loop;
+                     Seek_Movie (Wanted);
+                  end;
                   return;
                elsif Y >= Parts.Top and then X >= BX + Parts.Button then
                   return;
@@ -1051,6 +1092,26 @@ package body Books.Desktop is
             Movie.Show_Subtitles (Movie_Script);
          end if;
       end Show_Track;
+
+      --  Cues of a WebVTT or SRT track read with the video (Kind vtt or srt),
+      --  their markup left out; none where they do not read.
+      function Cues_Of (Data, Kind : Unbounded_String) return Videolib.Subtitles.Cue_Track is
+         use type Videolib.Status_Code;
+         Bytes : Videolib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Length (Data)));
+         Status : Videolib.Status_Code := Videolib.Ok;
+         Cues : Videolib.Subtitles.Cue_Track;
+      begin
+         if Length (Data) = 0 or else To_String (Kind) not in "vtt" | "srt" then
+            return Videolib.Subtitles.Empty;
+         end if;
+         for I in Bytes'Range loop
+            Bytes (I) := Character'Pos (Element (Data, Positive (I)));
+         end loop;
+         Videolib.Subtitles.Parse
+           (Bytes, (if To_String (Kind) = "vtt" then Videolib.Subtitles.WebVTT else Videolib.Subtitles.SRT), Cues,
+            Status, (Markup => Videolib.Subtitles.Strip_Markup, Errors => Videolib.Subtitles.Skip_Cue));
+         return (if Status = Videolib.Ok then Cues else Videolib.Subtitles.Empty);
+      end Cues_Of;
 
       --  Start what Play_Video asked for, its file copied out: Status not
       --  Ok where it cannot play.
@@ -1096,11 +1157,55 @@ package body Books.Desktop is
                Ok := Status = Videolib.Ok;
                if Ok then
                   Show_Track (S.Track_Data);
+                  --  Its chapters' starts, marked on the seek bar; its
+                  --  descriptions, spoken as they come where D asks.
+                  declare
+                     use type Videolib.Tick;
+                     Marks : constant Videolib.Subtitles.Cue_Track := Cues_Of (S.Chapters_Data, Movie_Chapters_Kind);
+                  begin
+                     V.Video_Marks.Clear;
+                     for I in 1 .. Videolib.Subtitles.Length (Marks) loop
+                        exit when Natural (V.Video_Marks.Length) >= 256;
+                        V.Video_Marks.Append
+                          (Natural (Videolib.Tick'Min
+                             (Videolib.Tick (Natural'Last),
+                              Videolib.Tick'Max (0, Videolib.Subtitles.Element (Marks, I).Start) / 1_000_000)));
+                     end loop;
+                  end;
+                  Movie_Description_Cues := Cues_Of (S.Descriptions_Data, Movie_Descriptions_Kind);
+                  Described := 0;
                end if;
             end;
          end if;
          S.Track_Data := Null_Unbounded_String;
+         S.Chapters_Data := Null_Unbounded_String;
+         S.Descriptions_Data := Null_Unbounded_String;
       end Start_Movie;
+
+      --  Its description for now, spoken once as it begins, where D asks
+      --  and reading aloud is not.
+      procedure Describe_Now (S : Tab) is
+         use type Videolib.Tick;
+         Now : constant Videolib.Tick := Videolib.Tick (Movie_Position) * 1_000_000;
+      begin
+         if not Describe_On or else Aloud or else Headless then
+            return;
+         end if;
+         for I in Described + 1 .. Videolib.Subtitles.Length (Movie_Description_Cues) loop
+            declare
+               Cue : constant Videolib.Subtitles.Cue := Videolib.Subtitles.Element (Movie_Description_Cues, I);
+            begin
+               exit when Cue.Start > Now;
+               if Now < Cue.Finish then
+                  Described := I;
+                  if Hostkit.Speech.Speak (To_String (Cue.Text), To_String (S.Pub.Language)) then
+                     null;
+                  end if;
+                  exit;
+               end if;
+            end;
+         end loop;
+      end Describe_Now;
 
       --  The picture of the video played in place for the page, drawn at the
       --  size it is shown at (at most 3840 by 2160): straight into the
@@ -1199,15 +1304,22 @@ package body Books.Desktop is
          then
             declare
                Node : constant Natural := Reader.First_Video (S.all);
+               Already : constant Boolean :=
+                 Autoplayed_Tab = S and then Autoplayed_Occurrence = Natural (S.Doc.Occurrence);
             begin
                if Node /= 0 and then S.Doc.Videos (Node).Autoplay
-                 and then not (Autoplayed_Tab = S and then Autoplayed_Occurrence = Natural (S.Doc.Occurrence)
-                               and then Autoplayed_Node = Node)
+                 and then not (Already and then Autoplayed_Node = Node)
                then
                   Autoplayed_Tab := S;
                   Autoplayed_Occurrence := Natural (S.Doc.Occurrence);
                   Autoplayed_Node := Node;
                   Play_Video (S, Node);
+               elsif S.Doc.Background_Node /= 0 and then not Already then
+                  --  The chapter's background sound, once as it is shown.
+                  Autoplayed_Tab := S;
+                  Autoplayed_Occurrence := Natural (S.Doc.Occurrence);
+                  Autoplayed_Node := S.Doc.Background_Node;
+                  Play_Video (S, S.Doc.Background_Node);
                end if;
             end;
          end if;
@@ -1220,8 +1332,8 @@ package body Books.Desktop is
             end if;
             return;
          elsif S /= Movie_Tab or else S.Loading or else Natural (S.Doc.Occurrence) /= Movie_Occurrence
-           or else not S.Doc.Videos.Contains (Movie_Node)
-           or else (V.Display /= Rendering.Continuous and then S.Pending = Reader.Idle
+           or else (not Movie_Hidden and then not S.Doc.Videos.Contains (Movie_Node))
+           or else (not Movie_Hidden and then V.Display /= Rendering.Continuous and then S.Pending = Reader.Idle
                     and then not Reader.On_Pages
                       (S.all, Movie_Node, Integer'Max (1, S.Page - (if Two (V) then 1 else 0)),
                        S.Page + (if Two (V) then 1 else 0)))
@@ -1233,7 +1345,8 @@ package body Books.Desktop is
          V.Video_Occurrence := Movie_Occurrence;
          if Movie_Waiting then
             if not Movie_Asked then
-               Movie_Asked := Reader.Ask_Media (S.all, To_String (Movie_Path), To_String (Movie_Track));
+               Movie_Asked := Reader.Ask_Media (S.all, To_String (Movie_Path), To_String (Movie_Track),
+                                                To_String (Movie_Chapters), To_String (Movie_Descriptions));
                if Movie_Asked then
                   Pump;
                end if;
@@ -1291,6 +1404,9 @@ package body Books.Desktop is
             end if;
             V.Video_Position := Shown;
          end;
+         if not Movie_Sound_Only and then Movie_State = Media_Playing then
+            Describe_Now (S);
+         end if;
       end Follow_Video;
 
       --  Whether a video or sound plays, or waits for its file: the window
@@ -2249,6 +2365,7 @@ package body Books.Desktop is
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.F7, Settings.Typeset => K.Y,
                Settings.View_Picture => K.Z, Settings.Look_Up => K.K, Settings.Read_Aloud => K.R,
                Settings.Skip_Part => K.E, Settings.Play_Video => K.V, Settings.Subtitles => K.C,
+               Settings.Descriptions => K.D,
                Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
@@ -3526,6 +3643,14 @@ package body Books.Desktop is
                end if;
                Movie_Serial := 0;
             end if;
+         elsif Key = K.D and then not E.Primary and then not E.Alt then
+            --  The video's descriptions spoken as they come, or not.
+            Describe_On := not Describe_On;
+            if not Describe_On and then Described > 0 and then not Aloud then
+               Hostkit.Speech.Stop;
+            end if;
+            Described := 0;
+            V.Announcement := To_Unbounded_String (Text (if Describe_On then "video.describing" else "video.quiet"));
          elsif Key = K.V and then not E.Primary and then not E.Alt then
             --  The video playing, or else the first on the page: play or
             --  pause it.
@@ -4744,7 +4869,32 @@ package body Books.Desktop is
                   if not V.Video_Paused then
                      return Failed (GNAT.Source_Info.Line);
                   end if;
+                  --  D: its descriptions spoken, and not (never while headless).
+                  Press (K.D);
+                  Drain;
+                  if not Describe_On or else Videolib.Subtitles.Length (Movie_Description_Cues) = 0
+                    or else V.Video_Marks.Is_Empty
+                  then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+                  Describe_Now (S);
+                  Press (K.D);
+                  Drain;
                   Click_Video (S, Subtitled, BX + 1.0, BY + 1.0, S.Page);
+                  Stop_Video;
+               end if;
+               --  The chapter's background sound: heard, with no picture.
+               if S.Doc.Background_Node /= 0 then
+                  Play_Video (S, S.Doc.Background_Node);
+                  while Movie_Waiting and then Movie_Tab /= null and then Ada.Calendar.Clock < Until_Time loop
+                     Pump;
+                     Follow_Video;
+                     delay 0.01;
+                  end loop;
+                  Follow_Video;
+                  if Movie_Tab /= S or else not Movie_Hidden then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
                   Stop_Video;
                end if;
                if Sound /= 0 and then S.Doc.Videos.Contains (Sound) then

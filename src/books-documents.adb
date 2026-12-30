@@ -1039,7 +1039,12 @@ package body Books.Documents is
                                Autoplay => XML.Get (E, "autoplay") /= "" or else Has (E, "autoplay"),
                                Sound_Only => XML.Get (E, "sound", Inline_URI) /= "",
                                Track => To_Unbounded_String (XML.Get (E, "track", Inline_URI)),
-                               Track_Kind => To_Unbounded_String (XML.Get (E, "track-kind", Inline_URI))));
+                               Track_Kind => To_Unbounded_String (XML.Get (E, "track-kind", Inline_URI)),
+                               Chapters => To_Unbounded_String (XML.Get (E, "chapters", Inline_URI)),
+                               Chapters_Kind => To_Unbounded_String (XML.Get (E, "chapters-kind", Inline_URI)),
+                               Descriptions => To_Unbounded_String (XML.Get (E, "descriptions", Inline_URI)),
+                               Descriptions_Kind =>
+                                 To_Unbounded_String (XML.Get (E, "descriptions-kind", Inline_URI))));
                         if Load_Images and then not Result.Pictures.Contains (I) then
                            declare
                               Picture : Media.Picture;
@@ -1981,7 +1986,33 @@ package body Books.Documents is
             declare
                E : XML.Element renames Result.Tree (I);
             begin
-               if not E.Is_Text and then E.URI = HTML and then (E.Name = "video"
+               if not E.Is_Text and then E.URI = HTML and then E.Name = "audio" and then Result.Background.Path = ""
+                 and then not (for some F of E.Fields => F.URI = "" and then F.Name = "controls")
+                 and then (for some F of E.Fields => F.URI = "" and then F.Name = "autoplay")
+                 and then not (for some F of E.Fields => F.URI = "" and then F.Name = "muted")
+               then
+                  --  A sound with no controls that plays itself: heard while
+                  --  its chapter is shown, never drawn.
+                  Sound := True;
+                  declare
+                     Found : Unbounded_String := To_Unbounded_String (Playable (XML.Get (E, "src")));
+                  begin
+                     for J in I + 1 .. Natural'Max (I, E.Last) loop
+                        exit when Found /= "";
+                        if not Result.Tree (J).Is_Text and then Result.Tree (J).Parent = I
+                          and then Result.Tree (J).URI = HTML and then Result.Tree (J).Name = "source"
+                        then
+                           Found := To_Unbounded_String (Playable (XML.Get (Result.Tree (J), "src")));
+                        end if;
+                     end loop;
+                     if Found /= "" then
+                        Result.Background :=
+                          (Path => Found, Looping => (for some F of E.Fields => F.URI = "" and then F.Name = "loop"),
+                           Autoplay => True, Sound_Only => True, others => <>);
+                        Result.Background_Node := I;
+                     end if;
+                  end;
+               elsif not E.Is_Text and then E.URI = HTML and then (E.Name = "video"
                  or else (E.Name = "audio"
                           and then (for some F of E.Fields => F.URI = "" and then F.Name = "controls")))
                then
@@ -1989,36 +2020,61 @@ package body Books.Documents is
                   declare
                      Found : Unbounded_String := To_Unbounded_String (Playable (XML.Get (E, "src")));
                      Kept : XML.Attributes.Vector;
-                     Track, Track_Kind : Unbounded_String;
+                     Track, Track_Kind, Chapter_Track, Chapter_Kind, Description_Track, Description_Kind :
+                       Unbounded_String;
                      Language : constant String := Ada.Characters.Handling.To_Lower (To_String (P.Language));
                      function Prefix (Value : String) return String is
                        (if Ada.Strings.Fixed.Index (Value, "-") > 0
                         then Value (Value'First .. Ada.Strings.Fixed.Index (Value, "-") - 1) else Value);
-                  begin
-                     --  Its text track: the one marked default, else the
-                     --  first in the book's language.
-                     for Pass in 1 .. 2 loop
-                        for J in I + 1 .. Natural'Max (I, E.Last) loop
-                           exit when Track /= "" or else Sound;
-                           declare
-                              T : XML.Element renames Result.Tree (J);
-                           begin
-                              if not T.Is_Text and then T.Parent = I and then T.URI = HTML and then T.Name = "track"
-                                and then Ada.Characters.Handling.To_Lower (XML.Get (T, "kind"))
-                                  in "" | "subtitles" | "captions"
-                                and then Track_Format (XML.Get (T, "src")) /= ""
-                                and then (if Pass = 1
-                                          then (for some F of T.Fields => F.URI = "" and then F.Name = "default")
-                                          else Language /= ""
-                                            and then Prefix (Ada.Characters.Handling.To_Lower (XML.Get (T, "srclang")))
-                                              = Prefix (Language))
-                              then
-                                 Track_Kind := To_Unbounded_String (Track_Format (XML.Get (T, "src")));
-                                 Track := URIs.Resolve (To_String (Result.Path), XML.Get (T, "src")).Path;
-                              end if;
-                           end;
+                     type Track_Use is (Subtitles, Chapters, Descriptions);
+                     procedure Choose (Use_For : Track_Use; Path, Format : out Unbounded_String) is
+                        function Fits (T : XML.Element) return Boolean is
+                           Kind : constant String := Ada.Characters.Handling.To_Lower (XML.Get (T, "kind"));
+                           Form : constant String := Track_Format (XML.Get (T, "src"));
+                        begin
+                           return (case Use_For is
+                                      when Subtitles => Kind in "" | "subtitles" | "captions" and then Form /= "",
+                                      when Chapters => Kind = "chapters" and then Form in "vtt" | "srt",
+                                      when Descriptions => Kind = "descriptions" and then Form in "vtt" | "srt");
+                        end Fits;
+                     begin
+                        Path := Null_Unbounded_String;
+                        Format := Null_Unbounded_String;
+                        if Sound then
+                           return;
+                        end if;
+                        for Pass in 1 .. (if Use_For = Subtitles then 2 else 3) loop
+                           for J in I + 1 .. Natural'Max (I, E.Last) loop
+                              exit when Path /= "";
+                              declare
+                                 T : XML.Element renames Result.Tree (J);
+                              begin
+                                 if not T.Is_Text and then T.Parent = I and then T.URI = HTML and then T.Name = "track"
+                                   and then Fits (T)
+                                   and then (case Pass is
+                                                when 1 =>
+                                                  (for some F of T.Fields => F.URI = "" and then F.Name = "default"),
+                                                when 2 => Language /= ""
+                                                  and then Prefix (Ada.Characters.Handling.To_Lower
+                                                                     (XML.Get (T, "srclang"))) = Prefix (Language),
+                                                when others => True)
+                                 then
+                                    Format := To_Unbounded_String (Track_Format (XML.Get (T, "src")));
+                                    Path := URIs.Resolve (To_String (Result.Path), XML.Get (T, "src")).Path;
+                                 end if;
+                              end;
+                           end loop;
                         end loop;
-                     end loop;
+                     end Choose;
+                  begin
+                     --  Its text tracks: of subtitles or captions, the one
+                     --  marked default, else the first in the book's
+                     --  language; of chapters and of descriptions, the same,
+                     --  else the first (in WebVTT or SRT, whose cues carry
+                     --  times).
+                     Choose (Subtitles, Track, Track_Kind);
+                     Choose (Chapters, Chapter_Track, Chapter_Kind);
+                     Choose (Descriptions, Description_Track, Description_Kind);
                      for J in I + 1 .. Natural'Max (I, E.Last) loop
                         exit when Found /= "";
                         if not Result.Tree (J).Is_Text and then Result.Tree (J).Parent = I
@@ -2044,11 +2100,27 @@ package body Books.Documents is
                         if Sound then
                            Kept.Append (XML.Attribute'(To_Unbounded_String ("sound"), To_Unbounded_String (Inline_URI),
                                                        To_Unbounded_String ("1")));
-                        elsif Track /= "" then
-                           Kept.Append (XML.Attribute'(To_Unbounded_String ("track"), To_Unbounded_String (Inline_URI),
-                                                       Track));
-                           Kept.Append (XML.Attribute'(To_Unbounded_String ("track-kind"),
-                                                       To_Unbounded_String (Inline_URI), Track_Kind));
+                        else
+                           for Item in Track_Use loop
+                              declare
+                                 Name : constant String :=
+                                   (case Item is when Subtitles => "track", when Chapters => "chapters",
+                                                 when Descriptions => "descriptions");
+                                 Path : constant Unbounded_String :=
+                                   (case Item is when Subtitles => Track, when Chapters => Chapter_Track,
+                                                 when Descriptions => Description_Track);
+                                 Format : constant Unbounded_String :=
+                                   (case Item is when Subtitles => Track_Kind, when Chapters => Chapter_Kind,
+                                                 when Descriptions => Description_Kind);
+                              begin
+                                 if Path /= "" then
+                                    Kept.Append (XML.Attribute'(To_Unbounded_String (Name),
+                                                                To_Unbounded_String (Inline_URI), Path));
+                                    Kept.Append (XML.Attribute'(To_Unbounded_String (Name & "-kind"),
+                                                                To_Unbounded_String (Inline_URI), Format));
+                                 end if;
+                              end;
+                           end loop;
                         end if;
                         E.Fields := Kept;
                         for J in I + 1 .. Natural'Max (I, E.Last) loop

@@ -62,7 +62,8 @@ package body Books.CSS is
                      Col_Span, Col_Fill, Flow_Into_P, Flow_From_P, Region_Before_P, Region_After_P,
                      Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Hyphens_P, Letters, Words_Apart, Content_P, Quotes_P,
-                     Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L);
+                     Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L,
+                     Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
    subtype Line_Ink is Property range Ink_T .. Ink_L;
@@ -390,6 +391,18 @@ package body Books.CSS is
          return Hyphens_P;
       elsif Name = "letter-spacing" then
          return Letters;
+      elsif Name = "opacity" then
+         return Opacity_P;
+      elsif Name = "outline" then
+         return Outline_P;
+      elsif Name = "outline-style" then
+         return Outline_Style_P;
+      elsif Name = "outline-width" then
+         return Outline_Width_P;
+      elsif Name = "outline-color" then
+         return Outline_Ink_P;
+      elsif Name = "text-shadow" then
+         return Shadow_P;
       elsif Name = "word-spacing" then
          return Words_Apart;
       elsif Name = "content" then
@@ -567,6 +580,54 @@ package body Books.CSS is
       return To_String (Result);
    end Families;
 
+   package Word_Lists is new Ada.Containers.Vectors (Positive, Unbounded_String);
+   --  A value's words, split at spaces outside parentheses (so rgb(1, 2, 3)
+   --  is one).
+   function Words (Value : String) return Word_Lists.Vector is
+      Result : Word_Lists.Vector;
+      Current : Unbounded_String;
+      Depth : Natural := 0;
+   begin
+      for Ch of Value loop
+         if Ch = '(' then
+            Depth := Depth + 1;
+         elsif Ch = ')' and then Depth > 0 then
+            Depth := Depth - 1;
+         end if;
+         if Depth = 0 and then Ch in ' ' | ASCII.HT | ASCII.LF | ASCII.CR then
+            if Length (Current) > 0 then
+               Result.Append (Current);
+               Current := Null_Unbounded_String;
+            end if;
+         else
+            Append (Current, Ch);
+         end if;
+         exit when Natural (Result.Length) >= 16;
+      end loop;
+      if Length (Current) > 0 then
+         Result.Append (Current);
+      end if;
+      return Result;
+   end Words;
+   --  A text-shadow's first shadow: up to its first comma outside
+   --  parentheses.
+   function First_Shadow (Value : String) return String is
+      Depth : Natural := 0;
+   begin
+      for I in Value'Range loop
+         if Value (I) = '(' then
+            Depth := Depth + 1;
+         elsif Value (I) = ')' and then Depth > 0 then
+            Depth := Depth - 1;
+         elsif Value (I) = ',' and then Depth = 0 then
+            return Value (Value'First .. I - 1);
+         end if;
+      end loop;
+      return Value;
+   end First_Shadow;
+   function Outline_Drawn (Style : String) return Boolean is
+     (Style in "dotted" | "dashed" | "solid" | "double" | "groove" | "ridge" | "inset" | "outset" | "auto");
+
    procedure Apply
      (C : in out Computed; Parent : Computed; K : Property; S : String; Options : Preferences)
    is
@@ -574,6 +635,11 @@ package body Books.CSS is
       function Length (Raw : String; Em, Base, Percent : Float; Unitless : Boolean := False) return Float is
         (CSS.Dimension (Raw, Em, Base, Percent, Unitless, Options.Scale));
       function Length_Value return Float is (Length (S, C.Size, Base, Float (Options.Width)));
+      --  An outline's width: thin, medium or thick, else a length, at most
+      --  64 pixels.
+      function Outline_Measure (Value : String) return Float is
+        (if Value = "thin" then 1.0 elsif Value = "medium" then 3.0 elsif Value = "thick" then 5.0
+         else Float'Max (0.0, Float'Min (64.0, Length (Value, C.Size, Base, C.Size))));
       --  A percentage's share of its containing block: zero for any other value.
       function Share return Float is
         (if S'Length > 1 and then S (S'Last) = '%' then Length (S, C.Size, Base, 1.0) else 0.0);
@@ -696,6 +762,19 @@ package body Books.CSS is
                when Decoration =>
                   C.Underline := Source.Underline;
                   C.Strike := Source.Strike;
+               when Opacity_P => C.Opacity := Source.Opacity;
+               when Outline_P =>
+                  C.Outlined := Source.Outlined;
+                  C.Outline_Width := Source.Outline_Width;
+                  C.Outline_Ink := Source.Outline_Ink;
+               when Outline_Style_P => C.Outlined := Source.Outlined;
+               when Outline_Width_P => C.Outline_Width := Source.Outline_Width;
+               when Outline_Ink_P => C.Outline_Ink := Source.Outline_Ink;
+               when Shadow_P =>
+                  C.Shadowed := Source.Shadowed;
+                  C.Shadow_X := Source.Shadow_X;
+                  C.Shadow_Y := Source.Shadow_Y;
+                  C.Shadow_Ink := Source.Shadow_Ink;
             end case;
          end;
          return;
@@ -727,6 +806,67 @@ package body Books.CSS is
                C.Weight := Integer'Max (100, Integer'Min (900, Integer'Value (S)));
             end if;
          when Slant => C.Italic := S in "italic" | "oblique";
+         when Opacity_P =>
+            declare
+               Value : constant Float :=
+                 (if S'Length > 1 and then S (S'Last) = '%' then Float'Value (S (S'First .. S'Last - 1)) / 100.0
+                  else Float'Value (S));
+            begin
+               C.Opacity := Float'Max (0.0, Float'Min (1.0, Value));
+            end;
+         when Outline_Style_P => C.Outlined := Outline_Drawn (S);
+         when Outline_Width_P => C.Outline_Width := Outline_Measure (S);
+         when Outline_Ink_P => C.Outline_Ink := U (S);
+         when Outline_P =>
+            --  Its style, width and colour, in any order; those left out
+            --  their initial values.
+            C.Outlined := False;
+            C.Outline_Width := 3.0;
+            C.Outline_Ink := Ada.Strings.Unbounded.Null_Unbounded_String;
+            for Word of Words (S) loop
+               if To_String (Word) in "none" | "hidden" | "dotted" | "dashed" | "solid" | "double" | "groove"
+                 | "ridge" | "inset" | "outset" | "auto"
+               then
+                  C.Outlined := Outline_Drawn (To_String (Word));
+               elsif To_String (Word) in "thin" | "medium" | "thick"
+                 or else (Length (Word) > 0 and then Element (Word, 1) in '0' .. '9' | '.')
+               then
+                  C.Outline_Width := Outline_Measure (To_String (Word));
+               else
+                  C.Outline_Ink := Word;
+               end if;
+            end loop;
+         when Shadow_P =>
+            --  The first shadow: two lengths (a blur after them left out)
+            --  and its colour before or after them, else the text's.
+            C.Shadowed := False;
+            C.Shadow_X := 0.0;
+            C.Shadow_Y := 0.0;
+            C.Shadow_Ink := Ada.Strings.Unbounded.Null_Unbounded_String;
+            if S /= "none" then
+               declare
+                  Lengths : Natural := 0;
+               begin
+                  for Word of Words (First_Shadow (S)) loop
+                     if Length (Word) > 0 and then Element (Word, 1) in '0' .. '9' | '.' | '-' | '+' then
+                        Lengths := Lengths + 1;
+                        if Lengths = 1 then
+                           C.Shadow_X := Float'Max (-64.0, Float'Min (64.0, Length (To_String (Word), C.Size, Base,
+                                                                                        C.Size)));
+                        elsif Lengths = 2 then
+                           C.Shadow_Y := Float'Max (-64.0, Float'Min (64.0, Length (To_String (Word), C.Size, Base,
+                                                                                        C.Size)));
+                        end if;
+                     else
+                        C.Shadow_Ink := Word;
+                     end if;
+                  end loop;
+                  if Lengths < 2 then
+                     raise Invalid;
+                  end if;
+                  C.Shadowed := True;
+               end;
+            end if;
          when Leading =>
             C.Leading := (if S = "normal" then 1.4 else Length (S, C.Size, Base, C.Size, True) / C.Size);
          when Align => C.Align := Alignment'Value (S);
@@ -3149,7 +3289,12 @@ package body Books.CSS is
       if Options.Publisher and then (Active /= "" or else Playing /= "") then
          declare
             Painting : constant array (Property) of Boolean :=
-              [Ink | Paper | Decoration | Weight => True, others => False];
+              [Ink | Paper | Decoration | Weight | Slant | Line_Style | Line_Width | Line_Ink | Opacity_P | Outline_P
+               | Outline_Style_P | Outline_Width_P | Outline_Ink_P | Shadow_P => True,
+               others => False];
+            --  Whether a rule's selector reaches a later sibling (+ or ~).
+            function Across (Chain : Parts.Vector) return Boolean is
+              (for some Step of Chain => Step.Relation in '+' | '~');
             --  Whether a chain names the class Name, in any argument.
             function Names (Chain : Parts.Vector; Name : String; Depth : Natural := 0) return Boolean is
             begin
@@ -3236,6 +3381,24 @@ package body Books.CSS is
                                  when Weight =>
                                     Result.Weighted := True;
                                     Result.Bold := Trial.Weight >= 600;
+                                 when Slant =>
+                                    Result.Slanted := True;
+                                    Result.Italic := Trial.Italic;
+                                 when Line_Style | Line_Width | Line_Ink =>
+                                    Result.Bordered := True;
+                                 when Opacity_P =>
+                                    Result.Faded_Set := True;
+                                    Result.Faded := Trial.Opacity < 0.75;
+                                 when Outline_P | Outline_Style_P | Outline_Width_P | Outline_Ink_P =>
+                                    Result.Outline_Width :=
+                                      (if Trial.Outlined then Natural'Max (1, Natural (Trial.Outline_Width)) else 0);
+                                    Result.Outline_Ink := Trial.Outline_Ink;
+                                 when Shadow_P =>
+                                    Result.Shadow_Set := True;
+                                    Result.Shadowed := Trial.Shadowed;
+                                    Result.Shadow_X := Integer (Trial.Shadow_X);
+                                    Result.Shadow_Y := Integer (Trial.Shadow_Y);
+                                    Result.Shadow_Ink := Trial.Shadow_Ink;
                                  when others => null;
                               end case;
                            end if;
@@ -3245,8 +3408,25 @@ package body Books.CSS is
                      end loop;
                   end if;
                end loop;
+               if Result.Bordered then
+                  --  One border all round, as wide and coloured as its top or
+                  --  else its first side drawn.
+                  Styles.Settle_Border (Trial);
+                  Result.Border_Width := 0;
+                  for Side in Styles.Side loop
+                     if Trial.Lines (Side) then
+                        Result.Border_Width := Natural (Float'Max (1.0, Float'Min (
+                          64.0, (case Side is
+                                   when Styles.Top => Trial.Border.Top, when Styles.Right => Trial.Border.Right,
+                                   when Styles.Bottom => Trial.Border.Bottom, when Styles.Left => Trial.Border.Left))));
+                        Result.Border_Ink := Trial.Inks (Side);
+                        exit;
+                     end if;
+                  end loop;
+               end if;
                return Any;
             end Paint_Of;
+            Reaches_Across : constant Boolean := (for some R of For_Active => Across (R.Chain));
             Paint : Styles.Narration_Paint;
             Saved_Budget : constant Natural := Budget;
          begin
@@ -3271,9 +3451,12 @@ package body Books.CSS is
                            Reached : Styles.Paints.Map;
                         begin
                            Pretend := T;
-                           --  The element and its descendants; a later sibling
-                           --  reached by + or ~ is not painted.
-                           for D in T .. Tree (T).Last loop
+                           --  The element and its descendants, and where a rule
+                           --  reaches across (+ or ~) its later siblings and
+                           --  theirs.
+                           for D in T .. (if Reaches_Across and then Tree (T).Parent /= 0
+                                          then Tree (Tree (T).Parent).Last else Tree (T).Last)
+                           loop
                               if not Tree (D).Is_Text and then Paint_Of (D, For_Active, Paint) then
                                  Reached.Insert (D, Paint);
                               end if;

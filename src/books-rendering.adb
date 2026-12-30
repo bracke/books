@@ -1247,9 +1247,14 @@ package body Books.Rendering is
    --  pause bars in a Height square at its left, the seek bar filled to
    --  Fraction, and Time at its right in a small pixel font of digits.
    function Strip_Picture
-     (Width, Height : Positive; Playing : Boolean; Fraction : Float; Time : String; Bar_X, Bar_Width : Natural)
+     (Width, Height : Positive; Playing : Boolean; Fraction : Float; Time : String; Bar_X, Bar_Width : Natural;
+      Marks : Mark_Lists.Vector := Mark_Lists.Empty_Vector; Length : Natural := 0)
       return Guikit.Shared_Bytes.Bytes
    is
+      --  Whether column X is a chapter's mark on the bar.
+      function Marked (X : Integer) return Boolean is
+        (Length > 0 and then (for some M of Marks =>
+           M > 0 and then abs (X - (Bar_X + Integer (Float (Bar_Width) * Float (M) / Float (Length)))) <= 1));
       --  Digits, ':' and '/' as 3 by 5 dots, rows top down, 3 bits a row.
       type Glyph is array (1 .. 5) of Natural range 0 .. 7;
       function Shape (C : Character) return Glyph is
@@ -1283,6 +1288,11 @@ package body Books.Rendering is
                                then abs DY < C * 0.45
                                  and then (DX in -C * 0.35 .. -C * 0.1 or else DX in C * 0.1 .. C * 0.35)
                                else DX >= -C * 0.3 and then abs DY <= (C * 0.5 - DX) * 0.62 and then DX <= C * 0.5);
+                  elsif X >= Bar_X and then X < Bar_X + Bar_Width and then Y in Bar_Top - 3 .. Bar_Bottom + 3
+                    and then Marked (X)
+                  then
+                     --  A chapter's start, across the bar.
+                     White := True;
                   elsif X >= Bar_X and then X < Bar_X + Bar_Width and then Y in Bar_Top .. Bar_Bottom then
                      White := X < Fill_To;
                      Grey := not White;
@@ -2411,9 +2421,21 @@ package body Books.Rendering is
                           (if Narrating_Here then Reader.Narration_Paint (S.all, G.Node) else (others => <>));
                         Painted : constant Boolean :=
                           Length (Book_Paint.Ink) > 0 or else Length (Book_Paint.Paper) > 0
-                          or else Book_Paint.Decorated or else Book_Paint.Weighted;
+                          or else Book_Paint.Decorated or else Book_Paint.Weighted or else Book_Paint.Slanted
+                          or else Book_Paint.Bordered or else Book_Paint.Faded_Set or else Book_Paint.Outline_Width > 0
+                          or else Book_Paint.Shadow_Set;
+                        Slanted : constant Boolean := (if Book_Paint.Slanted then Book_Paint.Italic else Style.Italic);
+                        --  Whether the glyph before or after it on the row is in the
+                        --  same border: its sides are drawn where not.
+                        function Bordered_At (K : Natural) return Boolean is
+                          (K in Row.Start_Glyph .. Row.End_Glyph and then Narrating_Here
+                           and then Reader.Narration_Paint (S.all, Flow.Items (K).Node).Bordered);
+                        function Outlined_At (K : Natural) return Boolean is
+                          (K in Row.Start_Glyph .. Row.End_Glyph and then Narrating_Here
+                           and then Reader.Narration_Paint (S.all, Flow.Items (K).Node).Outline_Width > 0);
                         Color : constant Render_Color :=
-                          (if Length (Book_Paint.Ink) > 0
+                          (if Book_Paint.Faded_Set and then Book_Paint.Faded then Muted_Text_Color
+                           elsif Length (Book_Paint.Ink) > 0
                            then Colors.Resolve (Book_Paint.Ink, V.Theme, Text_Color)
                            else Colors.Resolve
                              (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color)));
@@ -2482,7 +2504,8 @@ package body Books.Rendering is
                                                     (if Length = 0 then 0.0 else Float (Shown) / Float (Length)),
                                                     Clock_Text (Shown)
                                                     & (if Length = 0 then "" else "/" & Clock_Text (Length)),
-                                                    Integer (Parts.Bar_X), Integer (Parts.Bar_Width)),
+                                                    Integer (Parts.Bar_X), Integer (Parts.Bar_Width),
+                                                    (if Here then V.Video_Marks else Mark_Lists.Empty_Vector), Length),
                                                  others => <>),
                                                 Integer (X), Base + Integer (Row.Y) + Integer (Parts.Top), W, Strip_H);
                                     end;
@@ -2561,6 +2584,52 @@ package body Books.Rendering is
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);
                            end if;
+                           --  The outline its class draws, outside its border.
+                           if Painted and then Book_Paint.Outline_Width > 0 then
+                              declare
+                                 Line : constant Positive := Positive'Max (1, Integer (Float (Book_Paint.Outline_Width)
+                                                                                     * V.Scale));
+                                 Ink : constant Render_Color := Colors.Resolve (Book_Paint.Outline_Ink, V.Theme, Color);
+                                 Outside : constant Natural :=
+                                   (if Book_Paint.Bordered then Integer (Float (Book_Paint.Border_Width) * V.Scale)
+                                    else 0);
+                                 Top_Y : constant Integer := Base + Integer (Row.Y) - Outside - Line;
+                                 Tall : constant Integer := Integer (Row.Height) + 2 * (Outside + Line);
+                                 Left_X : constant Integer :=
+                                   Integer (X) - (if Outlined_At (I - 1) then 0 else Outside + Line);
+                                 Right_X : constant Integer :=
+                                   Integer (X + G.Advance) + (if Outlined_At (I + 1) then 0 else Outside + Line);
+                              begin
+                                 Fill (Left_X, Top_Y, Integer'Max (1, Right_X - Left_X), Line, Ink);
+                                 Fill (Left_X, Top_Y + Tall - Line, Integer'Max (1, Right_X - Left_X), Line, Ink);
+                                 if not Outlined_At (I - 1) then
+                                    Fill (Left_X, Top_Y, Line, Tall, Ink);
+                                 end if;
+                                 if not Outlined_At (I + 1) then
+                                    Fill (Right_X - Line, Top_Y, Line, Tall, Ink);
+                                 end if;
+                              end;
+                           end if;
+                           --  The border its class draws round the text read.
+                           if Painted and then Book_Paint.Bordered and then Book_Paint.Border_Width > 0 then
+                              declare
+                                 Line : constant Positive := Positive'Max (1, Integer (Float (Book_Paint.Border_Width)
+                                                                                     * V.Scale));
+                                 Ink : constant Render_Color := Colors.Resolve (Book_Paint.Border_Ink, V.Theme, Color);
+                                 Top_Y : constant Integer := Base + Integer (Row.Y);
+                                 Tall : constant Integer := Integer'Max (Line, Integer (Row.Height));
+                              begin
+                                 Fill (Integer (X), Top_Y, Integer'Max (1, Integer (G.Advance)), Line, Ink);
+                                 Fill (Integer (X), Top_Y + Tall - Line, Integer'Max (1, Integer (G.Advance)), Line,
+                                       Ink);
+                                 if not Bordered_At (I - 1) then
+                                    Fill (Integer (X), Top_Y, Line, Tall, Ink);
+                                 end if;
+                                 if not Bordered_At (I + 1) then
+                                    Fill (Integer (X + G.Advance) - Line, Top_Y, Line, Tall, Ink);
+                                 end if;
+                              end;
+                           end if;
                            --  The reading caret, before its character.
                            if Own and then Reader.Caret_At (S.all) = G.First then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
@@ -2595,8 +2664,15 @@ package body Books.Rendering is
                                     Integer'Max (1, Integer (G.Scale)), Color);
                            elsif G.Codepoint > 32 and then
                              Load_Document (G.Codepoint, (if Own then Face_Of else 0),
-                                            G.Glyph_Index, Style.Italic, G.Font_Index)
+                                            G.Glyph_Index, Slanted, G.Font_Index)
                            then
+                              if Painted and then Book_Paint.Shadow_Set and then Book_Paint.Shadowed then
+                                 --  Its shadow first, under it.
+                                 Paint (G.Codepoint, X + Float (Book_Paint.Shadow_X) * V.Scale,
+                                        Y + Float (Book_Paint.Shadow_Y) * V.Scale,
+                                        Style.Size * G.Scale / Float (Layout.Raster_Size),
+                                        Colors.Resolve (Book_Paint.Shadow_Ink, V.Theme, Muted_Text_Color), L, Slot);
+                              end if;
                               Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color,
                                      L, Slot);
                               if Bolder then

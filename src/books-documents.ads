@@ -69,6 +69,9 @@ package Books.Documents is
       Path : Unbounded_String;
       Looping, Muted, Autoplay, Sound_Only : Boolean := False;
       Track, Track_Kind : Unbounded_String;
+      --  Its chapters track and its descriptions track (spoken over it),
+      --  each with its format, vtt or srt; "" for none.
+      Chapters, Chapters_Kind, Descriptions, Descriptions_Kind : Unbounded_String;
    end record;
    package Video_Maps is new Ada.Containers.Ordered_Maps (Positive, Video);
    type Chapter is record
@@ -87,6 +90,11 @@ package Books.Documents is
       --  The videos, by their element (an Image node); each one's picture
       --  in Pictures, its poster or a still of it.
       Videos : Video_Maps.Map;
+      --  The chapter's first sound with no controls that plays itself
+      --  (autoplay, not muted), heard while the chapter is shown, and its
+      --  element's node: Path "" and 0 for none.
+      Background : Video;
+      Background_Node : Natural := 0;
       First_Lines : Styles.Table.Vector;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;

@@ -176,6 +176,8 @@ package Books.Reader is
       --  empty once taken; Containers.Remove_Media removes it), the track's
       --  bytes, or why it could not in Media_Status.
       Media_Wanted, Track_Wanted, Media_For, Media_File, Track_Data : Ada.Strings.Unbounded.Unbounded_String;
+      --  Likewise its chapters and descriptions tracks.
+      Chapters_Wanted, Descriptions_Wanted, Chapters_Data, Descriptions_Data : Ada.Strings.Unbounded.Unbounded_String;
       Media_Status : Errors.Code := Errors.OK;
       Selection_Start, Selection_End : Natural := 0;
       --  The reading caret, a byte offset in Caret_Chapter's visible text,
@@ -267,12 +269,15 @@ package Books.Reader is
    --  Natural'Last where the clip heard is in none.
    function Escape_Clip (S : Session) return Natural;
    --  Copy the book's video or sound file Path out to a private file in
-   --  the background, a piece at a time, and read the text track Track
-   --  ("" for none, at most a megabyte) with it: set Load_Media pending
+   --  the background, a piece at a time, and read the text tracks Track,
+   --  Chapters and Descriptions ("" for none, at most a megabyte each)
+   --  with it: set Load_Media pending
    --  and return True; Media_For is Path once it is collected. False, and
    --  nothing pending, while another operation is pending or a chapter
    --  loads.
-   function Ask_Media (S : in out Session; Path : String; Track : String := "") return Boolean;
+   function Ask_Media
+     (S : in out Session; Path : String; Track : String := ""; Chapters : String := ""; Descriptions : String := "")
+      return Boolean;
    --  Whether the reader has moved away from the sentence spoken, turning
    --  to a page or a chapter that does not hold it.
    function Moved_Away (S : Session) return Boolean;

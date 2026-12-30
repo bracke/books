@@ -197,30 +197,16 @@ package body Books.Overlays is
                      then
                         declare
                            Kind : constant String := XML.Get (Tree (N), "type", EPUB_NS);
-                           function Has (Word : String) return Boolean is (XML.Token (Kind, Word));
                         begin
                            if Kind /= "" then
-                              if Has ("pagebreak") then
-                                 Current.Item.Kinds (Page_Numbers) := True;
-                              end if;
-                              if Has ("note") or else Has ("footnote") or else Has ("endnote") or else Has ("rearnote")
-                                or else Has ("annotation") or else Has ("noteref")
-                              then
-                                 Current.Item.Kinds (Notes) := True;
-                              end if;
-                              if Has ("sidebar") or else Has ("practice") or else Has ("marginalia")
-                                or else Has ("help")
-                              then
-                                 Current.Item.Kinds (Sidebars) := True;
-                              end if;
-                              if Has ("table") or else Has ("table-row") or else Has ("table-cell") or else Has ("list")
-                                or else Has ("list-item")
-                              then
-                                 Current.Item.Kinds (Tables_Lists) := True;
-                              end if;
-                              if Has ("table") or else Has ("table-row") or else Has ("table-cell") or else Has ("list")
-                                or else Has ("list-item") or else Has ("figure") or else Has ("aside")
-                              then
+                              declare
+                                 Found : constant Kind_Set := Kinds_Of (Kind);
+                              begin
+                                 for K in Skippable loop
+                                    Current.Item.Kinds (K) := Current.Item.Kinds (K) or else Found (K);
+                                 end loop;
+                              end;
+                              if Escapable (Kind) then
                                  Current.Item.Escape_End := Natural'Max (Current.Item.Escape_End, Tree (N).Last);
                               end if;
                            end if;
@@ -276,5 +262,38 @@ package body Books.Overlays is
 
    function Follows (A, B : Clip) return Boolean is
      (A.Audio = B.Audio and then abs (Long_Long_Integer (B.First_Ms) - Long_Long_Integer (A.Last_Ms)) <= 50);
+
+   function Kinds_Of (Kind : String) return Kind_Set is
+      function Has (Word : String) return Boolean is (XML.Token (Kind, Word));
+   begin
+      return [Page_Numbers => Has ("pagebreak"),
+              Notes => Has ("note") or else Has ("footnote") or else Has ("endnote") or else Has ("rearnote")
+                         or else Has ("annotation") or else Has ("noteref"),
+              Sidebars => Has ("sidebar") or else Has ("practice") or else Has ("marginalia") or else Has ("help"),
+              Tables_Lists => Has ("table") or else Has ("table-row") or else Has ("table-cell") or else Has ("list")
+                                or else Has ("list-item")];
+   end Kinds_Of;
+
+   function Escapable (Kind : String) return Boolean is
+     (XML.Token (Kind, "table") or else XML.Token (Kind, "table-row") or else XML.Token (Kind, "table-cell")
+      or else XML.Token (Kind, "list") or else XML.Token (Kind, "list-item") or else XML.Token (Kind, "figure")
+      or else XML.Token (Kind, "aside"));
+
+   procedure Element_Kinds
+     (Name, Kind, Role : String; Kinds : out Kind_Set; Escapes : out Boolean)
+   is
+      function Is_Role (Word : String) return Boolean is (XML.Token (Role, Word));
+      Structure : constant Boolean :=
+        Name in "table" | "tr" | "td" | "th" | "thead" | "tbody" | "tfoot" | "ul" | "ol" | "li" | "dl" | "dt" | "dd";
+   begin
+      Kinds := Kinds_Of (Kind);
+      Kinds (Page_Numbers) := Kinds (Page_Numbers) or else Is_Role ("doc-pagebreak");
+      Kinds (Notes) := Kinds (Notes) or else Is_Role ("doc-footnote") or else Is_Role ("doc-endnote")
+        or else Is_Role ("doc-endnotes") or else Is_Role ("doc-noteref") or else Is_Role ("doc-note");
+      Kinds (Sidebars) := Kinds (Sidebars) or else Is_Role ("complementary")
+        or else (Name = "aside" and then Kind = "" and then Role = "");
+      Kinds (Tables_Lists) := Kinds (Tables_Lists) or else Structure;
+      Escapes := Escapable (Kind) or else Structure or else Name in "figure" | "aside";
+   end Element_Kinds;
 
 end Books.Overlays;

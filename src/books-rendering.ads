@@ -25,6 +25,7 @@ with Textrender;
 
 package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
+   package Mark_Lists is new Ada.Containers.Vectors (Positive, Natural);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup);
@@ -73,6 +74,8 @@ package Books.Rendering is
       --  How far it has played and how long it is, in milliseconds (0: not
       --  known).
       Video_Position, Video_Duration : Natural := 0;
+      --  Where its chapters start, in milliseconds, marked on its seek bar.
+      Video_Marks : Mark_Lists.Vector;
       --  A word looked up, shown over the page while its Status is not Idle.
       Lookup : Lookups.Answer;
       --  How many lines of the note or lookup box are scrolled away, and
