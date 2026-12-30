@@ -165,6 +165,13 @@ package Books.Reader is
       Narration : Overlays.Clips.Vector;
       Narration_In : Types.Occurrence_ID := 1;
       Narrated : Natural := 0;
+      --  The narrated element whose class's sizes and spacing chapter
+      --  Reshaped_In is laid out with now (0 for none), and whether its
+      --  playback class's are too; the styles they replaced, by node.
+      Reshaped_For : Natural := 0;
+      Reshaped_Playing : Boolean := False;
+      Reshaped_In : Types.Occurrence_ID := 1;
+      Unshaped : Styles.Shapes.Map;
       --  The skippable structures the narration leaves out (the reader's
       --  settings).
       Skip : Overlays.Kind_Set := Overlays.No_Kinds;
@@ -281,6 +288,14 @@ package Books.Reader is
    function Moved_Away (S : Session) return Boolean;
    --  Reading aloud stops: no sentence is spoken.
    procedure Stop_Speaking (S : in out Session);
+   --  Lay the chapter shown out again where the narration's classes change
+   --  the size or spacing of what is read (Active_Shapes, Playing_Shapes):
+   --  with the element read's class's styles while it is read, the playback
+   --  class's while narration plays, and the book's own once it stops. What
+   --  inherits a changed size or spacing from them takes it too. The page
+   --  shown is the one holding what is read. Nothing is done while nothing
+   --  changes.
+   procedure Reshape (S : in out Session; Font : in out Textrender.Renderer);
    --  Select the bytes [First, Last) of the chapter's Visible, clamped to
    --  it: as a screen reader asks to. An empty run clears the selection.
    procedure Select_Bytes (S : in out Session; First, Last : Natural);

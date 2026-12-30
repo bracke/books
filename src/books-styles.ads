@@ -72,7 +72,14 @@ package Books.Styles is
       Outline_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Shadowed : Boolean := False;
       Shadow_X, Shadow_Y : Float range -64.0 .. 64.0 := 0.0;
+      Shadow_Blur : Float range 0.0 .. 64.0 := 0.0;
       Shadow_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      --  The first box-shadow (not inset): its offset, blur, spread and
+      --  colour.
+      Boxed_Shadow : Boolean := False;
+      Box_X, Box_Y, Box_Spread : Float range -64.0 .. 64.0 := 0.0;
+      Box_Blur : Float range 0.0 .. 64.0 := 0.0;
+      Box_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;
@@ -233,20 +240,31 @@ package Books.Styles is
       Bordered : Boolean := False;
       Border_Width : Natural := 0;
       Border_Ink : Ada.Strings.Unbounded.Unbounded_String;
-      --  Drawn fainter, where its opacity is under 0.75 (Books draws in its
-      --  theme's colours, so in its muted text colour); an outline round it
-      --  outside its border (width in pixels, 0 for none); a shadow under
-      --  its text, offset in pixels.
-      Faded_Set, Faded : Boolean := False;
+      --  Its opacity, where set; an outline round it outside its border
+      --  (width in pixels, 0 for none); a shadow under its text, offset and
+      --  blurred in pixels; a shadow under its box, offset, blurred and
+      --  spread in pixels.
+      Faded_Set : Boolean := False;
+      Opacity : Float range 0.0 .. 1.0 := 1.0;
       Outline_Width : Natural := 0;
       Outline_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Shadow_Set, Shadowed : Boolean := False;
       Shadow_X, Shadow_Y : Integer := 0;
+      Shadow_Blur : Natural := 0;
       Shadow_Ink : Ada.Strings.Unbounded.Unbounded_String;
+      Box_Set, Box_Shadowed : Boolean := False;
+      Box_X, Box_Y, Box_Spread : Integer := 0;
+      Box_Blur : Natural := 0;
+      Box_Ink : Ada.Strings.Unbounded.Unbounded_String;
    end record;
    --  An element's paint, by its node.
    package Paints is new Ada.Containers.Ordered_Maps (Positive, Narration_Paint);
    --  The paints of the elements a narrated element's class reaches, by
    --  the node of the element given the class.
    package Paint_Sets is new Ada.Containers.Ordered_Maps (Positive, Paints.Map, "=" => Paints."=");
+   --  The styles elements take while a narration class changes their size
+   --  or spacing (which lays the chapter out again), by node; and those of
+   --  each narrated element's class, by that element's node.
+   package Shapes is new Ada.Containers.Ordered_Maps (Positive, Computed);
+   package Shape_Sets is new Ada.Containers.Ordered_Maps (Positive, Shapes.Map, "=" => Shapes."=");
 end Books.Styles;

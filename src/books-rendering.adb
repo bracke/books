@@ -1406,15 +1406,20 @@ package body Books.Rendering is
         (Font.Get_Glyph (C, M, (if Italic then Textrender.Italic else Textrender.Regular)) = Textrender.Success
          or else Font.Get_Glyph (16#FFFD#, M) = Textrender.Success);
 
+      --  Whether the glyph Load_Document loaded last is a book's own face's,
+      --  drawn as that face has it whatever Italic asks.
+      From_Book : Boolean := False;
       function Load_Document (C, Face, Index : Natural; Italic : Boolean; Source : Natural := 0) return Boolean is
          K : constant Natural := Embedded.Key (Face, C);
       begin
+         From_Book := False;
          if Source = Embedded.Book_Font then
             if Face > 0 and then S.Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Face, Index)) and then Book_Fonts
             then
                M := S.Doc.Fonts.Shaped (Embedded.Glyph_Key (Face, Index)).Metric;
                M.Y := M.Y + Font.Atlas_Height;
                Used_Embedded := True;
+               From_Book := True;
                return True;
             end if;
             return Load (C, Italic);
@@ -1425,6 +1430,7 @@ package body Books.Rendering is
             M := S.Doc.Fonts.Items (K).Metric;
             M.Y := M.Y + Font.Atlas_Height;
             Used_Embedded := True;
+            From_Book := True;
             return True;
          end if;
          return Load (C, Italic);
@@ -1573,6 +1579,11 @@ package body Books.Rendering is
           Natural (Images.Length), Natural (Run.Glyphs.Length), Natural (Run.Overlay_Glyphs.Length),
           Natural (V.Access_Tree.Length)]);
 
+      --  The opacity what is drawn now takes (a narration class's), and
+      --  the slant its glyphs take (an italic a book's own face cannot draw).
+      Fade : Float range 0.0 .. 1.0 := 1.0;
+      Lean : Float := 0.0;
+
       procedure Box (X, Y, W, H : Integer; Color : Render_Color) is
       begin
          if X in 0 .. V.Width - 1 and then Y in 0 .. V.Height - 1 and then W > 0 and then H > 0 then
@@ -1582,8 +1593,16 @@ package body Books.Rendering is
             begin
                if Over then
                   Overlay.Append (Item);
+                  if Fade < 1.0 then
+                     Run.Overlay_Rectangle_Looks.Append
+                       (Command_Look'(Index => Overlay.Last_Index, Alpha => Fade, others => <>));
+                  end if;
                else
                   Background.Append (Item);
+                  if Fade < 1.0 then
+                     Run.Rectangle_Looks.Append
+                       (Command_Look'(Index => Background.Last_Index, Alpha => Fade, others => <>));
+                  end if;
                end if;
             end;
          end if;
@@ -1611,11 +1630,19 @@ package body Books.Rendering is
                  (X0 + Float (A) * Scale, Y0 + Float (B) * Scale, Float (M.W - A - D) * Scale,
                   Float (M.H - B - E) * Scale, M.U0, M.V0, M.U1, M.V1, Color, C,
                   M.X + A, M.Y + B, M.W - A - D, M.H - B - E);
+               Look : constant Command_Look := (Index => 1, Skew => Lean, Pivot_Y => Y, Alpha => Fade);
             begin
                if Over then
                   Run.Overlay_Glyphs.Append (Item);
+                  if Fade < 1.0 or else Lean /= 0.0 then
+                     Run.Overlay_Glyph_Looks.Append
+                       (Command_Look'(Look with delta Index => Run.Overlay_Glyphs.Last_Index));
+                  end if;
                else
                   Run.Glyphs.Append (Item);
+                  if Fade < 1.0 or else Lean /= 0.0 then
+                     Run.Glyph_Looks.Append (Command_Look'(Look with delta Index => Run.Glyphs.Last_Index));
+                  end if;
                end if;
             end;
          end if;
@@ -2422,19 +2449,24 @@ package body Books.Rendering is
                           Length (Book_Paint.Ink) > 0 or else Length (Book_Paint.Paper) > 0
                           or else Book_Paint.Decorated or else Book_Paint.Weighted or else Book_Paint.Slanted
                           or else Book_Paint.Bordered or else Book_Paint.Faded_Set or else Book_Paint.Outline_Width > 0
-                          or else Book_Paint.Shadow_Set;
+                          or else Book_Paint.Shadow_Set or else Book_Paint.Box_Set;
+                        --  The opacity its class gives it.
+                        Own_Fade : constant Float :=
+                          (if Painted and then Book_Paint.Faded_Set then Book_Paint.Opacity else 1.0);
                         Slanted : constant Boolean := (if Book_Paint.Slanted then Book_Paint.Italic else Style.Italic);
                         --  Whether the glyph before or after it on the row is in the
                         --  same border: its sides are drawn where not.
                         function Bordered_At (K : Natural) return Boolean is
                           (K in Row.Start_Glyph .. Row.End_Glyph and then Narrating_Here
                            and then Reader.Narration_Paint (S.all, Flow.Items (K).Node).Bordered);
+                        function Boxed_At (K : Natural) return Boolean is
+                          (K in Row.Start_Glyph .. Row.End_Glyph and then Narrating_Here
+                           and then Reader.Narration_Paint (S.all, Flow.Items (K).Node).Box_Shadowed);
                         function Outlined_At (K : Natural) return Boolean is
                           (K in Row.Start_Glyph .. Row.End_Glyph and then Narrating_Here
                            and then Reader.Narration_Paint (S.all, Flow.Items (K).Node).Outline_Width > 0);
                         Color : constant Render_Color :=
-                          (if Book_Paint.Faded_Set and then Book_Paint.Faded then Muted_Text_Color
-                           elsif Length (Book_Paint.Ink) > 0
+                          (if Length (Book_Paint.Ink) > 0
                            then Colors.Resolve (Book_Paint.Ink, V.Theme, Text_Color)
                            else Colors.Resolve
                              (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color)));
@@ -2566,6 +2598,38 @@ package body Books.Rendering is
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                     Match_Color);
                            end if;
+                           --  The shadow its class gives its box, under all else:
+                           --  offset, spread, and blurred as three widening boxes
+                           --  each fainter; wider only at the ends of the run.
+                           if Painted and then Book_Paint.Box_Set and then Book_Paint.Box_Shadowed then
+                              declare
+                                 Ink : constant Render_Color :=
+                                   Colors.Resolve (Book_Paint.Box_Ink, V.Theme, Muted_Text_Color);
+                                 DX : constant Integer := Integer (Float (Book_Paint.Box_X) * V.Scale);
+                                 DY : constant Integer := Integer (Float (Book_Paint.Box_Y) * V.Scale);
+                                 Spread : constant Integer := Integer (Float (Book_Paint.Box_Spread) * V.Scale);
+                                 Blur : constant Integer := Integer (Float (Book_Paint.Box_Blur) * V.Scale);
+                                 Steps : constant Positive := (if Blur > 0 then 3 else 1);
+                              begin
+                                 for Step in 1 .. Steps loop
+                                    declare
+                                       Grow : constant Integer := Spread + (if Steps = 1 then 0
+                                                                            else Blur * (Step - 1) / 2);
+                                       Left_X : constant Integer :=
+                                         Integer (X) + DX - (if Boxed_At (I - 1) then 0 else Grow);
+                                       Right_X : constant Integer :=
+                                         Integer (X + G.Advance) + DX + (if Boxed_At (I + 1) then 0 else Grow);
+                                    begin
+                                       Fade := Own_Fade * (if Steps = 1 then 1.0 else 0.4);
+                                       if Right_X > Left_X and then Integer (Row.Height) + 2 * Grow > 0 then
+                                          Fill (Left_X, Base + Integer (Row.Y) + DY - Grow, Right_X - Left_X,
+                                                Integer (Row.Height) + 2 * Grow, Ink);
+                                       end if;
+                                    end;
+                                 end loop;
+                                 Fade := 1.0;
+                              end;
+                           end if;
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
                              or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                            then
@@ -2575,14 +2639,18 @@ package body Books.Rendering is
                               --  The book's own look for it, where its classes give one;
                               --  the element read keeps Books' mark unless its class has one.
                               if Length (Book_Paint.Paper) > 0 then
+                                 Fade := Own_Fade;
                                  Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance),
                                        Integer (Row.Height), Colors.Resolve (Book_Paint.Paper, V.Theme, Selection_Color,
                                                                               True));
+                                 Fade := 1.0;
                               end if;
                            elsif Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit) then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);
                            end if;
+                           --  What its class draws from here on takes its opacity.
+                           Fade := Own_Fade;
                            --  The outline its class draws, outside its border.
                            if Painted and then Book_Paint.Outline_Width > 0 then
                               declare
@@ -2631,8 +2699,10 @@ package body Books.Rendering is
                            end if;
                            --  The reading caret, before its character.
                            if Own and then Reader.Caret_At (S.all) = G.First then
+                              Fade := 1.0;
                               Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
                                     Integer (Row.Height), Text_Color);
+                              Fade := Own_Fade;
                            end if;
                            if Underline or else Strike then
                               Fill (Integer (X), Integer (Y + (if Strike then -Style.Size * 0.3 else 2.0)),
@@ -2665,12 +2735,34 @@ package body Books.Rendering is
                              Load_Document (G.Codepoint, (if Own then Face_Of else 0),
                                             G.Glyph_Index, Slanted, G.Font_Index)
                            then
+                              --  A book's own face drawn upright where its class
+                              --  asks italic: slanted as an oblique.
+                              if Painted and then Book_Paint.Slanted and then Book_Paint.Italic
+                                and then not Style.Italic and then From_Book
+                              then
+                                 Lean := Embedded.Slant;
+                              end if;
                               if Painted and then Book_Paint.Shadow_Set and then Book_Paint.Shadowed then
-                                 --  Its shadow first, under it.
-                                 Paint (G.Codepoint, X + Float (Book_Paint.Shadow_X) * V.Scale,
-                                        Y + Float (Book_Paint.Shadow_Y) * V.Scale,
-                                        Style.Size * G.Scale / Float (Layout.Raster_Size),
-                                        Colors.Resolve (Book_Paint.Shadow_Ink, V.Theme, Muted_Text_Color), L, Slot);
+                                 --  Its shadow first, under it; blurred, as five
+                                 --  fainter copies spread over the blur.
+                                 declare
+                                    Ink : constant Render_Color :=
+                                      Colors.Resolve (Book_Paint.Shadow_Ink, V.Theme, Muted_Text_Color);
+                                    SX : constant Float := X + Float (Book_Paint.Shadow_X) * V.Scale;
+                                    SY : constant Float := Y + Float (Book_Paint.Shadow_Y) * V.Scale;
+                                    B : constant Float := Float (Book_Paint.Shadow_Blur) * V.Scale / 2.0;
+                                    type Offset is array (1 .. 2) of Float;
+                                    Spots : constant array (1 .. 5) of Offset :=
+                                      [[0.0, 0.0], [-B, -B], [B, -B], [-B, B], [B, B]];
+                                 begin
+                                    for K in Spots'Range loop
+                                       exit when K > 1 and then B = 0.0;
+                                       Fade := Own_Fade * (if B = 0.0 then 1.0 else 0.35);
+                                       Paint (G.Codepoint, SX + Spots (K) (1), SY + Spots (K) (2),
+                                              Style.Size * G.Scale / Float (Layout.Raster_Size), Ink, L, Slot);
+                                    end loop;
+                                    Fade := Own_Fade;
+                                 end;
                               end if;
                               Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color,
                                      L, Slot);
@@ -2678,7 +2770,9 @@ package body Books.Rendering is
                                  Paint (G.Codepoint, X + Style.Size / 28.0, Y,
                                         Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
                               end if;
+                              Lean := 0.0;
                            end if;
+                           Fade := 1.0;
                         end if;
                      end;
                   end loop;

@@ -104,6 +104,8 @@ package Books.Documents is
       --  plays (Books.CSS.Compute).
       Active_Paints : Styles.Paint_Sets.Map;
       Playing_Paints : Styles.Paints.Map;
+      Active_Shapes : Styles.Shape_Sets.Map;
+      Playing_Shapes : Styles.Shapes.Map;
       --  Whether elements of a named flow were moved into a region
       --  (Node.Source_Parent).
       Moved : Boolean := False;

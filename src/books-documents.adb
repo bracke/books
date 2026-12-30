@@ -2304,7 +2304,7 @@ package body Books.Documents is
       begin
          CSS.Compute (Book, Result.Path, Result.Tree, Styled, Stop, Sheet, Faces, Result.Unsupported, Status,
                       Generated, To_String (P.Active_Class), To_String (P.Playing_Class), Result.Active_Paints,
-                      Result.Playing_Paints);
+                      Result.Playing_Paints, Result.Active_Shapes, Result.Playing_Shapes);
          if Status /= OK then
             Result := (others => <>);
             return;

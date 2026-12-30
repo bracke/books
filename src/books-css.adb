@@ -63,7 +63,7 @@ package body Books.CSS is
                      Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Hyphens_P, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L,
-                     Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P);
+                     Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P, Box_Shadow_P);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
    subtype Line_Ink is Property range Ink_T .. Ink_L;
@@ -403,6 +403,8 @@ package body Books.CSS is
          return Outline_Ink_P;
       elsif Name = "text-shadow" then
          return Shadow_P;
+      elsif Name in "box-shadow" | "-webkit-box-shadow" then
+         return Box_Shadow_P;
       elsif Name = "word-spacing" then
          return Words_Apart;
       elsif Name = "content" then
@@ -637,6 +639,31 @@ package body Books.CSS is
       function Length_Value return Float is (Length (S, C.Size, Base, Float (Options.Width)));
       --  An outline's width: thin, medium or thick, else a length, at most
       --  64 pixels.
+      type Shadow_Lengths is array (1 .. 4) of Float;
+      --  A shadow's lengths (each within 64 pixels), how many it has, its
+      --  colour ("" for the text's) and whether it is inset.
+      procedure Shadow_Parts
+        (Value : String; Values : out Shadow_Lengths; Count : out Natural; Ink : out Unbounded_String;
+         Inset : out Boolean) is
+      begin
+         Values := [others => 0.0];
+         Count := 0;
+         Ink := Null_Unbounded_String;
+         Inset := False;
+         for Word of Words (Value) loop
+            if To_String (Word) = "inset" then
+               Inset := True;
+            elsif Length (Word) > 0 and then Element (Word, 1) in '0' .. '9' | '.' | '-' | '+' then
+               Count := Count + 1;
+               if Count <= 4 then
+                  Values (Count) :=
+                    Float'Max (-64.0, Float'Min (64.0, Length (To_String (Word), C.Size, Base, C.Size)));
+               end if;
+            else
+               Ink := Word;
+            end if;
+         end loop;
+      end Shadow_Parts;
       function Outline_Measure (Value : String) return Float is
         (if Value = "thin" then 1.0 elsif Value = "medium" then 3.0 elsif Value = "thick" then 5.0
          else Float'Max (0.0, Float'Min (64.0, Length (Value, C.Size, Base, C.Size))));
@@ -774,7 +801,15 @@ package body Books.CSS is
                   C.Shadowed := Source.Shadowed;
                   C.Shadow_X := Source.Shadow_X;
                   C.Shadow_Y := Source.Shadow_Y;
+                  C.Shadow_Blur := Source.Shadow_Blur;
                   C.Shadow_Ink := Source.Shadow_Ink;
+               when Box_Shadow_P =>
+                  C.Boxed_Shadow := Source.Boxed_Shadow;
+                  C.Box_X := Source.Box_X;
+                  C.Box_Y := Source.Box_Y;
+                  C.Box_Blur := Source.Box_Blur;
+                  C.Box_Spread := Source.Box_Spread;
+                  C.Box_Ink := Source.Box_Ink;
             end case;
          end;
          return;
@@ -842,29 +877,48 @@ package body Books.CSS is
             C.Shadowed := False;
             C.Shadow_X := 0.0;
             C.Shadow_Y := 0.0;
+            C.Shadow_Blur := 0.0;
             C.Shadow_Ink := Ada.Strings.Unbounded.Null_Unbounded_String;
             if S /= "none" then
                declare
-                  Lengths : Natural := 0;
+                  Values : Shadow_Lengths;
+                  Count : Natural;
+                  Inset : Boolean;
                begin
-                  for Word of Words (First_Shadow (S)) loop
-                     if Length (Word) > 0 and then Element (Word, 1) in '0' .. '9' | '.' | '-' | '+' then
-                        Lengths := Lengths + 1;
-                        if Lengths = 1 then
-                           C.Shadow_X := Float'Max (-64.0, Float'Min (64.0, Length (To_String (Word), C.Size, Base,
-                                                                                        C.Size)));
-                        elsif Lengths = 2 then
-                           C.Shadow_Y := Float'Max (-64.0, Float'Min (64.0, Length (To_String (Word), C.Size, Base,
-                                                                                        C.Size)));
-                        end if;
-                     else
-                        C.Shadow_Ink := Word;
-                     end if;
-                  end loop;
-                  if Lengths < 2 then
+                  Shadow_Parts (First_Shadow (S), Values, Count, C.Shadow_Ink, Inset);
+                  if Count < 2 or else Count > 3 or else Inset then
                      raise Invalid;
                   end if;
+                  C.Shadow_X := Values (1);
+                  C.Shadow_Y := Values (2);
+                  C.Shadow_Blur := Float'Max (0.0, Values (3));
                   C.Shadowed := True;
+               end;
+            end if;
+         when Box_Shadow_P =>
+            --  The first shadow, unless it is inset (inside the box, which
+            --  narration does not draw): offsets, blur and spread.
+            C.Boxed_Shadow := False;
+            C.Box_X := 0.0;
+            C.Box_Y := 0.0;
+            C.Box_Blur := 0.0;
+            C.Box_Spread := 0.0;
+            C.Box_Ink := Ada.Strings.Unbounded.Null_Unbounded_String;
+            if S /= "none" then
+               declare
+                  Values : Shadow_Lengths;
+                  Count : Natural;
+                  Inset : Boolean;
+               begin
+                  Shadow_Parts (First_Shadow (S), Values, Count, C.Box_Ink, Inset);
+                  if Count < 2 then
+                     raise Invalid;
+                  end if;
+                  C.Box_X := Values (1);
+                  C.Box_Y := Values (2);
+                  C.Box_Blur := Float'Max (0.0, Values (3));
+                  C.Box_Spread := Values (4);
+                  C.Boxed_Shadow := not Inset;
                end;
             end if;
          when Leading =>
@@ -1452,7 +1506,8 @@ package body Books.CSS is
       Tree : XML.Elements.Vector; Options : Preferences; Stop : Jobs.Cancellation;
       Sheet : out Styles.Table.Vector; Fonts : out Embedded.Faces.Vector;
       Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector;
-      Active, Playing : String; Active_Paints : out Styles.Paint_Sets.Map; Playing_Paints : out Styles.Paints.Map)
+      Active, Playing : String; Active_Paints : out Styles.Paint_Sets.Map; Playing_Paints : out Styles.Paints.Map;
+      Active_Shapes : out Styles.Shape_Sets.Map; Playing_Shapes : out Styles.Shapes.Map)
    is
       Data : Blocks.Vector;
       --  What pseudo-elements' default styles derive from.
@@ -3209,6 +3264,8 @@ package body Books.CSS is
       Warnings := 0;
       Active_Paints.Clear;
       Playing_Paints.Clear;
+      Active_Shapes.Clear;
+      Playing_Shapes.Clear;
       Status := OK;
       if Options.Publisher then
          for I in 1 .. Tree.Last_Index loop
@@ -3290,7 +3347,14 @@ package body Books.CSS is
          declare
             Painting : constant array (Property) of Boolean :=
               [Ink | Paper | Decoration | Weight | Slant | Line_Style | Line_Width | Line_Ink | Opacity_P | Outline_P
-               | Outline_Style_P | Outline_Width_P | Outline_Ink_P | Shadow_P => True,
+               | Outline_Style_P | Outline_Width_P | Outline_Ink_P | Shadow_P | Box_Shadow_P => True,
+               others => False];
+            --  What a class may change by laying the chapter out again:
+            --  sizes and spacing within boxes that stay where they are.
+            Reshaping : constant array (Property) of Boolean :=
+              [Font_Size | Font_Family | Leading | Align | Spaces | Indent | Margin_T | Margin_R | Margin_B | Margin_L
+               | Padding_T | Padding_R | Padding_B | Padding_L | Text_Transform | Caps | Hyphens_P | Letters
+               | Words_Apart => True,
                others => False];
             --  Whether a rule's selector reaches a later sibling (+ or ~).
             function Across (Chain : Parts.Vector) return Boolean is
@@ -3322,7 +3386,8 @@ package body Books.CSS is
             begin
                if Name /= "" then
                   for R of Selectors loop
-                     if R.Part = Whole and then (for some D of Data (R.Block) => Painting (D.Key))
+                     if R.Part = Whole
+                       and then (for some D of Data (R.Block) => Painting (D.Key) or else Reshaping (D.Key))
                        and then Names (R.Chain, Name)
                      then
                         Result.Append (R);
@@ -3335,7 +3400,9 @@ package body Books.CSS is
             For_Playing : constant Rules.Vector := Candidates (Playing);
             --  The paint of element D from the rules of List that hold for
             --  it now and not without the class; False for none.
-            function Paint_Of (D : Positive; List : Rules.Vector; Result : out Styles.Narration_Paint)
+            function Paint_Of
+              (D : Positive; List : Rules.Vector; Result : out Styles.Narration_Paint; Shape : out Computed;
+               Reshaped : out Boolean)
                return Boolean
             is
                Ranks : array (Property) of Natural := [others => 0];
@@ -3348,6 +3415,7 @@ package body Books.CSS is
                Holding : array (1 .. List.Last_Index) of Boolean := [others => False];
             begin
                Result := (others => <>);
+               Reshaped := False;
                for K in List.First_Index .. List.Last_Index loop
                   Holding (K) := Matches (List (K).Chain, List (K).Chain.Last_Index, D);
                end loop;
@@ -3367,7 +3435,11 @@ package body Books.CSS is
                            Rank : constant Positive :=
                              1 + List (K).Specificity + (if Item.Important then 100_000_000 else 0);
                         begin
-                           if Painting (Item.Key) and then Rank >= Ranks (Item.Key) then
+                           if Reshaping (Item.Key) and then Rank >= Ranks (Item.Key) then
+                              Apply (Trial, Parent, Item.Key, To_String (Item.Value), Options);
+                              Ranks (Item.Key) := Rank;
+                              Reshaped := True;
+                           elsif Painting (Item.Key) and then Rank >= Ranks (Item.Key) then
                               Apply (Trial, Parent, Item.Key, To_String (Item.Value), Options);
                               Ranks (Item.Key) := Rank;
                               Any := True;
@@ -3388,7 +3460,7 @@ package body Books.CSS is
                                     Result.Bordered := True;
                                  when Opacity_P =>
                                     Result.Faded_Set := True;
-                                    Result.Faded := Trial.Opacity < 0.75;
+                                    Result.Opacity := Trial.Opacity;
                                  when Outline_P | Outline_Style_P | Outline_Width_P | Outline_Ink_P =>
                                     Result.Outline_Width :=
                                       (if Trial.Outlined then Natural'Max (1, Natural (Trial.Outline_Width)) else 0);
@@ -3398,7 +3470,16 @@ package body Books.CSS is
                                     Result.Shadowed := Trial.Shadowed;
                                     Result.Shadow_X := Integer (Trial.Shadow_X);
                                     Result.Shadow_Y := Integer (Trial.Shadow_Y);
+                                    Result.Shadow_Blur := Natural (Trial.Shadow_Blur);
                                     Result.Shadow_Ink := Trial.Shadow_Ink;
+                                 when Box_Shadow_P =>
+                                    Result.Box_Set := True;
+                                    Result.Box_Shadowed := Trial.Boxed_Shadow;
+                                    Result.Box_X := Integer (Trial.Box_X);
+                                    Result.Box_Y := Integer (Trial.Box_Y);
+                                    Result.Box_Blur := Natural (Trial.Box_Blur);
+                                    Result.Box_Spread := Integer (Trial.Box_Spread);
+                                    Result.Box_Ink := Trial.Box_Ink;
                                  when others => null;
                               end case;
                            end if;
@@ -3424,10 +3505,13 @@ package body Books.CSS is
                      end if;
                   end loop;
                end if;
-               return Any;
+               Shape := Trial;
+               return Any or else Reshaped;
             end Paint_Of;
             Reaches_Across : constant Boolean := (for some R of For_Active => Across (R.Chain));
             Paint : Styles.Narration_Paint;
+            Shape : Computed;
+            Reshaped : Boolean;
             Saved_Budget : constant Natural := Budget;
          begin
             --  A budget of its own: a book whose classes reach too far is
@@ -3437,8 +3521,11 @@ package body Books.CSS is
                if not For_Playing.Is_Empty then
                   Pretend_Playing := True;
                   for D in 1 .. Tree.Last_Index loop
-                     if not Tree (D).Is_Text and then Paint_Of (D, For_Playing, Paint) then
+                     if not Tree (D).Is_Text and then Paint_Of (D, For_Playing, Paint, Shape, Reshaped) then
                         Playing_Paints.Insert (D, Paint);
+                        if Reshaped then
+                           Playing_Shapes.Insert (D, Shape);
+                        end if;
                      end if;
                   end loop;
                   Pretend_Playing := False;
@@ -3449,6 +3536,7 @@ package body Books.CSS is
                      then
                         declare
                            Reached : Styles.Paints.Map;
+                           Reshapes : Styles.Shapes.Map;
                         begin
                            Pretend := T;
                            --  The element and its descendants, and where a rule
@@ -3457,13 +3545,20 @@ package body Books.CSS is
                            for D in T .. (if Reaches_Across and then Tree (T).Parent /= 0
                                           then Tree (Tree (T).Parent).Last else Tree (T).Last)
                            loop
-                              if not Tree (D).Is_Text and then Paint_Of (D, For_Active, Paint) then
+                              if not Tree (D).Is_Text and then Paint_Of (D, For_Active, Paint, Shape, Reshaped)
+                              then
                                  Reached.Insert (D, Paint);
+                                 if Reshaped then
+                                    Reshapes.Insert (D, Shape);
+                                 end if;
                               end if;
                            end loop;
                            Pretend := 0;
                            if not Reached.Is_Empty then
                               Active_Paints.Insert (T, Reached);
+                           end if;
+                           if not Reshapes.Is_Empty then
+                              Active_Shapes.Insert (T, Reshapes);
                            end if;
                         end;
                      end if;

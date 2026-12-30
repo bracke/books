@@ -101,6 +101,8 @@ begin
    --  and tooltip.
    declare
       Found : Tool;
+      --  Only whether a button is found matters here, not which.
+      pragma Warnings (Off, Found);
       Node : Natural := 0;
       --  The toolbar's top, under Files' tab bar.
       Bar : constant Float := Float (Toolbar_Top (V));

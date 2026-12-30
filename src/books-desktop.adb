@@ -2335,6 +2335,13 @@ package body Books.Desktop is
          Learn_Pace;
          Track_Reading;
          Follow_Aloud;
+         --  Laid out with the narration's sizes and spacing while it reads,
+         --  without once it stops.
+         if Active /= null and then not Active.Loading and then Active.Status = OK
+           and then Active.Pending = Reader.Idle
+         then
+            Reader.Reshape (Active.all, Font);
+         end if;
          Follow_Turn;
          Draw (Active, V, Font, Batch);
          if Win /= null then

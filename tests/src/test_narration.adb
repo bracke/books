@@ -196,7 +196,9 @@ begin
          & " { background-color: #00ff00 } .-epub-media-overlay-active b { font-weight: bold;"
          & " text-decoration: underline } .-epub-media-overlay-playing p { color: #808080; opacity: 0.5 }"
          & " .-epub-media-overlay-active + p { font-style: italic; border: 2px solid #ff0000;"
-         & " outline: #0000ff dashed thick; text-shadow: 1px 2px 3px rgb(0, 0, 0), 4px 4px red }</style></head><body>");
+         & " outline: #0000ff dashed thick; text-shadow: 1px 2px 3px rgb(0, 0, 0), 4px 4px red;"
+         & " box-shadow: 2px 3px 4px 1px #00ff00, inset 1px 1px blue }"
+         & " #p3.-epub-media-overlay-active { font-size: 40px; letter-spacing: 3px }</style></head><body>");
       Smil : Unbounded_String := To_Unbounded_String (NS);
       Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
       Font : Textrender.Renderer;
@@ -304,7 +306,7 @@ begin
          --  Another, while it plays: the playback class's colour.
          Assert (Paint ("p5").Ink = "#808080" and then Length (Paint ("p5").Paper) = 0,
                  "the rest, while it plays: " & Show (Paint ("p5")));
-         Assert (Paint ("p5").Faded_Set and then Paint ("p5").Faded, "and fainter");
+         Assert (Paint ("p5").Faded_Set and then Paint ("p5").Opacity = 0.5, "and half seen");
          Narrate (S, 2);
          Assert (Paint ("p2").Ink = "#800000" and then Paint ("p2").Paper = "#ffff00",
                  "the second: " & Show (Paint ("p2")));
@@ -314,14 +316,20 @@ begin
                  and then Paint ("p3").Border_Width = 2 and then Paint ("p3").Border_Ink = "#ff0000"
                  and then Paint ("p3", 1).Bordered, "the next, by +: " & Paint ("p3").Border_Width'Image);
          Assert (not Paint ("p2").Slanted and then not Paint ("p4").Bordered, "not the one read, nor one past");
-         --  Its outline (thick: 5 pixels) and its first shadow, the blur left
-         --  out.
+         --  Its outline (thick: 5 pixels), its first shadow with its blur,
+         --  and the first shadow under its box, spread.
          Assert (Paint ("p3").Outline_Width = 5 and then Paint ("p3").Outline_Ink = "#0000ff",
                  "the outline:" & Paint ("p3").Outline_Width'Image);
          Assert (Paint ("p3").Shadow_Set and then Paint ("p3").Shadowed and then Paint ("p3").Shadow_X = 1
-                 and then Paint ("p3").Shadow_Y = 2 and then Paint ("p3").Shadow_Ink = "rgb(0, 0, 0)",
+                 and then Paint ("p3").Shadow_Y = 2 and then Paint ("p3").Shadow_Blur = 3
+                 and then Paint ("p3").Shadow_Ink = "rgb(0, 0, 0)",
                  "the shadow:" & Paint ("p3").Shadow_X'Image & Paint ("p3").Shadow_Y'Image & " "
                  & To_String (Paint ("p3").Shadow_Ink));
+         Assert (Paint ("p3").Box_Set and then Paint ("p3").Box_Shadowed and then Paint ("p3").Box_X = 2
+                 and then Paint ("p3").Box_Y = 3 and then Paint ("p3").Box_Blur = 4
+                 and then Paint ("p3").Box_Spread = 1 and then Paint ("p3").Box_Ink = "#00ff00",
+                 "the box's shadow:" & Paint ("p3").Box_X'Image & Paint ("p3").Box_Blur'Image);
+         Assert (not Paint ("p2").Box_Set, "none on the one read");
          --  A descendant reached by its own rule: bold and underlined, in
          --  the colours of the element around it.
          Narrate (S, 3);
@@ -331,6 +339,44 @@ begin
          Assert (not Paint ("p3").Weighted, "the element itself not bold");
          Stop_Speaking (S);
          Assert (Length (Paint ("p3").Ink) = 0 and then Length (Paint ("p5").Ink) = 0, "nothing once it stops");
+      end;
+      --  A class making what it reads larger and spaced: the chapter laid
+      --  out with that while it is read, its bold text inheriting the size,
+      --  and as the book has it again once reading moves on, or stops.
+      declare
+         P3 : constant Natural := Books.Documents.Anchor (S.Doc, "p3");
+         Bold : Natural := 0;
+         Size : constant Float := S.Doc.Info (P3).Style.Size;
+         Before : constant Positive := S.Flow.Pages;
+      begin
+         for I in P3 + 1 .. S.Doc.Tree (P3).Last loop
+            if not S.Doc.Tree (I).Is_Text and then S.Doc.Tree (I).Name = "b" then
+               Bold := I;
+            end if;
+         end loop;
+         Assert (S.Doc.Active_Shapes.Contains (P3) and then Natural (S.Doc.Active_Shapes.Length) = 1
+                 and then S.Doc.Playing_Shapes.Is_Empty, "the one element the class reshapes:"
+                 & S.Doc.Active_Shapes.Length'Image & S.Doc.Playing_Shapes.Length'Image & P3'Image
+                 & S.Doc.Active_Shapes.First_Key'Image);
+         Reshape (S, Font);
+         Assert (S.Unshaped.Is_Empty and then S.Flow.Pages = Before, "nothing while nothing is read");
+         Narrate (S, 3);
+         Reshape (S, Font);
+         Assert (S.Doc.Info (P3).Style.Size = 40.0 and then S.Doc.Info (P3).Style.Letter_Spacing = 3.0,
+                 "laid out larger:" & S.Doc.Info (P3).Style.Size'Image & S.Doc.Info (P3).Style.Letter_Spacing'Image);
+         Assert (Bold /= 0 and then S.Doc.Info (Bold).Style.Size = 40.0, "its bold text too");
+         Assert (S.Reshaped_For = P3 and then S.Page = Books.Layout.Page_At (S.Flow, S.Spoken),
+                 "the page holding it shown");
+         Narrate (S, 4);
+         Reshape (S, Font);
+         Assert (S.Doc.Info (P3).Style.Size = Size and then S.Doc.Info (Bold).Style.Size = Size
+                 and then S.Reshaped_For = 0 and then S.Unshaped.Is_Empty, "as it was, the next one read");
+         Narrate (S, 3);
+         Reshape (S, Font);
+         Stop_Speaking (S);
+         Reshape (S, Font);
+         Assert (S.Doc.Info (P3).Style.Size = Size and then S.Unshaped.Is_Empty and then S.Flow.Pages = Before,
+                 "and once reading stops");
       end;
       Narrate (S, 1);
       --  From inside the tenth paragraph: that one.
