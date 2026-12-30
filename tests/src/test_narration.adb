@@ -11,6 +11,7 @@ with Books.Styles;
 with Books.Overlays; use Books.Overlays;
 with Books.Reader; use Books.Reader;
 with Books.Rendering;
+with Guikit.Vulkan;
 with Textrender;
 with Fixtures;
 
@@ -202,7 +203,7 @@ begin
       Smil : Unbounded_String := To_Unbounded_String (NS);
       Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
       Font : Textrender.Renderer;
-      S : Session;
+      S : aliased Session;
       First : Natural;
    begin
       for I in 1 .. 40 loop
@@ -330,6 +331,38 @@ begin
                  and then Paint ("p3").Box_Spread = 1 and then Paint ("p3").Box_Ink = "#00ff00",
                  "the box's shadow:" & Paint ("p3").Box_X'Image & Paint ("p3").Box_Blur'Image);
          Assert (not Paint ("p2").Box_Set, "none on the one read");
+         --  Drawn: the shadows' blur, a picture under the text for each of
+         --  the next one's glyphs and its row; none once reading stops.
+         declare
+            V : Books.Rendering.View;
+            Frame : Guikit.Vulkan.Submission_Batch;
+            function Pictures return Natural is
+               Count : Natural := 0;
+               use type Guikit.Vulkan.Texture_Source;
+            begin
+               for Item of Frame.Vertices loop
+                  if Item.Texture = Guikit.Vulkan.Texture_Icon_Atlas then
+                     Count := Count + 1;
+                  end if;
+               end loop;
+               return Count / 6;
+            end Pictures;
+            Shadowed : Natural;
+         begin
+            V.Width := 400;
+            V.Height := 300;
+            V.Focus_Mode := True;
+            S.Page := Books.Layout.Page_At (S.Flow, S.Spoken);
+            Books.Rendering.Draw (S'Access, V, Font, Frame);
+            Shadowed := Pictures;
+            Assert (Shadowed > 10, "the blurred shadows, drawn:" & Shadowed'Image);
+            Books.Rendering.Draw (S'Access, V, Font, Frame);
+            Assert (Pictures = Shadowed, "again alike, from what was kept");
+            Stop_Speaking (S);
+            Books.Rendering.Draw (S'Access, V, Font, Frame);
+            Assert (Pictures < Shadowed, "none once it stops:" & Pictures'Image);
+            Narrate (S, 2);
+         end;
          --  A descendant reached by its own rule: bold and underlined, in
          --  the colours of the element around it.
          Narrate (S, 3);
@@ -340,14 +373,26 @@ begin
          Stop_Speaking (S);
          Assert (Length (Paint ("p3").Ink) = 0 and then Length (Paint ("p5").Ink) = 0, "nothing once it stops");
       end;
-      --  A class making what it reads larger and spaced: the chapter laid
-      --  out with that while it is read, its bold text inheriting the size,
-      --  and as the book has it again once reading moves on, or stops.
+      --  A class making what it reads larger and spaced: the chapter styled
+      --  again with it while that is read, in the background as the window
+      --  has it, its bold text inheriting the size through the cascade; and
+      --  as the book has it once reading moves on, or stops.
       declare
          P3 : constant Natural := Books.Documents.Anchor (S.Doc, "p3");
          Bold : Natural := 0;
          Size : constant Float := S.Doc.Info (P3).Style.Size;
          Before : constant Positive := S.Flow.Pages;
+         Worker : Session;
+         procedure Restyle_Now is
+         begin
+            S.Pending := Restyle;
+            S.Target_Width := S.Options.Width;
+            S.Target_Height := S.Height;
+            S.Target_Area := S.Options.Area;
+            Start_Work (S, Worker);
+            Process (Worker, Font);
+            Collect (S, Worker);
+         end Restyle_Now;
       begin
          for I in P3 + 1 .. S.Doc.Tree (P3).Last loop
             if not S.Doc.Tree (I).Is_Text and then S.Doc.Tree (I).Name = "b" then
@@ -355,27 +400,30 @@ begin
             end if;
          end loop;
          Assert (S.Doc.Active_Shapes.Contains (P3) and then Natural (S.Doc.Active_Shapes.Length) = 1
-                 and then S.Doc.Playing_Shapes.Is_Empty, "the one element the class reshapes:"
-                 & S.Doc.Active_Shapes.Length'Image & S.Doc.Playing_Shapes.Length'Image & P3'Image
-                 & S.Doc.Active_Shapes.First_Key'Image);
-         Reshape (S, Font);
-         Assert (S.Unshaped.Is_Empty and then S.Flow.Pages = Before, "nothing while nothing is read");
+                 and then S.Doc.Playing_Shapes.Is_Empty, "the one element the class restyles");
+         Assert (not Narration_Restyle (S), "nothing while nothing is read");
          Narrate (S, 3);
-         Reshape (S, Font);
-         Assert (S.Doc.Info (P3).Style.Size = 40.0 and then S.Doc.Info (P3).Style.Letter_Spacing = 3.0,
+         Assert (Narration_Restyle (S) and then S.Target_Options.Narration.Element = P3, "styled again for it");
+         Restyle_Now;
+         Assert (S.Pending = Idle and then S.Doc.Info (P3).Style.Size = 40.0
+                 and then S.Doc.Info (P3).Style.Letter_Spacing = 3.0,
                  "laid out larger:" & S.Doc.Info (P3).Style.Size'Image & S.Doc.Info (P3).Style.Letter_Spacing'Image);
          Assert (Bold /= 0 and then S.Doc.Info (Bold).Style.Size = 40.0, "its bold text too");
-         Assert (S.Reshaped_For = P3 and then S.Page = Books.Layout.Page_At (S.Flow, S.Spoken),
+         Assert (S.Page = Books.Layout.Page_At (S.Flow, S.Spoken) and then S.Spoken = S.Doc.Info (P3).First,
                  "the page holding it shown");
+         Assert (not Narration_Restyle (S), "once");
          Narrate (S, 4);
-         Reshape (S, Font);
+         Assert (Narration_Restyle (S) and then S.Target_Options.Narration.Element = 0, "the next one read");
+         Restyle_Now;
          Assert (S.Doc.Info (P3).Style.Size = Size and then S.Doc.Info (Bold).Style.Size = Size
-                 and then S.Reshaped_For = 0 and then S.Unshaped.Is_Empty, "as it was, the next one read");
+                 and then S.Flow.Pages = Before, "as the book has it");
          Narrate (S, 3);
-         Reshape (S, Font);
+         Assert (Narration_Restyle (S), "the third again");
+         Restyle_Now;
          Stop_Speaking (S);
-         Reshape (S, Font);
-         Assert (S.Doc.Info (P3).Style.Size = Size and then S.Unshaped.Is_Empty and then S.Flow.Pages = Before,
+         Assert (Narration_Restyle (S), "stopped");
+         Restyle_Now;
+         Assert (S.Doc.Info (P3).Style.Size = Size and then S.Flow.Pages = Before and then not Narration_Restyle (S),
                  "and once reading stops");
       end;
       Narrate (S, 1);

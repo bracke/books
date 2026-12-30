@@ -2304,7 +2304,10 @@ package body Books.Documents is
       begin
          CSS.Compute (Book, Result.Path, Result.Tree, Styled, Stop, Sheet, Faces, Result.Unsupported, Status,
                       Generated, To_String (P.Active_Class), To_String (P.Playing_Class), Result.Active_Paints,
-                      Result.Playing_Paints, Result.Active_Shapes, Result.Playing_Shapes);
+                      Result.Playing_Paints, Result.Active_Shapes, Result.Playing_Shapes,
+                      Pretend_Element =>
+                        (if Options.Narration.In_Chapter = Natural (ID) then Options.Narration.Element else 0),
+                      Pretend_Root => Options.Narration.In_Chapter = Natural (ID) and then Options.Narration.Playing);
          if Status /= OK then
             Result := (others => <>);
             return;

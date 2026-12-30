@@ -1487,6 +1487,7 @@ package body Books.Desktop is
 
       procedure Queue_Operation (Kind : Reader.Operation) is
       begin
+         Active.Quiet_Work := False;
          Yield_Count;
          if Work /= null and then Active.Request = Running then
             Work.Stop.Cancel;
@@ -1748,6 +1749,7 @@ package body Books.Desktop is
          then
             --  The reading font, spacing or alignment changed: restyle with them.
             Active.Target_Options := Wanted;
+            Active.Target_Options.Narration := Active.Options.Narration;
             Queue_Operation (Reader.Restyle);
          end if;
       end Reflow_If_Needed;
@@ -2190,7 +2192,7 @@ package body Books.Desktop is
             return;
          elsif S = null or else S /= Aloud_Tab then
             Stop_Aloud;
-         elsif S.Loading or else S.Status /= OK or else S.Pending /= Reader.Idle then
+         elsif S.Loading or else S.Status /= OK or else (S.Pending /= Reader.Idle and then not S.Quiet_Work) then
             null;
          elsif Aloud_Wanted /= 0 then
             if Natural (S.Doc.Occurrence) = Aloud_Wanted then
@@ -2338,9 +2340,11 @@ package body Books.Desktop is
          --  Laid out with the narration's sizes and spacing while it reads,
          --  without once it stops.
          if Active /= null and then not Active.Loading and then Active.Status = OK
-           and then Active.Pending = Reader.Idle
+           and then Active.Pending = Reader.Idle and then V.Input not in Results_List | Page_Number
+           and then Reader.Narration_Restyle (Active.all)
          then
-            Reader.Reshape (Active.all, Font);
+            Queue_Operation (Reader.Restyle);
+            Active.Quiet_Work := True;
          end if;
          Follow_Turn;
          Draw (Active, V, Font, Batch);
@@ -3364,7 +3368,7 @@ package body Books.Desktop is
          elsif E.Wheel /= 0.0 and then Zoom_At (V, S, V.Hover_X, V.Hover_Y) then
             Zoom_To (Integer'Max (8, Integer'Min (72, (if S.Pending = Reader.Restyle then S.Target_Options.Base_Size
                                                        else S.Options.Base_Size) + (if E.Wheel > 0.0 then 2 else -2))));
-         elsif S /= null and then (S.Pending /= Reader.Idle or else
+         elsif S /= null and then not S.Quiet_Work and then (S.Pending /= Reader.Idle or else
              (Work /= null and then S.Request = Running and then Work.Pending /= Reader.Idle))
            --  Continuous scrolling goes on while a neighbouring chapter is laid out ahead.
            and then not (S.Pending = Reader.Look_Around and then V.Display = Continuous and then Key in K.Up | K.Down)

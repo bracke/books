@@ -5,6 +5,12 @@ with Ada.Wide_Wide_Characters.Handling;
 with Guikit.Utf8;
 
 package body Books.Styles is
+   overriding function "=" (Left, Right : Narration_State) return Boolean is
+      pragma Unreferenced (Left, Right);
+   begin
+      return True;
+   end "=";
+
    function Caption (C : Computed; Value : Integer) return String is
       function Number return String is (Ada.Strings.Fixed.Trim (Value'Image, Ada.Strings.Left) & ".");
       --  Bijective base Letters'Length: a .. z, aa .. az, and so on.

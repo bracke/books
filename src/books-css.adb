@@ -1507,7 +1507,8 @@ package body Books.CSS is
       Sheet : out Styles.Table.Vector; Fonts : out Embedded.Faces.Vector;
       Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector;
       Active, Playing : String; Active_Paints : out Styles.Paint_Sets.Map; Playing_Paints : out Styles.Paints.Map;
-      Active_Shapes : out Styles.Shape_Sets.Map; Playing_Shapes : out Styles.Shapes.Map)
+      Active_Shapes : out Styles.Shape_Sets.Map; Playing_Shapes : out Styles.Shapes.Map;
+      Pretend_Element : Natural := 0; Pretend_Root : Boolean := False)
    is
       Data : Blocks.Vector;
       --  What pseudo-elements' default styles derive from.
@@ -1525,8 +1526,8 @@ package body Books.CSS is
       --  While the narration's paints are found: the element taken to have
       --  the active class (0 for none), and whether the root has the
       --  playback class.
-      Pretend : Natural := 0;
-      Pretend_Playing : Boolean := False;
+      Pretend : Natural := Pretend_Element;
+      Pretend_Playing : Boolean := Pretend_Root;
       --  The elements :has may visit in one chapter.
       Has_Budget : Natural := 2_000_000;
       Has_Spent : Boolean := False;
@@ -3349,13 +3350,8 @@ package body Books.CSS is
               [Ink | Paper | Decoration | Weight | Slant | Line_Style | Line_Width | Line_Ink | Opacity_P | Outline_P
                | Outline_Style_P | Outline_Width_P | Outline_Ink_P | Shadow_P | Box_Shadow_P => True,
                others => False];
-            --  What a class may change by laying the chapter out again:
-            --  sizes and spacing within boxes that stay where they are.
-            Reshaping : constant array (Property) of Boolean :=
-              [Font_Size | Font_Family | Leading | Align | Spaces | Indent | Margin_T | Margin_R | Margin_B | Margin_L
-               | Padding_T | Padding_R | Padding_B | Padding_L | Text_Transform | Caps | Hyphens_P | Letters
-               | Words_Apart => True,
-               others => False];
+            --  What a class changes by styling the chapter again: all else.
+            Reshaping : constant array (Property) of Boolean := [for K in Property => not Painting (K)];
             --  Whether a rule's selector reaches a later sibling (+ or ~).
             function Across (Chain : Parts.Vector) return Boolean is
               (for some Step of Chain => Step.Relation in '+' | '~');
@@ -3515,7 +3511,10 @@ package body Books.CSS is
             Saved_Budget : constant Natural := Budget;
          begin
             --  A budget of its own: a book whose classes reach too far is
-            --  painted as far as it goes, and still read.
+            --  painted as far as it goes, and still read. The sheet is done:
+            --  from here each element is tried with the classes in turn.
+            Pretend := 0;
+            Pretend_Playing := False;
             Budget := 1_000_000;
             begin
                if not For_Playing.Is_Empty then

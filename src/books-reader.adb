@@ -1550,91 +1550,19 @@ package body Books.Reader is
       S.Spoken_End := 0;
    end Stop_Speaking;
 
-   procedure Reshape (S : in out Session; Font : in out Textrender.Renderer) is
+   function Narration_Restyle (S : in out Session) return Boolean is
       Doc : Documents.Chapter renames S.Doc;
       Narrating : constant Boolean :=
         S.Spoken_End > 0 and then S.Narrated in 1 .. S.Narration.Last_Index
         and then Types."=" (S.Narration_In, Doc.Occurrence) and then Types."=" (S.Spoken_In, Doc.Occurrence);
+      Wanted : Styles.Narration_State;
+      Now : Styles.Narration_State := S.Options.Narration;
       Want : Natural := 0;
-      Playing : constant Boolean := Narrating and then not Doc.Playing_Shapes.Is_Empty;
-      Status : Errors.Code := OK;
-
-      --  Give the elements in Shapes their styles, and what inherits from
-      --  them what changed in theirs; keep what each had.
-      procedure Take (Shapes : Styles.Shapes.Map) is
-         use type Styles.Alignment, Styles.Case_Transform, Styles.Caps_Kind, Styles.Hyphen_Mode, Styles.Computed;
-      begin
-         for C in Shapes.Iterate loop
-            declare
-               N : constant Positive := Styles.Shapes.Key (C);
-               New_Style : constant Styles.Computed := Styles.Shapes.Element (C);
-               Old : constant Styles.Computed := Doc.Info (N).Style;
-            begin
-               if N <= Doc.Info.Last_Index then
-                  if not S.Unshaped.Contains (N) then
-                     S.Unshaped.Insert (N, Old);
-                  end if;
-                  Doc.Info (N).Style := New_Style;
-                  for D in N + 1 .. Natural'Min (Doc.Tree (N).Last, Doc.Info.Last_Index) loop
-                     if not Shapes.Contains (D) then
-                        declare
-                           Item : Styles.Computed renames Doc.Info (D).Style;
-                           Before : constant Styles.Computed := Item;
-                        begin
-                           if Item.Size = Old.Size then
-                              Item.Size := New_Style.Size;
-                           end if;
-                           if Item.Leading = Old.Leading then
-                              Item.Leading := New_Style.Leading;
-                           end if;
-                           if Item.Family = Old.Family then
-                              Item.Family := New_Style.Family;
-                           end if;
-                           if Item.Align = Old.Align then
-                              Item.Align := New_Style.Align;
-                           end if;
-                           if Item.Letter_Spacing = Old.Letter_Spacing then
-                              Item.Letter_Spacing := New_Style.Letter_Spacing;
-                           end if;
-                           if Item.Word_Spacing = Old.Word_Spacing then
-                              Item.Word_Spacing := New_Style.Word_Spacing;
-                           end if;
-                           if Item.Transform = Old.Transform then
-                              Item.Transform := New_Style.Transform;
-                           end if;
-                           if Item.Caps = Old.Caps then
-                              Item.Caps := New_Style.Caps;
-                           end if;
-                           if Item.Hyphens = Old.Hyphens then
-                              Item.Hyphens := New_Style.Hyphens;
-                           end if;
-                           if Item /= Before and then not S.Unshaped.Contains (D) then
-                              S.Unshaped.Insert (D, Before);
-                           end if;
-                        end;
-                     end if;
-                  end loop;
-               end if;
-            end;
-         end loop;
-      end Take;
-
-      procedure Restore is
-      begin
-         for C in S.Unshaped.Iterate loop
-            if Styles.Shapes.Key (C) <= Doc.Info.Last_Index then
-               Doc.Info (Styles.Shapes.Key (C)).Style := Styles.Shapes.Element (C);
-            end if;
-         end loop;
-         S.Unshaped.Clear;
-      end Restore;
    begin
-      if not Types."=" (S.Reshaped_In, Doc.Occurrence) then
-         --  Another chapter: what it had kept was that one's.
-         S.Unshaped.Clear;
-         S.Reshaped_For := 0;
-         S.Reshaped_Playing := False;
-         S.Reshaped_In := Doc.Occurrence;
+      if Now.In_Chapter /= Natural (Doc.Occurrence) then
+         --  Styled for another chapter: this one was laid out without it.
+         Now := Styles.No_Narration;
+         S.Options.Narration := Now;
       end if;
       if Narrating and then not Doc.Active_Shapes.Is_Empty then
          declare
@@ -1654,31 +1582,16 @@ package body Books.Reader is
             end if;
          end;
       end if;
-      if Want = S.Reshaped_For and then Playing = S.Reshaped_Playing then
-         return;
+      if Want /= 0 or else (Narrating and then not Doc.Playing_Shapes.Is_Empty) then
+         Wanted := (Natural (Doc.Occurrence), Want, Narrating and then not Doc.Playing_Shapes.Is_Empty);
       end if;
-      Restore;
-      if Playing then
-         Take (Doc.Playing_Shapes);
+      if Styles.Same (Wanted, Now) then
+         return False;
       end if;
-      if Want /= 0 then
-         Take (Doc.Active_Shapes (Want));
-      end if;
-      Layout.Reflow (Doc, Font, S.Options.Width, S.Height, S.Stop, S.Flow, Status);
-      if Status /= OK then
-         --  Laid out as the book has it, rather than not at all; not tried
-         --  again until what is read changes.
-         Restore;
-         Layout.Reflow (Doc, Font, S.Options.Width, S.Height, S.Stop, S.Flow, Status);
-      end if;
-      S.Reshaped_For := Want;
-      S.Reshaped_Playing := Playing;
-      if S.Spoken_End > 0 and then Types."=" (S.Spoken_In, Doc.Occurrence) then
-         S.Page := Layout.Page_At (S.Flow, S.Spoken);
-      else
-         S.Page := Positive'Min (S.Page, S.Flow.Pages);
-      end if;
-   end Reshape;
+      S.Target_Options := S.Options;
+      S.Target_Options.Narration := Wanted;
+      return True;
+   end Narration_Restyle;
 
    procedure Clear_Selection (S : in out Session) is
    begin
@@ -2609,6 +2522,7 @@ package body Books.Reader is
 
    procedure Collect (S, Candidate : in out Session) is
    begin
+      S.Quiet_Work := False;
       Containers.Move (Candidate.Book, S.Book);
       if Candidate.Pending = Count_Words then
          --  The chapters counted, kept though the count was stopped: the
@@ -2712,7 +2626,11 @@ package body Books.Reader is
          if Candidate.Pending in Paginate | Restyle | Turn | Leap
            or else Candidate.Doc.Occurrence /= S.Doc.Occurrence
          then
-            if Candidate.Pending in Paginate | Restyle then
+            --  Restyled only for what narration reads: the book's page count
+            --  stands.
+            if Candidate.Pending = Paginate
+              or else (Candidate.Pending = Restyle and then not Styles."=" (S.Options, Candidate.Options))
+            then
                S.Page_Totals.Clear;
             end if;
             if S.Doc.Visible /= Candidate.Doc.Visible or else S.Doc.Occurrence /= Candidate.Doc.Occurrence then
@@ -2789,6 +2707,13 @@ package body Books.Reader is
             S.Options := Candidate.Options;
             S.Height := Candidate.Height;
             S.Page := Candidate.Page;
+            --  Styled again while narration reads: what it reads is where
+            --  the new layout has it, shown.
+            if Candidate.Pending = Restyle and then S.Spoken_End > 0 and then S.Narrated in 1 .. S.Narration.Last_Index
+              and then S.Narration_In = S.Doc.Occurrence and then S.Spoken_In = S.Doc.Occurrence
+            then
+               Narrate (S, S.Narrated);
+            end if;
          elsif Candidate.Match_End > 0 then
             S.Page := Layout.Page_At (S.Flow, Candidate.Match);
          end if;

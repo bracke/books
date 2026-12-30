@@ -80,6 +80,9 @@ package Books.Reader is
       Loading : Boolean := False;
       Request : Types.Generation := 1;
       Pending : Operation := Idle;
+      --  Whether what is pending is a restyle narration asked for
+      --  (Narration_Restyle), which the reader goes on reading through.
+      Quiet_Work : Boolean := False;
       Origin : Location;
       Destination : Location;
       Way : Route;
@@ -165,13 +168,6 @@ package Books.Reader is
       Narration : Overlays.Clips.Vector;
       Narration_In : Types.Occurrence_ID := 1;
       Narrated : Natural := 0;
-      --  The narrated element whose class's sizes and spacing chapter
-      --  Reshaped_In is laid out with now (0 for none), and whether its
-      --  playback class's are too; the styles they replaced, by node.
-      Reshaped_For : Natural := 0;
-      Reshaped_Playing : Boolean := False;
-      Reshaped_In : Types.Occurrence_ID := 1;
-      Unshaped : Styles.Shapes.Map;
       --  The skippable structures the narration leaves out (the reader's
       --  settings).
       Skip : Overlays.Kind_Set := Overlays.No_Kinds;
@@ -288,14 +284,13 @@ package Books.Reader is
    function Moved_Away (S : Session) return Boolean;
    --  Reading aloud stops: no sentence is spoken.
    procedure Stop_Speaking (S : in out Session);
-   --  Lay the chapter shown out again where the narration's classes change
-   --  the size or spacing of what is read (Active_Shapes, Playing_Shapes):
-   --  with the element read's class's styles while it is read, the playback
-   --  class's while narration plays, and the book's own once it stops. What
-   --  inherits a changed size or spacing from them takes it too. The page
-   --  shown is the one holding what is read. Nothing is done while nothing
-   --  changes.
-   procedure Reshape (S : in out Session; Font : in out Textrender.Renderer);
+   --  Whether the chapter shown is to be styled again (a Restyle, with
+   --  Target_Options, which this sets) because what narration reads now
+   --  changes its layout through the book's classes (Active_Shapes,
+   --  Playing_Shapes): styled as if the element read had the active class
+   --  and the root the playback class while they hold, as the book has it
+   --  once narration moves on or stops. Collect then shows what is read.
+   function Narration_Restyle (S : in out Session) return Boolean;
    --  Select the bytes [First, Last) of the chapter's Visible, clamped to
    --  it: as a screen reader asks to. An empty run clears the selection.
    procedure Select_Bytes (S : in out Session; First, Last : Natural);

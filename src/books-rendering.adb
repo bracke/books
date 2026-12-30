@@ -1,4 +1,6 @@
 with Ada.Containers;
+with Ada.Containers.Indefinite_Ordered_Maps;
+with Ada.Numerics.Elementary_Functions;
 with Ada.Strings.Fixed;
 with Books.Layout;
 with Books.Math;
@@ -29,6 +31,78 @@ with Ada.Wide_Wide_Characters.Handling;
 with Guikit.Layout;
 package body Books.Rendering is
    use type Settings.Action;
+
+   --  Coverage, 0.0 .. 1.0, a row at a time.
+   type Coverage is array (Natural range <>) of Float;
+
+   --  Coverage W by H blurred by a Gaussian of deviation Sigma (in its
+   --  pixels), its first Crop columns left out, as a picture in Tint, its
+   --  alpha multiplied by Fade: the shadow CSS draws, blurred as it says.
+   function Shadow_Picture
+     (Source : Coverage; W, H : Positive; Sigma : Float; Crop : Natural; Tint : Guikit.Draw.Palette_Color;
+      Fade : Float) return Media.Picture
+   is
+      use Ada.Numerics.Elementary_Functions;
+      Reach : constant Natural := Natural (Float'Ceiling (3.0 * Sigma));
+      Weights : array (-Reach .. Reach) of Float;
+      Total : Float := 0.0;
+      Across, Down : Coverage (0 .. W * H - 1) := [others => 0.0];
+      Kept : constant Positive := Integer'Max (1, W - Crop);
+      Data : Guikit.Shared_Bytes.Byte_Vectors.Vector;
+      function Byte (F : Float) return Interfaces.Unsigned_8 is
+        (Interfaces.Unsigned_8 (Float'Max (0.0, Float'Min (255.0, F * 255.0 + 0.5))));
+   begin
+      for K in Weights'Range loop
+         Weights (K) := (if Sigma <= 0.0 then 1.0 else Exp (-Float (K * K) / (2.0 * Sigma * Sigma)));
+         Total := Total + Weights (K);
+      end loop;
+      for Y in 0 .. H - 1 loop
+         for X in 0 .. W - 1 loop
+            declare
+               Sum : Float := 0.0;
+            begin
+               for K in Weights'Range loop
+                  if X + K in 0 .. W - 1 then
+                     Sum := Sum + Weights (K) * Source (Y * W + X + K);
+                  end if;
+               end loop;
+               Across (Y * W + X) := Sum / Total;
+            end;
+         end loop;
+      end loop;
+      for Y in 0 .. H - 1 loop
+         for X in 0 .. W - 1 loop
+            declare
+               Sum : Float := 0.0;
+            begin
+               for K in Weights'Range loop
+                  if Y + K in 0 .. H - 1 then
+                     Sum := Sum + Weights (K) * Across ((Y + K) * W + X);
+                  end if;
+               end loop;
+               Down (Y * W + X) := Sum / Total;
+            end;
+         end loop;
+      end loop;
+      Data.Reserve_Capacity (Ada.Containers.Count_Type (4 * Kept * H));
+      for Y in 0 .. H - 1 loop
+         for X in W - Kept .. W - 1 loop
+            Data.Append (Byte (Tint.R));
+            Data.Append (Byte (Tint.G));
+            Data.Append (Byte (Tint.B));
+            Data.Append (Byte (Tint.A * Fade * Down (Y * W + X)));
+         end loop;
+      end loop;
+      return (Width => Kept, Height => H, Pixels => Guikit.Shared_Bytes.To_Shared (Data), others => <>);
+   end Shadow_Picture;
+
+   --  Shadow pictures drawn already, by what they are made of: glyphs and
+   --  rows recur, and a picture alike shares its atlas tile. Cleared when
+   --  the atlas they come from changes, and when full.
+   package Shadow_Maps is new Ada.Containers.Indefinite_Ordered_Maps (String, Media.Picture, "=" => Media."=");
+   Shadows : Shadow_Maps.Map;
+   Shadows_Version : Natural := Natural'Last;
+   Max_Shadows : constant := 1_024;
    use type Limits.Size;
    use type Documents.Role;
    use type Reader.Operation;
@@ -2599,8 +2673,8 @@ package body Books.Rendering is
                                     Match_Color);
                            end if;
                            --  The shadow its class gives its box, under all else:
-                           --  offset, spread, and blurred as three widening boxes
-                           --  each fainter; wider only at the ends of the run.
+                           --  offset and spread; blurred, a picture of each row's
+                           --  run of it blurred by a Gaussian of half the blur.
                            if Painted and then Book_Paint.Box_Set and then Book_Paint.Box_Shadowed then
                               declare
                                  Ink : constant Render_Color :=
@@ -2608,26 +2682,72 @@ package body Books.Rendering is
                                  DX : constant Integer := Integer (Float (Book_Paint.Box_X) * V.Scale);
                                  DY : constant Integer := Integer (Float (Book_Paint.Box_Y) * V.Scale);
                                  Spread : constant Integer := Integer (Float (Book_Paint.Box_Spread) * V.Scale);
-                                 Blur : constant Integer := Integer (Float (Book_Paint.Box_Blur) * V.Scale);
-                                 Steps : constant Positive := (if Blur > 0 then 3 else 1);
+                                 Sigma : constant Float := Float (Book_Paint.Box_Blur) * V.Scale / 2.0;
+                                 Pad : constant Natural := Natural (Float'Ceiling (3.0 * Sigma));
                               begin
-                                 for Step in 1 .. Steps loop
+                                 if Pad = 0 then
                                     declare
-                                       Grow : constant Integer := Spread + (if Steps = 1 then 0
-                                                                            else Blur * (Step - 1) / 2);
                                        Left_X : constant Integer :=
-                                         Integer (X) + DX - (if Boxed_At (I - 1) then 0 else Grow);
+                                         Integer (X) + DX - (if Boxed_At (I - 1) then 0 else Spread);
                                        Right_X : constant Integer :=
-                                         Integer (X + G.Advance) + DX + (if Boxed_At (I + 1) then 0 else Grow);
+                                         Integer (X + G.Advance) + DX + (if Boxed_At (I + 1) then 0 else Spread);
                                     begin
-                                       Fade := Own_Fade * (if Steps = 1 then 1.0 else 0.4);
-                                       if Right_X > Left_X and then Integer (Row.Height) + 2 * Grow > 0 then
-                                          Fill (Left_X, Base + Integer (Row.Y) + DY - Grow, Right_X - Left_X,
-                                                Integer (Row.Height) + 2 * Grow, Ink);
+                                       Fade := Own_Fade;
+                                       if Right_X > Left_X and then Integer (Row.Height) + 2 * Spread > 0 then
+                                          Fill (Left_X, Base + Integer (Row.Y) + DY - Spread, Right_X - Left_X,
+                                                Integer (Row.Height) + 2 * Spread, Ink);
                                        end if;
+                                       Fade := 1.0;
                                     end;
-                                 end loop;
-                                 Fade := 1.0;
+                                 elsif not Boxed_At (I - 1) then
+                                    declare
+                                       Last : Positive := I;
+                                    begin
+                                       while Boxed_At (Last + 1) loop
+                                          Last := Last + 1;
+                                       end loop;
+                                       declare
+                                          Run_W : constant Integer :=
+                                            Integer (Flow.Items (Last).X + Flow.Items (Last).Advance - G.X)
+                                            + 2 * Spread;
+                                          Run_H : constant Integer := Integer (Row.Height) + 2 * Spread;
+                                          W : constant Integer := Run_W + 2 * Pad;
+                                          H : constant Integer := Run_H + 2 * Pad;
+                                          Left : constant Integer := Integer (X) + DX - Spread - Pad;
+                                          Crop : constant Natural :=
+                                            (if Left < L then Natural'Min (W - 1, L - Left) else 0);
+                                          Tint : constant Guikit.Draw.Palette_Color :=
+                                            Guikit.Draw.Color_For (Ink, V.Theme);
+                                          Key : constant String :=
+                                            "b" & W'Image & H'Image & Pad'Image & Integer (Sigma * 100.0)'Image
+                                            & Crop'Image & Ink'Image & Integer (Own_Fade * 255.0)'Image & V.Theme'Image;
+                                       begin
+                                          if Run_W > 0 and then Run_H > 0 and then W <= 4_096 and then H <= 1_024 then
+                                             if Shadows_Version /= V.Version
+                                               or else Natural (Shadows.Length) >= Max_Shadows
+                                             then
+                                                Shadows.Clear;
+                                                Shadows_Version := V.Version;
+                                             end if;
+                                             if not Shadows.Contains (Key) then
+                                                declare
+                                                   Source : Coverage (0 .. W * H - 1) := [others => 0.0];
+                                                begin
+                                                   for Y in Pad .. Pad + Run_H - 1 loop
+                                                      Source (Y * W + Pad .. Y * W + Pad + Run_W - 1) :=
+                                                        [others => 1.0];
+                                                   end loop;
+                                                   Shadows.Insert
+                                                     (Key, Shadow_Picture (Source, W, H, Sigma, Crop, Tint, Own_Fade));
+                                                end;
+                                             end if;
+                                             Picture (Shadows (Key), Left + Crop,
+                                                      Base + Integer (Row.Y) + DY - Spread - Pad,
+                                                      W - Crop, H);
+                                          end if;
+                                       end;
+                                    end;
+                                 end if;
                               end;
                            end if;
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
@@ -2743,24 +2863,87 @@ package body Books.Rendering is
                                  Lean := Embedded.Slant;
                               end if;
                               if Painted and then Book_Paint.Shadow_Set and then Book_Paint.Shadowed then
-                                 --  Its shadow first, under it; blurred, as five
-                                 --  fainter copies spread over the blur.
+                                 --  Its shadow first, under it; blurred, a picture of the
+                                 --  glyph's coverage blurred by a Gaussian of half the
+                                 --  blur, as CSS has it.
                                  declare
                                     Ink : constant Render_Color :=
                                       Colors.Resolve (Book_Paint.Shadow_Ink, V.Theme, Muted_Text_Color);
                                     SX : constant Float := X + Float (Book_Paint.Shadow_X) * V.Scale;
                                     SY : constant Float := Y + Float (Book_Paint.Shadow_Y) * V.Scale;
-                                    B : constant Float := Float (Book_Paint.Shadow_Blur) * V.Scale / 2.0;
-                                    type Offset is array (1 .. 2) of Float;
-                                    Spots : constant array (1 .. 5) of Offset :=
-                                      [[0.0, 0.0], [-B, -B], [B, -B], [-B, B], [B, B]];
+                                    Glyph_Scale : constant Float := Style.Size * G.Scale / Float (Layout.Raster_Size);
+                                    --  The deviation in the atlas's pixels.
+                                    Sigma : constant Float :=
+                                      Float (Book_Paint.Shadow_Blur) * V.Scale / 2.0 / Float'Max (0.01, Glyph_Scale);
+                                    Pad : constant Natural := Natural (Float'Ceiling (3.0 * Sigma));
                                  begin
-                                    for K in Spots'Range loop
-                                       exit when K > 1 and then B = 0.0;
-                                       Fade := Own_Fade * (if B = 0.0 then 1.0 else 0.35);
-                                       Paint (G.Codepoint, SX + Spots (K) (1), SY + Spots (K) (2),
-                                              Style.Size * G.Scale / Float (Layout.Raster_Size), Ink, L, Slot);
-                                    end loop;
+                                    if Pad = 0 or else M.W = 0 or else M.H = 0 or else Pad > 64 then
+                                       Fade := Own_Fade;
+                                       Paint (G.Codepoint, SX, SY, Glyph_Scale, Ink, L, Slot);
+                                    else
+                                       declare
+                                          W : constant Positive := M.W + 2 * Pad;
+                                          H : constant Positive := M.H + 2 * Pad;
+                                          Left : constant Float :=
+                                            SX + M.Bearing_X * Glyph_Scale - Float (Pad) * Glyph_Scale;
+                                          Top_Y : constant Float :=
+                                            SY - M.Bearing_Y * Glyph_Scale - Float (Pad) * Glyph_Scale;
+                                          Crop : constant Natural :=
+                                            (if Left < Float (L)
+                                             then Natural'Min
+                                               (W - 1, Natural (Float'Ceiling ((Float (L) - Left) / Glyph_Scale)))
+                                             else 0);
+                                          Tint : constant Guikit.Draw.Palette_Color :=
+                                            Guikit.Draw.Color_For (Ink, V.Theme);
+                                          Key : constant String :=
+                                            "g" & M.X'Image & M.Y'Image & M.W'Image & M.H'Image
+                                            & Boolean'Image (From_Book)
+                                            & Pad'Image & Integer (Sigma * 100.0)'Image & Crop'Image & Ink'Image
+                                            & Integer (Own_Fade * 255.0)'Image & V.Theme'Image;
+                                       begin
+                                          if Shadows_Version /= V.Version
+                                            or else Natural (Shadows.Length) >= Max_Shadows
+                                          then
+                                             Shadows.Clear;
+                                             Shadows_Version := V.Version;
+                                          end if;
+                                          if not Shadows.Contains (Key) then
+                                             declare
+                                                Source : Coverage (0 .. W * H - 1) := [others => 0.0];
+                                                Across : constant Positive := Font.Atlas_Width;
+                                                procedure Take (Pixels : Textrender.Alpha_Buffer; Row_0 : Integer) is
+                                                begin
+                                                   for GY in 0 .. M.H - 1 loop
+                                                      for GX in 0 .. M.W - 1 loop
+                                                         declare
+                                                            At_Pixel : constant Integer :=
+                                                              Pixels'First + (Row_0 + GY) * Across + M.X + GX;
+                                                         begin
+                                                            if At_Pixel in Pixels'Range then
+                                                               Source ((GY + Pad) * W + GX + Pad) :=
+                                                                 Float (Pixels (At_Pixel)) / 255.0;
+                                                            end if;
+                                                         end;
+                                                      end loop;
+                                                   end loop;
+                                                end Take;
+                                             begin
+                                                if From_Book then
+                                                   Take (S.Doc.Fonts.Pixels.Constant_Reference.Element.all,
+                                                         M.Y - Font.Atlas_Height);
+                                                else
+                                                   Take (Font.Atlas_Pixels.all, M.Y);
+                                                end if;
+                                                Shadows.Insert
+                                                  (Key, Shadow_Picture (Source, W, H, Sigma, Crop, Tint, Own_Fade));
+                                             end;
+                                          end if;
+                                          Picture (Shadows (Key), Integer (Left + Float (Crop) * Glyph_Scale),
+                                                   Integer (Top_Y),
+                                                   Positive'Max (1, Integer (Float (W - Crop) * Glyph_Scale)),
+                                                   Positive'Max (1, Integer (Float (H) * Glyph_Scale)));
+                                       end;
+                                    end if;
                                     Fade := Own_Fade;
                                  end;
                               end if;

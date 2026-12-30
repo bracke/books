@@ -166,6 +166,20 @@ package Books.Styles is
    end record;
    --  The family name reader faces are known by in a chapter's faces.
    Reader_Family : constant String := "-books-reader";
+   --  Read aloud: the element of chapter In_Chapter the narration reads,
+   --  which that chapter is styled as if it had the book's active class (0
+   --  for none), and whether narration plays, the chapter styled as if its
+   --  root had the playback class. Two are always equal, so that options
+   --  differing only in them are the same options; Same compares them.
+   type Narration_State is record
+      In_Chapter, Element : Natural := 0;
+      Playing : Boolean := False;
+   end record;
+   overriding function "=" (Left, Right : Narration_State) return Boolean;
+   function Same (Left, Right : Narration_State) return Boolean is
+     (Left.In_Chapter = Right.In_Chapter and then Left.Element = Right.Element and then Left.Playing = Right.Playing);
+   No_Narration : constant Narration_State := (others => <>);
+
    type Preferences is record
       Width : Positive := 800;
       --  The page's height, in device pixels: a fixed page is scaled to fit
@@ -186,6 +200,7 @@ package Books.Styles is
       --  Device pixels per CSS pixel: absolute lengths, the base size and
       --  images' natural sizes are multiplied by it.
       Scale : Float range 0.01 .. 8.0 := 1.0;
+      Narration : Narration_State;
    end record;
 
    --  A list item's marker for its counter's Value: a bullet, a number in
