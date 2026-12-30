@@ -4399,9 +4399,29 @@ package body Books.Desktop is
             exit when not Printing_Now;
             Print_Step;
          end loop;
+         if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The panel's buttons answer the keyboard: Down to the row of
+         --  Print and Cancel, Right to Cancel, Enter presses it, closing
+         --  the panel and printing nothing.
+         Press (K.P, Primary => True, Shift => True);
+         Drain;
+         for Step in 1 .. 12 loop
+            exit when Guikit.Settings_Panel.Focused_Key (V.Print_Form) = "ACTIONS";
+            Press (K.Down);
+            Drain;
+         end loop;
+         Press (K.Right);
+         Drain;
+         if V.Input /= Print_Setup or else Guikit.Settings_Panel.Focused_Button (V.Print_Form) /= 2 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Enter);
+         Drain;
          Printing.Lister := To_Unbounded_String ("lpstat");
          Printing.Spooler := To_Unbounded_String ("lp");
-         if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
+         if V.Input /= Reading or else Printing_Now then
             return Failed (GNAT.Source_Info.Line);
          end if;
          Press (K.L, True);
