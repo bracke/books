@@ -1,6 +1,7 @@
 with Ada.Text_IO;
 with Ada.Streams.Stream_IO;
 with Test_Media;
+with Test_Video;
 with Test_Math;
 with Test_Damaged;
 with Test_Stress;
@@ -113,7 +114,7 @@ procedure Books_Tests is
                   when OK => Success,
                   when Read_Error | Print_Error => IO,
                   when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected | DRM_Adobe | DRM_LCP
-                     | DRM_Apple | No_Speech | No_Sound | Plain_Copy
+                     | DRM_Apple | No_Speech | No_Sound | No_Video | Plain_Copy
                      => Unsupported,
                   when Too_Large => Limit,
                   when Stopped => Cancelled,
@@ -486,6 +487,7 @@ procedure Books_Tests is
       pragma Unreferenced (T);
    begin
       Test_Media;
+      Test_Video;
    end Media;
 
    procedure Formulas (T : in out Context) is

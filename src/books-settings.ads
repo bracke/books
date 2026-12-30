@@ -13,6 +13,7 @@ package Books.Settings is
                    Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,
                    Reset_Size, Styles, Defaults, Layout, Colors, Typeset, View_Picture, Look_Up, Read_Aloud, Skip_Part,
+                   Play_Video, Subtitles,
                    Focus,
                    Fullscreen,
                    Locale,

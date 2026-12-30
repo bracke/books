@@ -7,6 +7,21 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
 with Ada.Containers.Vectors;
 with Audiolib;
+with Books.Containers;
+with Ada.Streams;
+with Audiolib.Descriptions;
+with Audiolib.Readers;
+with Videolib.Metadata;
+with Videolib.Formats;
+with Videolib.Subtitles.Scripts;
+with Videolib.Subtitles;
+with Guikit.Shared_Bytes;
+with Ada.Containers;
+with Interfaces;
+with Videolib.Rendering;
+with Videolib.Players;
+with Videolib.Frames;
+with Videolib;
 with Audiolib.Playback;
 with Books.Jobs;
 with Books.Overlays;
@@ -285,8 +300,33 @@ package body Books.Desktop is
       Narrating : Boolean := False;
       Narrator : Audiolib.Playback.Player;
       Narrator_File : Unbounded_String;
+      --  The private copy of it played (Containers.Copy_Out).
+      Narrator_Copy : Unbounded_String;
       --  The clip whose audio file is being read in the background, 0 for none.
       Waiting_Clip : Natural := 0;
+      --  A video of a book played in place (Videolib.Players): one at a
+      --  time, in the tab, chapter and window it was started in, its
+      --  element there; its file being read in the background, and whether
+      --  that was asked; the picture shown last; the autoplay video last
+      --  started, so it starts once.
+      Movie : Videolib.Players.Player;
+      Movie_Tab : Tab;
+      Movie_Node, Movie_Occurrence, Movie_Serial : Natural := 0;
+      Movie_Window : Guikit.Accessibility.Window_Id := 1;
+      Movie_Path : Unbounded_String;
+      Movie_Waiting, Movie_Asked, Movie_Looping, Movie_Muted : Boolean := False;
+      --  A sound (an audio element) plays through Listener rather than
+      --  Movie. The private copy played (Containers.Copy_Out), its length
+      --  in milliseconds (0: not known), its text track, the script read
+      --  from it, and whether subtitles are shown (C).
+      Listener : Audiolib.Playback.Player;
+      Movie_Sound_Only, Movie_Has_Script : Boolean := False;
+      Subtitles_On : Boolean := True;
+      Movie_File, Movie_Track, Movie_Track_Kind : Unbounded_String;
+      Movie_Duration : Natural := 0;
+      Movie_Script : Videolib.Subtitles.Scripts.Script;
+      Autoplayed_Tab : Tab;
+      Autoplayed_Occurrence, Autoplayed_Node : Natural := 0;
       --  Narration is read on the window's task and never cancelled.
       Never : Jobs.Cancellation;
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
@@ -649,7 +689,7 @@ package body Books.Desktop is
                   if Tabs (I).Request = Running then
                      if Finished.Pending /= Reader.Idle then
                         Reader.Collect (Tabs (I).all, Finished.all);
-                        if Finished.Pending in Reader.Look_Picture | Reader.Count_Words | Reader.Load_Sound then
+                        if Finished.Pending in Reader.Look_Picture | Reader.Count_Words | Reader.Load_Media then
                            --  The picture in the viewer, sharper, or the book's
                            --  words counted; nothing else moves.
                            if Win /= null then
@@ -781,9 +821,36 @@ package body Books.Desktop is
          end if;
       end Yield_Count;
 
+      --  Stop the video played in place, and show its still again.
+      procedure Stop_Video is
+      begin
+         Movie.Stop;
+         Listener.Stop;
+         Containers.Remove_Media (To_String (Movie_File));
+         Movie_File := Null_Unbounded_String;
+         Movie_Has_Script := False;
+         V.Video_Position := 0;
+         V.Video_Duration := 0;
+         Movie_Tab := null;
+         Movie_Node := 0;
+         Movie_Waiting := False;
+         Movie_Asked := False;
+         Movie_Serial := 0;
+         V.Video_Node := 0;
+         V.Video_Width := 0;
+         V.Video_Height := 0;
+         V.Video_Pixels := Guikit.Shared_Bytes.Empty;
+         V.Video_Paused := False;
+         if Win /= null then
+            Win.Dirty := True;
+         end if;
+      end Stop_Video;
+
       procedure Stop_Aloud is
       begin
          Narrator.Stop;
+         Containers.Remove_Media (To_String (Narrator_Copy));
+         Narrator_Copy := Null_Unbounded_String;
          Narrator_File := Null_Unbounded_String;
          Narrating := False;
          Waiting_Clip := 0;
@@ -797,6 +864,439 @@ package body Books.Desktop is
          Aloud_Tab := null;
          Aloud_Wanted := 0;
       end Stop_Aloud;
+
+      --  What the video or sound played in place is doing, through
+      --  whichever player plays it.
+      type Media_State is (Media_Idle, Media_Playing, Media_Paused, Media_Ended, Media_Failed);
+      function Movie_State return Media_State is
+      begin
+         if Movie_Sound_Only then
+            case Listener.State is
+               when Audiolib.Playback.Playing => return Media_Playing;
+               when Audiolib.Playback.Paused => return Media_Paused;
+               when Audiolib.Playback.Ended => return Media_Ended;
+               when Audiolib.Playback.Failed => return Media_Failed;
+               when others => return Media_Idle;
+            end case;
+         end if;
+         case Movie.State is
+            when Videolib.Players.Playing => return Media_Playing;
+            when Videolib.Players.Paused => return Media_Paused;
+            when Videolib.Players.Ended => return Media_Ended;
+            when Videolib.Players.Failed => return Media_Failed;
+            when Videolib.Players.Idle => return Media_Idle;
+         end case;
+      end Movie_State;
+
+      --  How far it has played, in milliseconds.
+      function Movie_Position return Natural is
+         use type Videolib.Tick;
+      begin
+         if Movie_Sound_Only then
+            return (if Listener.Sample_Rate = 0 then 0
+                    else Natural (Long_Long_Integer'Min
+                      (Long_Long_Integer (Natural'Last),
+                       Long_Long_Integer (Listener.Position) * 1_000 / Long_Long_Integer (Listener.Sample_Rate))));
+         end if;
+         return Natural (Videolib.Tick'Min (Videolib.Tick (Natural'Last), Videolib.Tick'Max (0, Movie.Position)
+                                                                             / 1_000_000));
+      end Movie_Position;
+
+      --  Go to Ms milliseconds in, playing on or staying paused as it was.
+      procedure Seek_Movie (Ms : Natural) is
+         use type Videolib.Tick;
+      begin
+         if Movie_Sound_Only then
+            if Listener.Sample_Rate > 0 then
+               Listener.Seek (Audiolib.Frame_Count (Long_Long_Integer (Ms) * Long_Long_Integer (Listener.Sample_Rate)
+                                                    / 1_000));
+            end if;
+         else
+            Movie.Seek (Videolib.Tick (Ms) * 1_000_000);
+         end if;
+         Movie_Serial := 0;
+         if Win /= null then
+            Win.Dirty := True;
+         end if;
+      end Seek_Movie;
+
+      --  Pause what plays, and play on what is paused or from the start what
+      --  ended.
+      procedure Toggle_Movie is
+      begin
+         case Movie_State is
+            when Media_Playing =>
+               if Movie_Sound_Only then
+                  Listener.Pause;
+               else
+                  Movie.Pause;
+               end if;
+            when Media_Paused =>
+               if Movie_Sound_Only then
+                  Listener.Resume;
+               else
+                  Movie.Resume;
+               end if;
+            when Media_Ended =>
+               if Movie_Sound_Only then
+                  Listener.Seek (0);
+                  Listener.Resume;
+               else
+                  Movie.Resume;
+               end if;
+            when others =>
+               null;
+         end case;
+         if Win /= null then
+            Win.Dirty := True;
+         end if;
+      end Toggle_Movie;
+
+      --  Play video (or sound) Node of the chapter shown in S, in place: its
+      --  file copied out in the background, a piece at a time, with its
+      --  text track, then played from there (Follow_Video). The one playing
+      --  there pauses, a paused one goes on, an ended one starts again.
+      --  Reading aloud stops: one sound at a time.
+      procedure Play_Video (S : Tab; Node : Positive) is
+      begin
+         if not S.Doc.Videos.Contains (Node) then
+            return;
+         elsif Movie_Tab = S and then Movie_Node = Node and then Movie_Occurrence = Natural (S.Doc.Occurrence)
+           and then not Movie_Waiting
+         then
+            Toggle_Movie;
+            return;
+         end if;
+         Stop_Video;
+         Stop_Aloud;
+         declare
+            Item : constant Documents.Video := S.Doc.Videos (Node);
+         begin
+            Movie_Tab := S;
+            Movie_Node := Node;
+            Movie_Occurrence := Natural (S.Doc.Occurrence);
+            Movie_Window := Window_Number;
+            Movie_Path := Item.Path;
+            Movie_Looping := Item.Looping;
+            Movie_Muted := Item.Muted;
+            Movie_Sound_Only := Item.Sound_Only;
+            Movie_Track_Kind := Item.Track_Kind;
+            Movie_Track := Item.Track;
+            Movie_Waiting := True;
+            Movie_Asked := Reader.Ask_Media (S.all, To_String (Item.Path), To_String (Item.Track));
+            if Movie_Asked then
+               Pump;
+            end if;
+         end;
+         V.Announcement := To_Unbounded_String (Text ("video.playing"));
+      end Play_Video;
+
+      --  A click at X, Y of Page on video (or sound) Node: on the controls of
+      --  the one played, the button plays or pauses it and the bar goes
+      --  where it is clicked; anywhere else it plays or pauses.
+      procedure Click_Video (S : Tab; Node : Positive; X, Y : Float; Page : Positive) is
+         BX, BY, BW, BH : Float;
+         Found : Boolean;
+      begin
+         Reader.Box_Of (S.all, Node, BX, BY, BW, BH, Found, Page);
+         if Found and then Movie_Tab = S and then Movie_Node = Node and then not Movie_Waiting then
+            declare
+               Parts : constant Rendering.Control_Parts := Rendering.Controls_Of (V, BX, BY, BW, BH, Movie_Sound_Only);
+            begin
+               if Y >= Parts.Top and then X >= Parts.Bar_X - 4.0 and then X <= Parts.Bar_X + Parts.Bar_Width + 4.0
+                 and then Movie_Duration > 0
+               then
+                  Seek_Movie (Natural (Float (Movie_Duration)
+                                       * Float'Max (0.0, Float'Min (1.0, (X - Parts.Bar_X) / Parts.Bar_Width))));
+                  return;
+               elsif Y >= Parts.Top and then X >= BX + Parts.Button then
+                  return;
+               end if;
+            end;
+         end if;
+         Play_Video (S, Node);
+      end Click_Video;
+
+      --  The text track read with it, as Videolib's script, shown where
+      --  subtitles are on.
+      procedure Show_Track (Data : Unbounded_String) is
+         use type Videolib.Status_Code;
+         Kind : constant String := To_String (Movie_Track_Kind);
+         Bytes : Videolib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Length (Data)));
+         Status : Videolib.Status_Code := Videolib.Ok;
+         Cues : Videolib.Subtitles.Cue_Track;
+      begin
+         Movie_Has_Script := False;
+         if Length (Data) = 0 or else Kind = "" then
+            return;
+         end if;
+         for I in Bytes'Range loop
+            Bytes (I) := Character'Pos (Element (Data, Positive (I)));
+         end loop;
+         if Kind in "vtt" | "srt" then
+            Videolib.Subtitles.Parse
+              (Bytes, (if Kind = "vtt" then Videolib.Subtitles.WebVTT else Videolib.Subtitles.SRT), Cues, Status,
+               (Markup => Videolib.Subtitles.Keep_Markup, Errors => Videolib.Subtitles.Skip_Cue));
+            if Status = Videolib.Ok then
+               Movie_Script := Videolib.Subtitles.Scripts.From_Cues
+                 (Cues, (if Kind = "vtt" then Videolib.Subtitles.WebVTT else Videolib.Subtitles.SRT));
+            end if;
+         else
+            Videolib.Subtitles.Scripts.Parse
+              (Bytes, (if Kind = "ttml" then Videolib.Subtitles.Scripts.TTML else Videolib.Subtitles.Scripts.ASS),
+               Movie_Script, Status);
+         end if;
+         Movie_Has_Script := Status = Videolib.Ok;
+         if Movie_Has_Script and then Subtitles_On then
+            Movie.Show_Subtitles (Movie_Script);
+         end if;
+      end Show_Track;
+
+      --  Start what Play_Video asked for, its file copied out: Status not
+      --  Ok where it cannot play.
+      procedure Start_Movie (S : Tab; Ok : out Boolean) is
+         use type Videolib.Status_Code;
+         use type Audiolib.Status_Code;
+         use type Videolib.Tick;
+         File : constant String := To_String (Movie_File);
+      begin
+         Ok := False;
+         Movie_Duration := 0;
+         if Movie_Sound_Only then
+            declare
+               Status : Audiolib.Status_Code := Audiolib.Ok;
+               Probe : Audiolib.Readers.Reader;
+               Info : Audiolib.Descriptions.Description;
+            begin
+               Probe.Open_File (File, Status);
+               if Status = Audiolib.Ok then
+                  Info := Probe.Description;
+                  if Info.Total_Known and then Info.Sample_Rate > 0 then
+                     Movie_Duration := Natural (Long_Long_Integer'Min
+                       (Long_Long_Integer (Natural'Last),
+                        Long_Long_Integer (Info.Total_Frames) * 1_000 / Long_Long_Integer (Info.Sample_Rate)));
+                  end if;
+               end if;
+               Probe.Close;
+               Listener.Set_Volume (Long_Float (V.Preferences.Narration_Volume) / 100.0);
+               Listener.Play_File (File, Status, "Books");
+               Ok := Status = Audiolib.Ok;
+            end;
+         else
+            declare
+               Status : Videolib.Status_Code := Videolib.Ok;
+               Info : Videolib.Metadata.Media_Info;
+            begin
+               Videolib.Formats.Probe_File (File, Info, Status);
+               if Status = Videolib.Ok and then Info.Duration.Known then
+                  Movie_Duration := Natural (Videolib.Tick'Min
+                    (Videolib.Tick (Natural'Last), Videolib.Tick'Max (0, Info.Duration.Value) / 1_000_000));
+               end if;
+               Movie.Play_File (File, Status, Sound => not Movie_Muted and then not Headless, Name_Shown => "Books");
+               Ok := Status = Videolib.Ok;
+               if Ok then
+                  Show_Track (S.Track_Data);
+               end if;
+            end;
+         end if;
+         S.Track_Data := Null_Unbounded_String;
+      end Start_Movie;
+
+      --  The picture of the video played in place for the page, drawn at the
+      --  size it is shown at (at most 3840 by 2160): straight into the
+      --  bytes the window takes, or through an image where subtitles are
+      --  drawn over it.
+      procedure Draw_Movie_Frame (S : Tab) is
+         use type Videolib.Status_Code;
+         use type Videolib.Players.Subtitle_State;
+         Frame : Videolib.Frames.Frame;
+         X, Y, W, H : Float;
+         Found : Boolean;
+      begin
+         Movie.Current_Frame (Frame);
+         if Videolib.Frames.Is_Null (Frame) then
+            return;
+         end if;
+         Reader.Box_Of (S.all, Movie_Node, X, Y, W, H, Found);
+         if not Found then
+            Reader.Box_Of (S.all, Movie_Node, X, Y, W, H, Found, S.Page + 1);
+         end if;
+         declare
+            Options : constant Videolib.Rendering.Render_Options :=
+              (Videolib.Rendering.Default_Options with delta
+                 Mode => Videolib.Rendering.Fit_Within,
+                 Width => (if Found then Integer'Max (16, Integer'Min (3_840, Integer (W))) else 960),
+                 Height => (if Found then Integer'Max (16, Integer'Min (2_160, Integer (H))) else 540));
+            Report : Videolib.Rendering.Render_Report;
+            Status : Videolib.Status_Code := Videolib.Ok;
+            Out_W, Out_H : Natural := 0;
+         begin
+            if Movie_Has_Script and then Subtitles_On
+              and then Movie.Subtitles = Videolib.Players.Shown
+            then
+               declare
+                  Picture : Imagelib.Image;
+                  Drawn : Boolean;
+                  procedure Fill (Data : out Guikit.Shared_Bytes.Byte_Buffer) is
+                     I : Positive := Data'First;
+                  begin
+                     for B of Picture.Pixels loop
+                        Data (I) := Interfaces.Unsigned_8 (B);
+                        I := I + 1;
+                     end loop;
+                  end Fill;
+               begin
+                  Videolib.Rendering.Render (Frame, Picture, Report, Status, Options);
+                  if Status = Videolib.Ok then
+                     Movie.Draw_Subtitles (Picture, Drawn, Status);
+                  end if;
+                  if Picture.Width > 0 and then Natural (Picture.Pixels.Length) = 4 * Picture.Width * Picture.Height
+                  then
+                     V.Video_Pixels := Guikit.Shared_Bytes.Create (4 * Picture.Width * Picture.Height, Fill'Access);
+                     V.Video_Width := Picture.Width;
+                     V.Video_Height := Picture.Height;
+                  end if;
+               end;
+               return;
+            end if;
+            Videolib.Rendering.Output_Size (Videolib.Frames.Info (Frame), Options, Out_W, Out_H, Status);
+            if Status /= Videolib.Ok or else Out_W = 0 or else Out_H = 0 then
+               return;
+            end if;
+            declare
+               Rendered : Boolean := False;
+               procedure Fill (Data : out Guikit.Shared_Bytes.Byte_Buffer) is
+                  Target : Videolib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Data'Length))
+                    with Import, Address => Data (Data'First)'Address;
+               begin
+                  Videolib.Rendering.Render_To (Frame, Target, Videolib.Byte_Count (4 * Out_W), Report,
+                                                Status, Options);
+                  Rendered := Status = Videolib.Ok;
+               end Fill;
+               Pixels : constant Guikit.Shared_Bytes.Bytes :=
+                 Guikit.Shared_Bytes.Create (4 * Out_W * Out_H, Fill'Access);
+            begin
+               if Rendered then
+                  V.Video_Pixels := Pixels;
+                  V.Video_Width := Out_W;
+                  V.Video_Height := Out_H;
+               end if;
+            end;
+         end;
+      end Draw_Movie_Frame;
+
+      --  The video or sound played in place, at each frame of the window:
+      --  started once its file is copied out; the video's latest picture
+      --  drawn for the page; how far it is; looped where it asks; stopped
+      --  where its tab, chapter, page or window no longer shows it.
+      --  Elsewhere the page shows none. A video or sound that plays itself
+      --  (autoplay) starts as its page is shown, once.
+      procedure Follow_Video is
+         S : constant Tab := Active;
+      begin
+         if Movie_Tab = null and then S /= null and then not S.Loading and then S.Status = OK
+           and then S.Pending = Reader.Idle and then V.Input = Reading and then not Headless
+         then
+            declare
+               Node : constant Natural := Reader.First_Video (S.all);
+            begin
+               if Node /= 0 and then S.Doc.Videos (Node).Autoplay
+                 and then not (Autoplayed_Tab = S and then Autoplayed_Occurrence = Natural (S.Doc.Occurrence)
+                               and then Autoplayed_Node = Node)
+               then
+                  Autoplayed_Tab := S;
+                  Autoplayed_Occurrence := Natural (S.Doc.Occurrence);
+                  Autoplayed_Node := Node;
+                  Play_Video (S, Node);
+               end if;
+            end;
+         end if;
+         if Movie_Tab = null or else Window_Number /= Movie_Window then
+            if V.Video_Node /= 0 then
+               V.Video_Node := 0;
+               V.Video_Pixels := Guikit.Shared_Bytes.Empty;
+               V.Video_Width := 0;
+               Win.Dirty := True;
+            end if;
+            return;
+         elsif S /= Movie_Tab or else S.Loading or else Natural (S.Doc.Occurrence) /= Movie_Occurrence
+           or else not S.Doc.Videos.Contains (Movie_Node)
+           or else (V.Display /= Rendering.Continuous and then S.Pending = Reader.Idle
+                    and then not Reader.On_Pages
+                      (S.all, Movie_Node, Integer'Max (1, S.Page - (if Two (V) then 1 else 0)),
+                       S.Page + (if Two (V) then 1 else 0)))
+         then
+            Stop_Video;
+            return;
+         end if;
+         V.Video_Node := Movie_Node;
+         V.Video_Occurrence := Movie_Occurrence;
+         if Movie_Waiting then
+            if not Movie_Asked then
+               Movie_Asked := Reader.Ask_Media (S.all, To_String (Movie_Path), To_String (Movie_Track));
+               if Movie_Asked then
+                  Pump;
+               end if;
+            elsif S.Pending = Reader.Idle and then S.Media_For = Movie_Path then
+               declare
+                  Started : Boolean;
+               begin
+                  Movie_File := S.Media_File;
+                  S.Media_File := Null_Unbounded_String;
+                  S.Media_For := Null_Unbounded_String;
+                  Movie_Waiting := False;
+                  if S.Media_Status /= OK or else Length (Movie_File) = 0 then
+                     S.Notice := (if S.Media_Status = Too_Large then Too_Large else No_Video);
+                     Stop_Video;
+                     return;
+                  end if;
+                  Start_Movie (S, Started);
+                  if not Started then
+                     S.Notice := No_Video;
+                     Stop_Video;
+                     return;
+                  end if;
+               end;
+            end if;
+            V.Video_Paused := False;
+            return;
+         end if;
+         case Movie_State is
+            when Media_Failed | Media_Idle =>
+               S.Notice := No_Video;
+               Stop_Video;
+               return;
+            when Media_Ended =>
+               if Movie_Looping then
+                  Toggle_Movie;
+               end if;
+            when others =>
+               null;
+         end case;
+         if not Movie_Sound_Only and then Movie.Serial /= Movie_Serial then
+            Movie_Serial := Movie.Serial;
+            Draw_Movie_Frame (S);
+            Win.Dirty := True;
+         end if;
+         declare
+            Paused : constant Boolean := Movie_State /= Media_Playing;
+            Shown : constant Natural := Movie_Position;
+         begin
+            if Paused /= V.Video_Paused or else Shown / 1_000 /= V.Video_Position / 1_000
+              or else V.Video_Duration /= Movie_Duration
+            then
+               V.Video_Paused := Paused;
+               V.Video_Duration := Movie_Duration;
+               Win.Dirty := True;
+            end if;
+            V.Video_Position := Shown;
+         end;
+      end Follow_Video;
+
+      --  Whether a video or sound plays, or waits for its file: the window
+      --  then asks for frames often.
+      function Movie_Live return Boolean is
+        (Movie_Tab /= null and then (Movie_Waiting or else Movie_State = Media_Playing));
 
       --  Speak the sentence of S to speak, in its book's language, at the
       --  speed chosen: a change is heard from the next sentence.
@@ -823,32 +1323,36 @@ package body Books.Desktop is
       procedure Play_Clip (S : Tab; Index : Positive) is
          use type Audiolib.Status_Code;
          use type Audiolib.Playback.Player_State;
-         use type Reader.Sound_Access;
          Clip : constant Overlays.Clip := S.Narration (Index);
          Status : Audiolib.Status_Code := Audiolib.Ok;
       begin
          Waiting_Clip := 0;
          if Narrator_File /= Clip.Audio or else Narrator.State in Audiolib.Playback.Idle | Audiolib.Playback.Failed
          then
-            if S.Sound_Path /= Clip.Audio or else (S.Sound_Status = OK and then S.Sound.Bytes = null) then
-               --  Read in the background; Follow_Narration plays it once read.
+            if S.Media_For /= Clip.Audio then
+               --  Copied out in the background, a piece at a time;
+               --  Follow_Narration plays it from there once copied.
                Narrator.Stop;
                Narrator_File := Null_Unbounded_String;
                Waiting_Clip := Index;
                Yield_Count;
-               if S = Active and then Reader.Ask_Sound (S.all, To_String (Clip.Audio)) then
+               if S = Active and then Reader.Ask_Media (S.all, To_String (Clip.Audio)) then
                   Pump;
                end if;
                return;
-            elsif S.Sound_Status /= OK then
+            elsif S.Media_Status /= OK or else Length (S.Media_File) = 0 then
                Stop_Aloud;
-               S.Notice := S.Sound_Status;
-               S.Sound_Path := Null_Unbounded_String;
+               S.Notice := (if S.Media_Status = OK then No_Sound else S.Media_Status);
+               S.Media_For := Null_Unbounded_String;
                return;
             end if;
             Narrator_Sound;
-            Narrator.Play_Memory (S.Sound.Bytes.all, Status, "Books");
-            S.Sound.Finalize;
+            Narrator.Stop;
+            Containers.Remove_Media (To_String (Narrator_Copy));
+            Narrator_Copy := S.Media_File;
+            S.Media_File := Null_Unbounded_String;
+            S.Media_For := Null_Unbounded_String;
+            Narrator.Play_File (To_String (Narrator_Copy), Status, "Books");
             if Status /= Audiolib.Ok then
                Stop_Aloud;
                S.Notice := No_Sound;
@@ -1744,7 +2248,8 @@ package body Books.Desktop is
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.F7, Settings.Typeset => K.Y,
                Settings.View_Picture => K.Z, Settings.Look_Up => K.K, Settings.Read_Aloud => K.R,
-               Settings.Skip_Part => K.E, Settings.Focus => K.F10,
+               Settings.Skip_Part => K.E, Settings.Play_Video => K.V, Settings.Subtitles => K.C,
+               Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
          begin
@@ -2940,6 +3445,11 @@ package body Books.Desktop is
                         V.Note_Y := BY;
                         V.Note_Page := B;
                      elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
+                       and then Reader.Video_At (S.all, BX, BY, B) /= 0
+                     then
+                        Reader.Clear_Selection (S.all);
+                        Click_Video (S, Reader.Video_At (S.all, BX, BY, B), BX, BY, B);
+                     elsif abs (E.X - E.Start_X) + abs (E.Y - E.Start_Y) <= 3.0
                        and then Reader.Picture_At (S.all, BX, BY, B) /= 0
                      then
                         Open_Viewer (Reader.Picture_At (S.all, BX, BY, B));
@@ -2981,6 +3491,7 @@ package body Books.Desktop is
             if Aloud then
                Stop_Aloud;
             else
+               Stop_Video;
                Aloud := True;
                Aloud_Tab := S;
                Aloud_Wanted := 0;
@@ -3003,6 +3514,25 @@ package body Books.Desktop is
                      Play_Clip (S, Past);
                   end if;
                end;
+            end if;
+         elsif Key = K.C and then not E.Primary and then not E.Alt and then Movie_Tab = S then
+            --  Subtitles of the video played, shown or not.
+            Subtitles_On := not Subtitles_On;
+            if not Movie_Sound_Only and then Movie_Has_Script then
+               if Subtitles_On then
+                  Movie.Show_Subtitles (Movie_Script);
+               else
+                  Movie.Hide_Subtitles;
+               end if;
+               Movie_Serial := 0;
+            end if;
+         elsif Key = K.V and then not E.Primary and then not E.Alt then
+            --  The video playing, or else the first on the page: play or
+            --  pause it.
+            if Movie_Tab = S and then Movie_Node /= 0 then
+               Play_Video (S, Movie_Node);
+            elsif Reader.First_Video (S.all) /= 0 then
+               Play_Video (S, Reader.First_Video (S.all));
             end if;
          elsif Key = K.Z and then not E.Primary then
             --  The first picture on the page, in the viewer.
@@ -3054,8 +3584,12 @@ package body Books.Desktop is
             V.Panel_Width := Integer'Max (160, Integer'Min (560, V.Panel_Width + (if E.Shift then -20 else 20)));
          elsif Key in K.T | K.M | K.I | K.Escape then
             if Key = K.Escape then
-               --  The query's matches no longer painted.
+               --  The query's matches no longer painted; the video played
+               --  in place stopped.
                S.Show_Hits := False;
+               if Movie_Tab = S then
+                  Stop_Video;
+               end if;
             end if;
             V.Panel := Key /= K.Escape and then
               (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I));
@@ -4112,6 +4646,128 @@ package body Books.Desktop is
          Drain;
          if V.Preferences.Locale /= German then
             return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  A video on the page: V plays it in place, its pictures drawn
+         --  over its still; V again pauses it, and Esc stops it.
+         if Reader.First_Video (Active.all) /= 0 then
+            declare
+               Node : constant Positive := Reader.First_Video (Active.all);
+               Until_Time : constant Ada.Calendar.Time := Ada.Calendar.Clock + 10.0;
+            begin
+               Press (K.V);
+               Drain;
+               while V.Video_Width = 0 and then Movie_Tab /= null and then Ada.Calendar.Clock < Until_Time loop
+                  Pump;
+                  Follow_Video;
+                  delay 0.01;
+               end loop;
+               if V.Video_Width = 0 or else Movie_Tab /= Active or else V.Video_Node /= Node or else V.Video_Paused
+                 or else not Movie_Live or else Length (Movie_File) = 0
+                 or else not Ada.Directories.Exists (To_String (Movie_File))
+               then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               --  C: its subtitles off and on, where it has none, nothing.
+               Press (K.C);
+               Press (K.C);
+               Drain;
+               Render;
+               Press (K.V);
+               Drain;
+               while not V.Video_Paused and then Ada.Calendar.Clock < Until_Time loop
+                  Follow_Video;
+                  delay 0.01;
+               end loop;
+               if not V.Video_Paused then
+                  return Failed (GNAT.Source_Info.Line);
+               end if;
+               Render;
+               declare
+                  Copy : constant String := To_String (Movie_File);
+               begin
+                  Press (K.Escape);
+                  Drain;
+                  Follow_Video;
+                  if Movie_Tab /= null or else V.Video_Node /= 0 or else Ada.Directories.Exists (Copy) then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+               end;
+            end;
+            --  The video with subtitles ("t"): its track shown, C off and on;
+            --  a click on the middle of its seek bar goes half way; one on
+            --  its button pauses it. Then the sound ("a"), with its length.
+            declare
+               S : constant Tab := Active;
+               Subtitled : constant Natural := Documents.Anchor (S.Doc, "t");
+               Sound : constant Natural := Documents.Anchor (S.Doc, "a");
+               Until_Time : constant Ada.Calendar.Time := Ada.Calendar.Clock + 10.0;
+               BX, BY, BW, BH : Float;
+               Found : Boolean;
+            begin
+               if Subtitled /= 0 and then S.Doc.Videos.Contains (Subtitled) then
+                  Play_Video (S, Subtitled);
+                  while (Movie_Waiting or else V.Video_Width = 0) and then Movie_Tab /= null
+                    and then Ada.Calendar.Clock < Until_Time
+                  loop
+                     Pump;
+                     Follow_Video;
+                     delay 0.01;
+                  end loop;
+                  if Movie_Tab /= S or else not Movie_Has_Script or else V.Video_Width = 0 then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+                  Press (K.C);
+                  Drain;
+                  Follow_Video;
+                  Press (K.C);
+                  Drain;
+                  Movie_Serial := 0;
+                  Follow_Video;
+                  Render;
+                  Reader.Box_Of (S.all, Subtitled, BX, BY, BW, BH, Found, S.Page);
+                  if not Found then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+                  declare
+                     Parts : constant Rendering.Control_Parts := Rendering.Controls_Of (V, BX, BY, BW, BH, False);
+                  begin
+                     if Movie_Duration > 0 then
+                        Click_Video (S, Subtitled, Parts.Bar_X + Parts.Bar_Width / 2.0, Parts.Top + 1.0, S.Page);
+                     end if;
+                     Click_Video (S, Subtitled, BX + Parts.Button + 1.0, Parts.Top + 1.0, S.Page);
+                     Click_Video (S, Subtitled, BX + 1.0, Parts.Top + 1.0, S.Page);
+                  end;
+                  while not V.Video_Paused and then Ada.Calendar.Clock < Until_Time loop
+                     Follow_Video;
+                     delay 0.01;
+                  end loop;
+                  if not V.Video_Paused then
+                     return Failed (GNAT.Source_Info.Line);
+                  end if;
+                  Click_Video (S, Subtitled, BX + 1.0, BY + 1.0, S.Page);
+                  Stop_Video;
+               end if;
+               if Sound /= 0 and then S.Doc.Videos.Contains (Sound) then
+                  Play_Video (S, Sound);
+                  while Movie_Waiting and then Movie_Tab /= null and then Ada.Calendar.Clock < Until_Time loop
+                     Pump;
+                     Follow_Video;
+                     delay 0.01;
+                  end loop;
+                  Follow_Video;
+                  Render;
+                  if Movie_Tab = S then
+                     Seek_Movie (100);
+                     Toggle_Movie;
+                     Toggle_Movie;
+                     Follow_Video;
+                     if Movie_Position > 60_000 then
+                        return Failed (GNAT.Source_Info.Line);
+                     end if;
+                  end if;
+                  Stop_Video;
+               end if;
+            end;
          end if;
          --  The picture viewer: Z opens the page's first picture, + zooms,
          --  a drag moves it, 0 fits it again and Esc closes it; with no
@@ -5544,6 +6200,7 @@ package body Books.Desktop is
          Prefetch;
          Count_Words;
          Take_Lookup;
+         Follow_Video;
          W.Get_Framebuffer_Size (Native, FW, FH);
          if not Headless and then FW > 0 then
             declare
@@ -5605,7 +6262,7 @@ package body Books.Desktop is
                end if;
             end if;
          end if;
-         Moving_Now := Moving_Now or else Rendering.Moving (V);
+         Moving_Now := Moving_Now or else Rendering.Moving (V) or else Movie_Live;
       end Serve_Window;
 
    begin

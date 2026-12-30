@@ -18,6 +18,7 @@ with Books.Statistics;
 with Books.Lookups;
 with Guikit.Draw;
 with Guikit.Fonts;
+with Guikit.Shared_Bytes;
 with Guikit.Vulkan;
 with Hostkit;
 with Textrender;
@@ -62,6 +63,16 @@ package Books.Rendering is
       Note : Ada.Strings.Unbounded.Unbounded_String;
       Note_X, Note_Y : Float := 0.0;
       Note_Page : Natural := 0;
+      --  The video played in place (Desktop): its element in the chapter of
+      --  Video_Occurrence of the tab shown, its latest picture (RGBA, empty
+      --  before the first), and whether it is paused. Video_Node 0: none.
+      Video_Node, Video_Occurrence : Natural := 0;
+      Video_Width, Video_Height : Natural := 0;
+      Video_Pixels : Guikit.Shared_Bytes.Bytes;
+      Video_Paused : Boolean := False;
+      --  How far it has played and how long it is, in milliseconds (0: not
+      --  known).
+      Video_Position, Video_Duration : Natural := 0;
       --  A word looked up, shown over the page while its Status is not Idle.
       Lookup : Lookups.Answer;
       --  How many lines of the note or lookup box are scrolled away, and
@@ -448,6 +459,15 @@ package Books.Rendering is
    --  Backward tells a right-to-left label.
    function Label_Points (Font : Textrender.Renderer; Value : String; Backward : out Boolean)
      return Guikit.Bidi.Codepoint_Vectors.Vector;
+
+   --  The controls over the foot of a video or sound X, Y, Width by Height
+   --  on the page (Reader.Box_Of): the strip's top (all of a sound's), the
+   --  play or pause button's width at its left, and the seek bar's start and
+   --  width after it.
+   type Control_Parts is record
+      Top, Button, Bar_X, Bar_Width : Float := 0.0;
+   end record;
+   function Controls_Of (V : View; X, Y, Width, Height : Float; Sound_Only : Boolean) return Control_Parts;
 
    procedure Draw
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;

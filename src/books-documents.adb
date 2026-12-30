@@ -1,4 +1,5 @@
 with Ada.Characters.Handling;
+with Videolib.Formats;
 with Ada.Strings.Fixed;
 with Guikit.Utf8;
 with Books.CSS;
@@ -279,7 +280,7 @@ package body Books.Documents is
          return Cell;
       elsif Tag in "figure" | "figcaption" then
          return Figure;
-      elsif Tag = "img" then
+      elsif Tag = "img" or else (Tag in "video" | "audio" and then XML.Get (E, "video", Inline_URI) /= "") then
          return Image;
       elsif Tag in "pre" | "code" then
          return Code_Block;
@@ -857,7 +858,8 @@ package body Books.Documents is
            or else (N.Formula /= 0 and then not E.Is_Text and then Tag in "annotation" | "annotation-xml")
            --  In a formula only the tokens' text is shown; the rest is layout's.
            or else (N.Formula /= 0 and then E.Is_Text and then not Math_Token (Current))
-           or else Tag in "head" | "script" | "style" | "object" | "iframe" | "embed" | "template" | "audio" | "video"
+           or else Tag in "head" | "script" | "style" | "object" | "iframe" | "embed" | "template"
+           or else (Tag = "audio" and then XML.Get (E, "video", Inline_URI) = "")
            or else (for some F of E.Fields => F.URI = "" and then F.Name = "hidden")
            or else N.Style.Display = Hidden;
          if not N.Suppressed then
@@ -968,6 +970,18 @@ package body Books.Documents is
                      --  An inline SVG drawing (Inline_Images).
                      Drawn : constant String := XML.Get (E, "svg", Inline_URI);
                      Sheet : constant String := XML.Get (E, "sheet", Inline_URI);
+                     Movie : constant String := XML.Get (E, "video", Inline_URI);
+                     function Has (Item : XML.Element; Name : String) return Boolean is
+                       (for some F of Item.Fields => F.URI = "" and then F.Name = Name);
+                     function Number (Value : String) return Natural is
+                        Last : Natural := Value'First - 1;
+                     begin
+                        while Last < Value'Last and then Value (Last + 1) in '0' .. '9' and then Last - Value'First < 5
+                        loop
+                           Last := Last + 1;
+                        end loop;
+                        return (if Last < Value'First then 0 else Natural'Value (Value (Value'First .. Last)));
+                     end Number;
                   begin
                      if N.Reference.Valid then
                         Pending := ASCII.LF;
@@ -1013,6 +1027,38 @@ package body Books.Documents is
                                  end if;
                               end;
                            end if;
+                        end if;
+                     end if;
+                     --  A video: what plays it, and without a poster a
+                     --  still of it, so it takes its place on the page.
+                     if Movie /= "" then
+                        Result.Videos.Include
+                          (I, (Path => To_Unbounded_String (Movie),
+                               Looping => XML.Get (E, "loop") /= "" or else Has (E, "loop"),
+                               Muted => XML.Get (E, "muted") /= "" or else Has (E, "muted"),
+                               Autoplay => XML.Get (E, "autoplay") /= "" or else Has (E, "autoplay"),
+                               Sound_Only => XML.Get (E, "sound", Inline_URI) /= "",
+                               Track => To_Unbounded_String (XML.Get (E, "track", Inline_URI)),
+                               Track_Kind => To_Unbounded_String (XML.Get (E, "track-kind", Inline_URI))));
+                        if Load_Images and then not Result.Pictures.Contains (I) then
+                           declare
+                              Picture : Media.Picture;
+                              Code : Errors.Code;
+                           begin
+                              if XML.Get (E, "sound", Inline_URI) /= "" then
+                                 Media.Sound_Bar (Picture, Code, Number (XML.Get (E, "width")));
+                              else
+                                 Media.Video_Still (Book, Movie, Stop, Picture, Code, Picture_Side,
+                                                    Number (XML.Get (E, "width")), Number (XML.Get (E, "height")));
+                              end if;
+                              if Code = OK then
+                                 Image_Bytes := Image_Bytes + Picture.Width * Picture.Height * 4;
+                                 Result.Pictures.Insert (I, Picture);
+                              elsif Code in Stopped | Source_Changed then
+                                 Status := Code;
+                                 return;
+                              end if;
+                           end;
                         end if;
                      end if;
                      Emit (XML.Get (E, "alt"), Collapse);
@@ -1838,6 +1884,187 @@ package body Books.Documents is
          end loop;
       end Inline_Images;
 
+      --  A video element: the first of its src and its source elements'
+      --  that names a video of the publication Videolib reads, by its media
+      --  type or else its extension, kept in its Inline_URI video field;
+      --  its src then the poster, an image of the publication, or "#" for
+      --  none. Its content is the fallback of readers without video, left
+      --  out then. Without a playable source the element is the fallback
+      --  (Semantics), as a reader without video shows it.
+      procedure Inline_Videos is
+         Sound : Boolean := False;
+         --  The formats of sound files Audiolib reads, by extension.
+         function Sound_Extension (Extension : String) return Boolean is
+           (Ada.Characters.Handling.To_Lower (Extension) in "mp3" | "m4a" | "m4b" | "aac" | "ogg" | "oga" | "opus"
+              | "flac" | "wav" | "wave" | "wv" | "mka" | "mp2" | "ac3" | "aif" | "aiff" | "caf" | "spx" | "tta");
+         function Playable (Ref : String) return String is
+            Target : constant URIs.Target := URIs.Resolve (To_String (Result.Path), Ref);
+         begin
+            if Ref = "" or else not Target.Valid then
+               return "";
+            end if;
+            for M of P.Manifest loop
+               if M.Path = Target.Path then
+                  declare
+                     Kind : constant String := Ada.Characters.Handling.To_Lower (To_String (M.Media_Type));
+                     Semi : constant Natural := Ada.Strings.Fixed.Index (Kind, ";");
+                     Bare : constant String :=
+                       Ada.Strings.Fixed.Trim ((if Semi = 0 then Kind else Kind (Kind'First .. Semi - 1)),
+                                               Ada.Strings.Both);
+                     Path : constant String := To_String (Target.Path);
+                     Dot : constant Natural := Ada.Strings.Fixed.Index (Path, ".", Ada.Strings.Backward);
+                     --  Its extension, "" where there is none in its name.
+                     Extension : constant String :=
+                       (if Dot = 0 or else Ada.Strings.Fixed.Index (Path (Dot .. Path'Last), "/") /= 0 then ""
+                        else Path (Dot + 1 .. Path'Last));
+                  begin
+                     if (Sound and then ((Bare'Length > 6 and then Bare (Bare'First .. Bare'First + 5) = "audio/")
+                                         or else Sound_Extension (Extension)))
+                       or else (not Sound and then
+                                ((for some T of Videolib.Formats.Supported_Media_Types => To_String (T) = Bare)
+                                 or else Videolib.Formats.Is_Supported_Extension (Extension)))
+                     then
+                        return Path;
+                     end if;
+                  end;
+               end if;
+            end loop;
+            return "";
+         end Playable;
+
+         --  A text track's format by its media type, else its extension;
+         --  "" for one Videolib does not read.
+         function Track_Format (Ref : String) return String is
+            Target : constant URIs.Target := URIs.Resolve (To_String (Result.Path), Ref);
+         begin
+            if Ref = "" or else not Target.Valid then
+               return "";
+            end if;
+            for M of P.Manifest loop
+               if M.Path = Target.Path then
+                  declare
+                     Kind : constant String := Ada.Characters.Handling.To_Lower (To_String (M.Media_Type));
+                     Path : constant String := Ada.Characters.Handling.To_Lower (To_String (Target.Path));
+                     function Ends (Suffix : String) return Boolean is
+                       (Path'Length > Suffix'Length
+                        and then Path (Path'Last - Suffix'Length + 1 .. Path'Last) = Suffix);
+                  begin
+                     if Kind = "text/vtt" or else Ends (".vtt") then
+                        return "vtt";
+                     elsif Kind in "application/x-subrip" | "text/srt" or else Ends (".srt") then
+                        return "srt";
+                     elsif Kind in "application/ttml+xml" | "application/ttaf+xml" or else Ends (".ttml")
+                       or else Ends (".dfxp")
+                     then
+                        return "ttml";
+                     elsif Kind in "text/x-ssa" | "text/x-ass" or else Ends (".ass") or else Ends (".ssa") then
+                        return "ass";
+                     end if;
+                  end;
+               end if;
+            end loop;
+            return "";
+         end Track_Format;
+
+         function Poster (Ref : String) return String is
+            Target : constant URIs.Target := URIs.Resolve (To_String (Result.Path), Ref);
+         begin
+            if Ref /= "" and then Target.Valid and then (for some M of P.Manifest =>
+                 M.Path = Target.Path and then Publications.Is_Image (To_String (M.Media_Type)))
+            then
+               return Ref;
+            end if;
+            return "#";
+         end Poster;
+      begin
+         for I in 1 .. Result.Tree.Last_Index loop
+            declare
+               E : XML.Element renames Result.Tree (I);
+            begin
+               if not E.Is_Text and then E.URI = HTML and then (E.Name = "video"
+                 or else (E.Name = "audio"
+                          and then (for some F of E.Fields => F.URI = "" and then F.Name = "controls")))
+               then
+                  Sound := E.Name = "audio";
+                  declare
+                     Found : Unbounded_String := To_Unbounded_String (Playable (XML.Get (E, "src")));
+                     Kept : XML.Attributes.Vector;
+                     Track, Track_Kind : Unbounded_String;
+                     Language : constant String := Ada.Characters.Handling.To_Lower (To_String (P.Language));
+                     function Prefix (Value : String) return String is
+                       (if Ada.Strings.Fixed.Index (Value, "-") > 0
+                        then Value (Value'First .. Ada.Strings.Fixed.Index (Value, "-") - 1) else Value);
+                  begin
+                     --  Its text track: the one marked default, else the
+                     --  first in the book's language.
+                     for Pass in 1 .. 2 loop
+                        for J in I + 1 .. Natural'Max (I, E.Last) loop
+                           exit when Track /= "" or else Sound;
+                           declare
+                              T : XML.Element renames Result.Tree (J);
+                           begin
+                              if not T.Is_Text and then T.Parent = I and then T.URI = HTML and then T.Name = "track"
+                                and then Ada.Characters.Handling.To_Lower (XML.Get (T, "kind"))
+                                  in "" | "subtitles" | "captions"
+                                and then Track_Format (XML.Get (T, "src")) /= ""
+                                and then (if Pass = 1
+                                          then (for some F of T.Fields => F.URI = "" and then F.Name = "default")
+                                          else Language /= ""
+                                            and then Prefix (Ada.Characters.Handling.To_Lower (XML.Get (T, "srclang")))
+                                              = Prefix (Language))
+                              then
+                                 Track_Kind := To_Unbounded_String (Track_Format (XML.Get (T, "src")));
+                                 Track := URIs.Resolve (To_String (Result.Path), XML.Get (T, "src")).Path;
+                              end if;
+                           end;
+                        end loop;
+                     end loop;
+                     for J in I + 1 .. Natural'Max (I, E.Last) loop
+                        exit when Found /= "";
+                        if not Result.Tree (J).Is_Text and then Result.Tree (J).Parent = I
+                          and then Result.Tree (J).URI = HTML and then Result.Tree (J).Name = "source"
+                        then
+                           Found := To_Unbounded_String (Playable (XML.Get (Result.Tree (J), "src")));
+                        end if;
+                     end loop;
+                     if Found /= "" then
+                        for F of E.Fields loop
+                           if not (F.URI = "" and then To_String (F.Name) in "src" | "alt") then
+                              Kept.Append (F);
+                           end if;
+                        end loop;
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("src"), Null_Unbounded_String,
+                                                    To_Unbounded_String (Poster (XML.Get (E, "poster")))));
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("alt"), Null_Unbounded_String,
+                                                    To_Unbounded_String
+                                                      ((if XML.Get (E, "aria-label") /= ""
+                                                        then XML.Get (E, "aria-label") else XML.Get (E, "title")))));
+                        Kept.Append (XML.Attribute'(To_Unbounded_String ("video"), To_Unbounded_String (Inline_URI),
+                                                    Found));
+                        if Sound then
+                           Kept.Append (XML.Attribute'(To_Unbounded_String ("sound"), To_Unbounded_String (Inline_URI),
+                                                       To_Unbounded_String ("1")));
+                        elsif Track /= "" then
+                           Kept.Append (XML.Attribute'(To_Unbounded_String ("track"), To_Unbounded_String (Inline_URI),
+                                                       Track));
+                           Kept.Append (XML.Attribute'(To_Unbounded_String ("track-kind"),
+                                                       To_Unbounded_String (Inline_URI), Track_Kind));
+                        end if;
+                        E.Fields := Kept;
+                        for J in I + 1 .. Natural'Max (I, E.Last) loop
+                           if Result.Tree (J).Is_Text then
+                              Result.Tree (J).Content := Null_Unbounded_String;
+                           else
+                              Result.Tree (J).Name := To_Unbounded_String ("template");
+                           end if;
+                        end loop;
+                     end if;
+                  end;
+               end if;
+            end;
+         end loop;
+      end Inline_Videos;
+
       --  A fixed page is styled at the scale that fits its viewport, from
       --  its viewport meta, else the package's rendition:viewport, else
       --  the page area, into Options' area (or width) and height; at CSS's medium
@@ -1999,6 +2226,7 @@ package body Books.Documents is
       end if;
       Result.Scale := Styled.Scale;
       Inline_Images;
+      Inline_Videos;
       declare
          Generated : Styles.Pseudo_Boxes.Vector;
       begin

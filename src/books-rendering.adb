@@ -13,7 +13,7 @@ with Books.Jobs;
 with Guikit.Utf8;
 with Guikit.Widgets;
 with Guikit.Mirroring;
-with Guikit.Shared_Bytes;
+with Interfaces;
 with Hostkit.Printing;
 with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
@@ -1197,6 +1197,132 @@ package body Books.Rendering is
       return Result;
    end Label_Points;
 
+   --  The badge over a video: a dark disc with a white triangle to play
+   --  it, or two white bars while it is paused; Badge_Size square, RGBA.
+   Badge_Size : constant := 64;
+   Badges : array (Boolean) of Guikit.Shared_Bytes.Bytes;
+   Badges_Made : array (Boolean) of Boolean := [others => False];
+   function Badge (Paused : Boolean) return Guikit.Shared_Bytes.Bytes is
+      Data : Guikit.Shared_Bytes.Byte_Vectors.Vector;
+      C : constant Float := Float (Badge_Size - 1) / 2.0;
+   begin
+      if Badges_Made (Paused) then
+         return Badges (Paused);
+      end if;
+      for Y in 0 .. Badge_Size - 1 loop
+         for X in 0 .. Badge_Size - 1 loop
+            declare
+               DX : constant Float := Float (X) - C;
+               DY : constant Float := Float (Y) - C;
+               Inside : constant Boolean := DX * DX + DY * DY <= C * C;
+               --  The triangle points right, its left edge at a third.
+               Mark : constant Boolean :=
+                 (if Paused
+                  then abs DY < C * 0.45 and then (DX in -C * 0.35 .. -C * 0.1 or else DX in C * 0.1 .. C * 0.35)
+                  else DX >= -C * 0.3 and then abs DY <= (C * 0.5 - DX) * 0.62 and then DX <= C * 0.5);
+               Shade : constant Interfaces.Unsigned_8 := (if Mark then 255 else 0);
+            begin
+               Data.Append (Shade);
+               Data.Append (Shade);
+               Data.Append (Shade);
+               Data.Append ((if not Inside then 0 elsif Mark then 240 else 150));
+            end;
+         end loop;
+      end loop;
+      Badges (Paused) := Guikit.Shared_Bytes.To_Shared (Data);
+      Badges_Made (Paused) := True;
+      return Badges (Paused);
+   end Badge;
+
+   function Controls_Of (V : View; X, Y, Width, Height : Float; Sound_Only : Boolean) return Control_Parts is
+      Strip : constant Float := (if Sound_Only then Height else Float'Min (Height / 3.0, 28.0 * V.Scale));
+      Time_Width : constant Float := (if Width >= Strip * 9.0 then Strip * 3.2 else 0.0);
+      Pad : constant Float := Strip * 0.3;
+   begin
+      return (Top => Y + Height - Strip, Button => Float'Min (Width, Strip),
+              Bar_X => X + Strip + Pad, Bar_Width => Float'Max (1.0, Width - Strip - 2.0 * Pad - Time_Width));
+   end Controls_Of;
+
+   --  The controls' strip, Width by Height RGBA: dark, a play triangle or
+   --  pause bars in a Height square at its left, the seek bar filled to
+   --  Fraction, and Time at its right in a small pixel font of digits.
+   function Strip_Picture
+     (Width, Height : Positive; Playing : Boolean; Fraction : Float; Time : String; Bar_X, Bar_Width : Natural)
+      return Guikit.Shared_Bytes.Bytes
+   is
+      --  Digits, ':' and '/' as 3 by 5 dots, rows top down, 3 bits a row.
+      type Glyph is array (1 .. 5) of Natural range 0 .. 7;
+      function Shape (C : Character) return Glyph is
+        (case C is
+            when '0' => [7, 5, 5, 5, 7], when '1' => [2, 6, 2, 2, 7], when '2' => [7, 1, 7, 4, 7],
+            when '3' => [7, 1, 7, 1, 7], when '4' => [5, 5, 7, 1, 1], when '5' => [7, 4, 7, 1, 7],
+            when '6' => [7, 4, 7, 5, 7], when '7' => [7, 1, 1, 1, 1], when '8' => [7, 5, 7, 5, 7],
+            when '9' => [7, 5, 7, 1, 7], when ':' => [0, 2, 0, 2, 0], when '/' => [1, 1, 2, 4, 4],
+            when others => [0, 0, 0, 0, 0]);
+      Dot : constant Positive := Positive'Max (1, Height / 12);
+      Text_Width : constant Natural := Time'Length * 4 * Dot;
+      Text_X : constant Integer := Width - Text_Width - Height / 3;
+      Text_Y : constant Integer := (Height - 5 * Dot) / 2;
+      Fill_To : constant Integer := Bar_X + Integer (Float (Bar_Width) * Float'Max (0.0, Float'Min (1.0, Fraction)));
+      Bar_Top : constant Integer := Height / 2 - Integer'Max (1, Height / 14);
+      Bar_Bottom : constant Integer := Height / 2 + Integer'Max (1, Height / 14);
+      procedure Fill (Data : out Guikit.Shared_Bytes.Byte_Buffer) is
+         C : constant Float := Float (Height - 1) / 2.0;
+      begin
+         for Y in 0 .. Height - 1 loop
+            for X in 0 .. Width - 1 loop
+               declare
+                  At_Byte : constant Positive := Data'First + 4 * (Y * Width + X);
+                  White : Boolean := False;
+                  Grey : Boolean := False;
+                  DX : constant Float := Float (X) - C;
+                  DY : constant Float := Float (Y) - C;
+               begin
+                  if X < Height then
+                     White := (if Playing
+                               then abs DY < C * 0.45
+                                 and then (DX in -C * 0.35 .. -C * 0.1 or else DX in C * 0.1 .. C * 0.35)
+                               else DX >= -C * 0.3 and then abs DY <= (C * 0.5 - DX) * 0.62 and then DX <= C * 0.5);
+                  elsif X >= Bar_X and then X < Bar_X + Bar_Width and then Y in Bar_Top .. Bar_Bottom then
+                     White := X < Fill_To;
+                     Grey := not White;
+                  elsif Text_Width > 0 and then X >= Text_X and then Y >= Text_Y and then Y < Text_Y + 5 * Dot
+                    and then X < Text_X + Text_Width
+                  then
+                     declare
+                        Cell : constant Natural := (X - Text_X) / (4 * Dot);
+                        Column : constant Natural := (X - Text_X) mod (4 * Dot) / Dot;
+                        Row : constant Natural := (Y - Text_Y) / Dot;
+                     begin
+                        White := Column < 3 and then Cell < Time'Length
+                          and then (Shape (Time (Time'First + Cell)) (Row + 1) / 2 ** (2 - Column)) mod 2 = 1;
+                     end;
+                  end if;
+                  Data (At_Byte) := (if White then 255 elsif Grey then 140 else 0);
+                  Data (At_Byte + 1) := Data (At_Byte);
+                  Data (At_Byte + 2) := Data (At_Byte);
+                  Data (At_Byte + 3) := (if White then 245 elsif Grey then 200 else 170);
+               end;
+            end loop;
+         end loop;
+      end Fill;
+   begin
+      return Guikit.Shared_Bytes.Create (4 * Width * Height, Fill'Access);
+   end Strip_Picture;
+
+   --  Milliseconds as m:ss, or h:mm:ss from an hour.
+   function Clock_Text (Ms : Natural) return String is
+      Seconds : constant Natural := Ms / 1_000;
+      function Two (N : Natural) return String is
+        ([1 => Character'Val (48 + N / 10 mod 10), 2 => Character'Val (48 + N mod 10)]);
+      Minutes : constant String := Ada.Strings.Fixed.Trim (Natural'Image (Seconds / 60 mod 60), Ada.Strings.Left);
+   begin
+      return (if Seconds >= 3_600
+              then Ada.Strings.Fixed.Trim (Natural'Image (Seconds / 3_600), Ada.Strings.Left) & ":"
+                   & Two (Seconds / 60 mod 60)
+              else Minutes) & ":" & Two (Seconds mod 60);
+   end Clock_Text;
+
    procedure Draw_Once
      (S : access Reader.Session; V : in out View; Font : in out Textrender.Renderer;
       Batch : out Guikit.Vulkan.Submission_Batch)
@@ -2305,10 +2431,73 @@ package body Books.Rendering is
                         elsif Doc.Pictures.Contains (G.Node) then
                            Picture (Doc.Pictures (G.Node), Integer (X), Base + Integer (Row.Y),
                                     Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
-                           --  The picture, named by its alternative text.
+                           if Doc.Videos.Contains (G.Node) then
+                              --  A video: its picture playing over its still,
+                              --  fitted and centred; a badge to play it, or
+                              --  that it is paused.
+                              declare
+                                 W : constant Positive := Integer'Max (1, Integer (Row.Width));
+                                 H : constant Positive := Integer'Max (1, Integer (Row.Height));
+                                 Here : constant Boolean :=
+                                   V.Video_Node = G.Node and then V.Video_Occurrence = Natural (Doc.Occurrence);
+                                 Badge_Side : constant Positive :=
+                                   Positive'Max (8, Integer'Min (Integer (48.0 * V.Scale), Integer'Min (W, H) / 2));
+                              begin
+                                 if Here and then V.Video_Width > 0 and then V.Video_Height > 0 then
+                                    declare
+                                       Fit : constant Float := Float'Min (Float (W) / Float (V.Video_Width),
+                                                                          Float (H) / Float (V.Video_Height));
+                                       FW : constant Positive :=
+                                         Positive'Max (1, Integer (Float (V.Video_Width) * Fit));
+                                       FH : constant Positive :=
+                                         Positive'Max (1, Integer (Float (V.Video_Height) * Fit));
+                                    begin
+                                       Picture ((Width => V.Video_Width, Height => V.Video_Height,
+                                                 Pixels => V.Video_Pixels, others => <>),
+                                                Integer (X) + (W - FW) / 2, Base + Integer (Row.Y) + (H - FH) / 2,
+                                                FW, FH);
+                                    end;
+                                 end if;
+                                 if not Here and then not Doc.Videos (G.Node).Sound_Only then
+                                    Picture ((Width => Badge_Size, Height => Badge_Size,
+                                              Pixels => Badge (Paused => False), others => <>),
+                                             Integer (X) + (W - Badge_Side) / 2,
+                                             Base + Integer (Row.Y) + (H - Badge_Side) / 2, Badge_Side, Badge_Side);
+                                 end if;
+                                 --  Its controls: play or pause, how far it
+                                 --  is and the time, over its foot while it
+                                 --  plays or is paused; a sound's always.
+                                 if Here or else Doc.Videos (G.Node).Sound_Only then
+                                    declare
+                                       Parts : constant Control_Parts :=
+                                         Controls_Of (V, 0.0, 0.0, Float (W), Float (H),
+                                                      Doc.Videos (G.Node).Sound_Only);
+                                       Strip_H : constant Positive := Positive'Max (1, H - Integer (Parts.Top));
+                                       Shown : constant Natural := (if Here then V.Video_Position else 0);
+                                       Length : constant Natural := (if Here then V.Video_Duration else 0);
+                                    begin
+                                       Picture ((Width => W, Height => Strip_H,
+                                                 Pixels => Strip_Picture
+                                                   (W, Strip_H, Here and then not V.Video_Paused,
+                                                    (if Length = 0 then 0.0 else Float (Shown) / Float (Length)),
+                                                    Clock_Text (Shown)
+                                                    & (if Length = 0 then "" else "/" & Clock_Text (Length)),
+                                                    Integer (Parts.Bar_X), Integer (Parts.Bar_Width)),
+                                                 others => <>),
+                                                Integer (X), Base + Integer (Row.Y) + Integer (Parts.Top), W, Strip_H);
+                                    end;
+                                 end if;
+                              end;
+                           end if;
+                           --  The picture, named by its alternative text; a
+                           --  video's name says it is one.
                            Describe (Role_Image,
-                                     Without_Marks (Slice (Doc.Visible, Doc.Info (G.Node).First + 1,
-                                                           Doc.Info (G.Node).Limit)),
+                                     (if Doc.Videos.Contains (G.Node)
+                                      then Text ("video") & (if Doc.Info (G.Node).Limit > Doc.Info (G.Node).First + 1
+                                                            then ": " else "")
+                                      else "")
+                                     & Without_Marks (Slice (Doc.Visible, Doc.Info (G.Node).First + 1,
+                                                             Doc.Info (G.Node).Limit)),
                                      Natural'Max (0, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
                                      Integer'Max (1, Integer (Row.Width)), Integer'Max (1, Integer (Row.Height)));
                            --  A drawing's links, each a link for a screen

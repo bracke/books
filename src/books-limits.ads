@@ -18,8 +18,11 @@ package Books.Limits with Pure, SPARK_Mode is
    Max_Directory : constant Size := 16 * MiB;
    Max_Index_Scan : constant Size := 40 * MiB;
    Max_Resource : constant Size := 64 * MiB;
-   --  An audio file of a book's narration, read in the background.
-   Max_Sound : constant Size := 512 * MiB;
+   --  A video or sound of a book is copied out to a file to play it, a
+   --  piece at a time: at most this much. A still of a video without a
+   --  poster is taken from the first Max_Video_Still bytes of its file.
+   Max_Media : constant Size := 16 * 1024 * MiB;
+   Max_Video_Still : constant Size := 32 * MiB;
    --  A book given as the one EPUB inside another ZIP is read into memory
    --  whole: at most this much, and Inner_Cache across all open tabs.
    Max_Inner_Book : constant Size := 128 * MiB;

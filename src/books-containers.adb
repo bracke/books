@@ -86,10 +86,21 @@ package body Books.Containers is
          when Ada.Directories.Name_Error | Ada.Directories.Use_Error | Ada.Calendar.Time_Error =>
             null;  --  Gone meanwhile, or no time to read: left.
       end Visit;
+      procedure Visit_Media (Item : Ada.Directories.Directory_Entry_Type) is
+      begin
+         if Ada.Directories.Modification_Time (Item) < Before then
+            Remove (Ada.Directories.Full_Name (Item));
+         end if;
+      exception
+         when Ada.Directories.Name_Error | Ada.Directories.Use_Error | Ada.Calendar.Time_Error =>
+            null;
+      end Visit_Media;
    begin
       if Where /= "" then
          Ada.Directories.Search (Where, "snapshot-*.epub", [Ada.Directories.Ordinary_File => True, others => False],
                                  Visit'Access);
+         Ada.Directories.Search (Where, "media-*", [Ada.Directories.Ordinary_File => True, others => False],
+                                 Visit_Media'Access);
       end if;
    exception
       when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
@@ -305,6 +316,198 @@ package body Books.Containers is
    exception
       when Storage_Error => return (Status => Too_Large);
    end Read;
+
+   function Read_Head
+     (Book : in out Source; Name : String; Stop : Jobs.Cancellation; Count : Size) return Resource
+   is
+      Buffer : Unbounded_String;
+      Status : Code := OK;
+      Result : Zip.Stream_Result;
+      Expected : Size;
+      procedure Collect (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
+         Room : constant Size := Count - Size (Length (Buffer));
+         Last : constant Integer :=
+           (if Size (Bytes'Length) <= Room then Bytes'Last else Bytes'First + Natural (Room) - 1);
+      begin
+         if Stop.Requested then
+            Status := Stopped;
+         else
+            Append (Buffer, String'[for B of Bytes (Bytes'First .. Last) => Character'Val (B)]);
+         end if;
+         Continue := Status = OK and then Size (Length (Buffer)) < Count;
+      end Collect;
+   begin
+      if Stop.Requested then
+         return (Status => Stopped);
+      elsif not Book.Valid then
+         return (Status => Source_Changed);
+      elsif not Book.Index.Contains (Name) then
+         return (Status => Missing);
+      elsif Book.Locked.Contains (Name) then
+         return (Status => DRM_Protected);
+      end if;
+      declare
+         Item : constant Archive_Entry := Book.Index.Element (Name);
+         Plain : constant Boolean := Item.Method = Entries.Zip_Stored;
+         Taken : constant Size := Size'Min (Count, Size (Item.Uncompressed.Value));
+      begin
+         Expected := Size (Item.Uncompressed.Value);
+         if not Plain and then not Fits (Book.Work, Taken, Max_Work) then
+            return (Status => Too_Large);
+         end if;
+         Status := Check (Book, Stop);
+         if Status /= OK then
+            return Failed (Status);
+         end if;
+         if not Plain then
+            Book.Work := Book.Work + Taken;
+         end if;
+         Result := Zip.Stream_Payload_Source (Book.File, Item, Collect'Access);
+      end;
+      if Status = OK then
+         Status := Check (Book, Stop);
+      end if;
+      if Status /= OK then
+         return Failed (Status);
+      elsif Size (Length (Buffer)) >= Size'Min (Count, Expected) and then Length (Buffer) > 0 then
+         --  Read whole, it was checked; cut short, as far as it went.
+         if Size (Length (Buffer)) = Expected
+           and then (Result.Status /= Results.Ok or else Result.Integrity /= Verified)
+         then
+            return (Status => Integrity_Error);
+         end if;
+         return (OK, Buffer);
+      elsif Result.Status = Results.Limit_Exceeded then
+         return (Status => Too_Large);
+      end if;
+      return (Status => Integrity_Error);
+   exception
+      when Storage_Error => return (Status => Too_Large);
+   end Read_Head;
+
+   procedure Copy_Out
+     (Book : in out Source; Name : String; Stop : Jobs.Cancellation; Path : out Unbounded_String;
+      Status : out Code; Maximum : Size := Max_Media)
+   is
+      use type GNAT.OS_Lib.File_Descriptor;
+      Where : constant String := Snapshot_Folder;
+      Dot : constant Natural := Ada.Strings.Fixed.Index (Name, ".", Ada.Strings.Backward);
+      Slash : constant Natural := Ada.Strings.Fixed.Index (Name, "/", Ada.Strings.Backward);
+      Extension : constant String :=
+        (if Dot > Slash and then Dot < Name'Last and then Name'Last - Dot <= 8
+           and then (for all C of Name (Dot + 1 .. Name'Last) => C in 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9')
+         then Name (Dot .. Name'Last) else "");
+      Sink : GNAT.OS_Lib.File_Descriptor := GNAT.OS_Lib.Invalid_FD;
+      Written, Expected : Size := 0;
+      Result : Zip.Stream_Result;
+      procedure Collect (Bytes : Zlib.Byte_Array; Continue : in out Boolean) is
+      begin
+         if Stop.Requested then
+            Status := Stopped;
+         elsif not Fits (Written, Bytes'Length, Expected) then
+            Status := Integrity_Error;
+         elsif Bytes'Length > 0
+           and then GNAT.OS_Lib.Write (Sink, Bytes (Bytes'First)'Address, Integer (Bytes'Length))
+             /= Integer (Bytes'Length)
+         then
+            Status := Read_Error;
+         else
+            Written := Written + Size (Bytes'Length);
+         end if;
+         Continue := Status = OK;
+      end Collect;
+      procedure Abandon is
+      begin
+         if Sink /= GNAT.OS_Lib.Invalid_FD then
+            GNAT.OS_Lib.Close (Sink);
+            Sink := GNAT.OS_Lib.Invalid_FD;
+         end if;
+         if Path /= Null_Unbounded_String then
+            Remove (To_String (Path));
+            Path := Null_Unbounded_String;
+         end if;
+      end Abandon;
+   begin
+      Path := Null_Unbounded_String;
+      Status := OK;
+      if Stop.Requested then
+         Status := Stopped;
+         return;
+      elsif not Book.Valid then
+         Status := Source_Changed;
+         return;
+      elsif not Book.Index.Contains (Name) then
+         Status := Missing;
+         return;
+      elsif Book.Locked.Contains (Name) then
+         Status := DRM_Protected;
+         return;
+      end if;
+      declare
+         Item : constant Archive_Entry := Book.Index.Element (Name);
+         Plain : constant Boolean := Item.Method = Entries.Zip_Stored;
+      begin
+         Expected := Size (Item.Uncompressed.Value);
+         if Expected > Maximum or else (not Plain and then not Fits (Book.Work, Expected, Max_Work)) then
+            Status := Too_Large;
+            return;
+         end if;
+         Status := Check (Book, Stop);
+         if Status /= OK then
+            return;
+         end if;
+         if Where = "" or else not (Ada.Directories.Exists (Where) or else Hostkit.Fs.Create_Path (Where)) then
+            Status := Read_Error;
+            return;
+         end if;
+         for N in 1 .. 256 loop
+            declare
+               Number : constant String := Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left);
+               File_Name : constant String := Ada.Directories.Compose (Where, "media-" & Number & Extension);
+            begin
+               Sink := Hostkit.Regular_Files.Create_New (File_Name, 8#600#);
+               if Sink /= GNAT.OS_Lib.Invalid_FD then
+                  Path := To_Unbounded_String (File_Name);
+                  exit;
+               end if;
+            end;
+         end loop;
+         if Sink = GNAT.OS_Lib.Invalid_FD then
+            Status := Read_Error;
+            return;
+         end if;
+         if not Plain then
+            Book.Work := Book.Work + Expected;
+         end if;
+         Result := Zip.Stream_Payload_Source (Book.File, Item, Collect'Access);
+      end;
+      if Status = OK then
+         Status := Check (Book, Stop);
+      end if;
+      if Status = OK and then Result.Status = Results.Limit_Exceeded then
+         Status := Too_Large;
+      elsif Status = OK and then (Result.Status /= Results.Ok or else Result.Integrity /= Verified
+                                  or else Written /= Expected)
+      then
+         Status := Integrity_Error;
+      end if;
+      if Status /= OK then
+         Abandon;
+         return;
+      end if;
+      GNAT.OS_Lib.Close (Sink);
+   exception
+      when Ada.Directories.Name_Error | Ada.Directories.Use_Error =>
+         Abandon;
+         Status := Read_Error;
+   end Copy_Out;
+
+   procedure Remove_Media (Path : String) is
+   begin
+      if Path /= "" then
+         Remove (Path);
+      end if;
+   end Remove_Media;
 
    function Inside (Item : Archive_Entry; Folder : String) return Boolean is
      (Length (Item.Original_Path) >= Folder'Length

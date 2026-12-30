@@ -54,15 +54,7 @@ package Books.Reader is
    package Segments is new Ada.Containers.Vectors (Positive, Segment);
    --  Look_Around lays out the chapter at Destination as a neighbouring Part.
    type Operation is (Idle, Paginate, Look_Up, List_Matches, Count_Pages, Turn, Restyle, Leap, Look_Around, Look_Note,
-                      Look_Picture, Count_Words, Load_Sound);
-   --  The bytes of an audio file of the book's narration, on the heap: Take
-   --  hands them on without a copy.
-   type Sound_Access is access Ada.Streams.Stream_Element_Array;
-   type Sound_Data is new Ada.Finalization.Limited_Controlled with record
-      Bytes : Sound_Access;
-   end record;
-   overriding procedure Finalize (Item : in out Sound_Data);
-   procedure Take (From, Into : in out Sound_Data);
+                      Look_Picture, Count_Words, Load_Media);
    --  What a move to another chapter does once that chapter is laid out.
    type Follow_Up is (Plain, Step_Back, Step_Forward, Show_Match, Show_Page, Show_Mark, Extend, Drag_Over);
    type Route is record
@@ -178,12 +170,13 @@ package Books.Reader is
       --  The skippable structures the narration leaves out (the reader's
       --  settings).
       Skip : Overlays.Kind_Set := Overlays.No_Kinds;
-      --  The audio file Load_Sound reads (Sound_Wanted), and the one it read
-      --  last: Sound_Path's bytes in Sound (empty once taken), or why it
-      --  could not in Sound_Status.
-      Sound_Wanted, Sound_Path : Ada.Strings.Unbounded.Unbounded_String;
-      Sound : Sound_Data;
-      Sound_Status : Errors.Code := Errors.OK;
+      --  The video or sound file Load_Media copies out to play (Media_Wanted)
+      --  and the text track it reads with it (Track_Wanted); the one it
+      --  copied last (Media_For), the private file it copied to (Media_File,
+      --  empty once taken; Containers.Remove_Media removes it), the track's
+      --  bytes, or why it could not in Media_Status.
+      Media_Wanted, Track_Wanted, Media_For, Media_File, Track_Data : Ada.Strings.Unbounded.Unbounded_String;
+      Media_Status : Errors.Code := Errors.OK;
       Selection_Start, Selection_End : Natural := 0;
       --  The reading caret, a byte offset in Caret_Chapter's visible text,
       --  which a screen reader moves and reads back; meant only while that
@@ -273,11 +266,13 @@ package Books.Reader is
    --  is in, that S.Skip does not leave out; 0 past the last, and
    --  Natural'Last where the clip heard is in none.
    function Escape_Clip (S : Session) return Natural;
-   --  Read the narration's audio file Path in the background: set Load_Sound
-   --  pending and return True; the caller runs it as any operation, and
-   --  Sound_Path is Path once it is collected. False, and nothing pending,
-   --  while another operation is pending or a chapter loads.
-   function Ask_Sound (S : in out Session; Path : String) return Boolean;
+   --  Copy the book's video or sound file Path out to a private file in
+   --  the background, a piece at a time, and read the text track Track
+   --  ("" for none, at most a megabyte) with it: set Load_Media pending
+   --  and return True; Media_For is Path once it is collected. False, and
+   --  nothing pending, while another operation is pending or a chapter
+   --  loads.
+   function Ask_Media (S : in out Session; Path : String; Track : String := "") return Boolean;
    --  Whether the reader has moved away from the sentence spoken, turning
    --  to a page or a chapter that does not hold it.
    function Moved_Away (S : Session) return Boolean;
@@ -432,6 +427,18 @@ package Books.Reader is
    --  The picture under X, Y on Page (0: the session's) where nothing there
    --  is a link, the picture's own or one drawn in it: its node, else 0.
    function Picture_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural;
+   --  The video (its element, a key of Doc.Videos) at X, Y of the page
+   --  shown (or Page), unless it is a link's; 0 for none.
+   function Video_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural;
+   --  Whether the element Node has a glyph on a page from First to Last.
+   function On_Pages (S : Session; Node : Positive; First, Last : Natural) return Boolean;
+   --  Where the element Node is on Page (0: the session's), in the page's
+   --  coordinates as Video_At takes them: its first glyph's place and its
+   --  row's size. Found False where it is not on that page.
+   procedure Box_Of
+     (S : Session; Node : Positive; X, Y, Width, Height : out Float; Found : out Boolean; Page : Natural := 0);
+   --  The first video on the page shown (or Page); 0 for none.
+   function First_Video (S : Session; Page : Natural := 0) return Natural;
    --  The first picture on Page (0: the session's), for the keyboard: its
    --  node, else 0.
    function First_Picture (S : Session; Page : Natural := 0) return Natural;

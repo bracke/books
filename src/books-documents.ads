@@ -58,6 +58,19 @@ package Books.Documents is
       First, Limit : Natural := 0;
    end record;
    package Spans is new Ada.Containers.Vectors (Positive, Text_Span);
+   --  A video of the chapter (an HTML video or audio element): the
+   --  publication's file that plays, and its loop, muted and autoplay
+   --  attributes.
+   --  Sound_Only for an audio element (with controls), played through
+   --  Audiolib and shown as its controls. Track is the text track shown
+   --  over a video (its default one, else the one in the book's language;
+   --  "" for none), Track_Kind its format: vtt, srt, ttml or ass.
+   type Video is record
+      Path : Unbounded_String;
+      Looping, Muted, Autoplay, Sound_Only : Boolean := False;
+      Track, Track_Kind : Unbounded_String;
+   end record;
+   package Video_Maps is new Ada.Containers.Ordered_Maps (Positive, Video);
    type Chapter is record
       Occurrence : Types.Occurrence_ID := 1;
       --  DRM locks it: built from Load's Locked_Text, not the book's.
@@ -71,6 +84,9 @@ package Books.Documents is
       Info : Nodes.Vector;
       IDs : Anchors.Map;
       Pictures : Media.Pictures.Map;
+      --  The videos, by their element (an Image node); each one's picture
+      --  in Pictures, its poster or a still of it.
+      Videos : Video_Maps.Map;
       First_Lines : Styles.Table.Vector;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;

@@ -36,7 +36,8 @@ package body Fixtures is
       Chapter_XML : String := Chapter; CSS : String := ""; Picture : String := "";
       Encryption : String := ""; Container_XML : String := ""; Second_Package : String := "";
       Extra : String := ""; Binary_Name : String := ""; Binary : String := "";
-      Store_Binary : Boolean := False) return String is
+      Store_Binary : Boolean := False; Second_Binary_Name : String := ""; Second_Binary : String := "")
+      return String is
       Content, Index : Unbounded_String;
       Count : Number := 0;
       procedure Add (Entry_Name, Text : String; Deflate : Boolean := False; Outside : Boolean := False) is
@@ -122,6 +123,9 @@ package body Fixtures is
             end;
          end loop;
       end;
+      if Second_Binary_Name /= "" then
+         Add (Second_Binary_Name, Second_Binary);
+      end if;
       if Binary_Name /= "" then
          Add (Binary_Name, Binary, not Store_Binary);
       end if;

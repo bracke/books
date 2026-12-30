@@ -48,6 +48,7 @@ package Books.Containers is
    --  last written over Age ago. One still being written is newer; one a
    --  running Books still reads is not removed where the host refuses to,
    --  and is already gone where it does not. Books does this as it starts.
+   --  Media copies (Copy_Out) left as old are removed too.
    procedure Remove_Leftover_Snapshots (Age : Duration := 600.0);
    function Contains (Book : Source; Name : String) return Boolean;
 
@@ -59,6 +60,22 @@ package Books.Containers is
    function Read
      (Book : in out Source; Name : String; Stop : Jobs.Cancellation;
       Maximum : Limits.Size := Limits.Max_Resource) return Resource;
+   --  The first Count bytes of an entry, or all of a shorter one: for a
+   --  look at its start (a video's first picture). Its integrity is checked
+   --  only where it is read whole.
+   function Read_Head
+     (Book : in out Source; Name : String; Stop : Jobs.Cancellation; Count : Limits.Size) return Resource;
+   --  Copy an entry of at most Maximum bytes to a new private file in the
+   --  snapshot folder (Set_Snapshot_Folder), named media-N with Name's
+   --  extension, streamed a piece at a time: for media played from a file.
+   --  Path is the file when Status is OK; the caller removes it when done
+   --  (Remove_Media). Read_Error where no file can be made or written.
+   procedure Copy_Out
+     (Book : in out Source; Name : String; Stop : Jobs.Cancellation; Path : out Ada.Strings.Unbounded.Unbounded_String;
+      Status : out Errors.Code; Maximum : Limits.Size := Limits.Max_Media);
+   --  Remove a file Copy_Out made; one the host will not remove yet (still
+   --  open, on Windows) is left to Remove_Leftover_Snapshots.
+   procedure Remove_Media (Path : String);
 private
    package Entries renames Archive.Archives.Entries;
    package Maps is new Ada.Containers.Indefinite_Ordered_Maps

@@ -27,6 +27,10 @@ begin
    --  A book with a picture, written by the tests: opened in the viewer.
    Run ("picture", ".", "./bin/books",
         Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/picture.epub")]));
+   --  A book with videos, written by the tests: one played in place,
+   --  paused and stopped.
+   Run ("video", ".", "./bin/books",
+        Arguments ([Argument ("--headless-smoke"), Argument ("tests/obj/video.epub")]));
    Run ("open at a CFI", ".", "./bin/books",
         Arguments ([Argument ("--headless-gui"),
                     Argument ("tests/fixtures/basic.epub#epubcfi(/6/2[c]!/4/2[one]/1:1)")]));

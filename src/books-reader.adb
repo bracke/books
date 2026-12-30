@@ -857,42 +857,97 @@ package body Books.Reader is
       return True;
    end Ask_Note;
 
-   overriding procedure Finalize (Item : in out Sound_Data) is
-      procedure Free is new Ada.Unchecked_Deallocation (Ada.Streams.Stream_Element_Array, Sound_Access);
-   begin
-      Free (Item.Bytes);
-   end Finalize;
 
-   procedure Take (From, Into : in out Sound_Data) is
-   begin
-      if From.Bytes /= Into.Bytes then
-         Into.Finalize;
-         Into.Bytes := From.Bytes;
-         From.Bytes := null;
-      end if;
-   end Take;
-
-   function Ask_Sound (S : in out Session; Path : String) return Boolean is
+   function Ask_Media (S : in out Session; Path : String; Track : String := "") return Boolean is
    begin
       if S.Loading or else S.Pending /= Idle then
          return False;
       end if;
-      S.Sound_Wanted := To_Unbounded_String (Path);
-      S.Pending := Load_Sound;
+      S.Media_Wanted := To_Unbounded_String (Path);
+      S.Track_Wanted := To_Unbounded_String (Track);
+      S.Pending := Load_Media;
       return True;
-   end Ask_Sound;
+   end Ask_Media;
+
+   procedure Box_Of
+     (S : Session; Node : Positive; X, Y, Width, Height : out Float; Found : out Boolean; Page : Natural := 0)
+   is
+      On : constant Positive := (if Page = 0 then S.Page else Page);
+   begin
+      X := 0.0;
+      Y := 0.0;
+      Width := 0.0;
+      Height := 0.0;
+      Found := False;
+      for Row of S.Flow.Rows loop
+         if Row.Page = On then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               if S.Flow.Items (I).Node = Node then
+                  X := Row.X + S.Flow.Items (I).X;
+                  Y := Row.Y;
+                  Width := Row.Width;
+                  Height := Row.Height;
+                  Found := True;
+                  return;
+               end if;
+            end loop;
+         end if;
+      end loop;
+   end Box_Of;
 
    function Picture_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural is
       G : constant Natural :=
         (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
    begin
       if G = 0 or else not S.Doc.Pictures.Contains (S.Flow.Items (G).Node)
+        or else S.Doc.Videos.Contains (S.Flow.Items (G).Node)
         or else S.Doc.Info (S.Flow.Items (G).Node).Link_Node /= 0 or else Drawn_Link (S, G, X, Y) /= 0
       then
          return 0;
       end if;
       return S.Flow.Items (G).Node;
    end Picture_At;
+
+   function Video_At (S : Session; X, Y : Float; Page : Natural := 0) return Natural is
+      G : constant Natural :=
+        (if S.Flow.Items.Is_Empty then 0 else Layout.Hit (S.Flow, (if Page = 0 then S.Page else Page), X, Y));
+   begin
+      if G = 0 or else not S.Doc.Videos.Contains (S.Flow.Items (G).Node)
+        or else S.Doc.Info (S.Flow.Items (G).Node).Link_Node /= 0
+      then
+         return 0;
+      end if;
+      return S.Flow.Items (G).Node;
+   end Video_At;
+
+   function On_Pages (S : Session; Node : Positive; First, Last : Natural) return Boolean is
+   begin
+      for Row of S.Flow.Rows loop
+         if Row.Page in First .. Last then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               if S.Flow.Items (I).Node = Node then
+                  return True;
+               end if;
+            end loop;
+         end if;
+      end loop;
+      return False;
+   end On_Pages;
+
+   function First_Video (S : Session; Page : Natural := 0) return Natural is
+      On : constant Positive := (if Page = 0 then S.Page else Page);
+   begin
+      for Row of S.Flow.Rows loop
+         if Row.Page = On then
+            for I in Row.Start_Glyph .. Row.End_Glyph loop
+               if S.Doc.Videos.Contains (S.Flow.Items (I).Node) then
+                  return S.Flow.Items (I).Node;
+               end if;
+            end loop;
+         end if;
+      end loop;
+      return 0;
+   end First_Video;
 
    function First_Picture (S : Session; Page : Natural := 0) return Natural is
       On : constant Positive := (if Page = 0 then S.Page else Page);
@@ -2244,8 +2299,10 @@ package body Books.Reader is
       Candidate.Match_End := S.Match_End;
       Candidate.Notes_Wanted := S.Notes_Wanted;
       Candidate.Large_Wanted := S.Large_Wanted;
-      Candidate.Sound_Wanted := S.Sound_Wanted;
-      Candidate.Sound.Finalize;
+      Candidate.Media_Wanted := S.Media_Wanted;
+      Candidate.Track_Wanted := S.Track_Wanted;
+      Candidate.Media_File := Null_Unbounded_String;
+      Candidate.Track_Data := Null_Unbounded_String;
       Candidate.Word_Counts := S.Word_Counts;
       Candidate.Words_Generation := S.Words_Generation;
       Containers.Move (S.Book, Candidate.Book);
@@ -2270,37 +2327,24 @@ package body Books.Reader is
          when Count_Pages => Measure_Book (Candidate, Font);
          when Look_Note => Load_Notes (Candidate, Candidate.Notes_Wanted);
          when Count_Words => Count_Book (Candidate);
-         when Load_Sound =>
-            --  Read here, not on the window's task: the file can be large.
-            declare
-               Data : constant Containers.Resource :=
-                 Containers.Read (Candidate.Book, To_String (Candidate.Sound_Wanted), Candidate.Stop,
-                                  Limits.Max_Sound);
-            begin
-               Candidate.Sound.Finalize;
-               Candidate.Sound_Status := Data.Status;
-               if Data.Status = OK then
-                  declare
-                     Size : constant Natural := Length (Data.Data);
-                     From : Natural := 1;
-                  begin
-                     Candidate.Sound.Bytes := new Ada.Streams.Stream_Element_Array
-                       (1 .. Ada.Streams.Stream_Element_Offset (Size));
-                     while From <= Size loop
-                        declare
-                           Last : constant Natural := Natural'Min (Size, From + 65_535);
-                           Part : constant String := Slice (Data.Data, From, Last);
-                        begin
-                           for I in Part'Range loop
-                              Candidate.Sound.Bytes (Ada.Streams.Stream_Element_Offset (From + I - Part'First)) :=
-                                Ada.Streams.Stream_Element (Character'Pos (Part (I)));
-                           end loop;
-                           From := Last + 1;
-                        end;
-                     end loop;
-                  end;
-               end if;
-            end;
+         when Load_Media =>
+            --  Copied here, not on the window's task: the file can be large.
+            Containers.Copy_Out (Candidate.Book, To_String (Candidate.Media_Wanted), Candidate.Stop,
+                                 Candidate.Media_File, Candidate.Media_Status);
+            if Candidate.Media_Status = OK and then Length (Candidate.Track_Wanted) > 0 then
+               declare
+                  Data : constant Containers.Resource :=
+                    Containers.Read (Candidate.Book, To_String (Candidate.Track_Wanted), Candidate.Stop, 1_048_576);
+               begin
+                  if Data.Status = OK then
+                     Candidate.Track_Data := Data.Data;
+                  end if;
+               end;
+            end if;
+            if Candidate.Stop.Requested then
+               Containers.Remove_Media (To_String (Candidate.Media_File));
+               Candidate.Media_File := Null_Unbounded_String;
+            end if;
          when Look_Picture =>
             declare
                Code : Errors.Code;
@@ -2344,6 +2388,9 @@ package body Books.Reader is
          return;
       end if;
       if Candidate.Stop.Requested or else S.Pending /= Candidate.Pending or else S.Request /= Candidate.Request then
+         --  A copy no one takes is removed.
+         Containers.Remove_Media (To_String (Candidate.Media_File));
+         Candidate.Media_File := Null_Unbounded_String;
          return;
       end if;
       S.Pending := Idle;
@@ -2354,10 +2401,14 @@ package body Books.Reader is
          end if;
          Candidate.Large := (others => <>);
          return;
-      elsif Candidate.Pending = Load_Sound then
-         S.Sound_Path := Candidate.Sound_Wanted;
-         S.Sound_Status := Candidate.Sound_Status;
-         Take (Candidate.Sound, S.Sound);
+      elsif Candidate.Pending = Load_Media then
+         Containers.Remove_Media (To_String (S.Media_File));
+         S.Media_For := Candidate.Media_Wanted;
+         S.Media_File := Candidate.Media_File;
+         S.Track_Data := Candidate.Track_Data;
+         S.Media_Status := Candidate.Media_Status;
+         Candidate.Media_File := Null_Unbounded_String;
+         Candidate.Track_Data := Null_Unbounded_String;
          return;
       elsif Candidate.Pending = Look_Note then
          --  Notes that cannot be built are not shown; the link is followed.

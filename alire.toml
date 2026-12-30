@@ -23,6 +23,7 @@ messages = "*"
 i18n = "*"
 httpclient = "*"
 audiolib = "*"
+videolib = "*"
 regexp = "*"
 
 [[pins]]
@@ -45,6 +46,7 @@ httpclient = { path = "../httpclient" }
 ssllib = { path = "../ssllib" }
 truststores = { path = "../truststores" }
 audiolib = { path = "../audiolib" }
+videolib = { path = "../videolib" }
 regexp = { path = "../regexp" }
 
 [build-profiles]

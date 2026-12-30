@@ -1,3 +1,5 @@
+with Books.Containers;
+with Ada.Directories;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
@@ -228,37 +230,39 @@ begin
               "the playback class: " & To_String (S.Pub.Playing_Class));
       Assert (S.Doc.Active_Paints.Contains (Books.Documents.Anchor (S.Doc, "p1"))
               and then not S.Doc.Playing_Paints.Is_Empty, "the elements they would paint");
-      --  Its audio, read in the background as the window reads it.
+      --  Its audio, copied out in the background as the window has it, a
+      --  piece at a time, to a private file it plays from.
       declare
          Worker : Session;
       begin
-         Assert (Ask_Sound (S, "audio/one.wav") and then S.Pending = Load_Sound, "the audio asked for");
-         Assert (not Ask_Sound (S, "audio/one.wav"), "not twice while it is pending");
+         Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "media"));
+         Assert (Ask_Media (S, "audio/one.wav") and then S.Pending = Load_Media, "the audio asked for");
+         Assert (not Ask_Media (S, "audio/one.wav"), "not twice while it is pending");
          Start_Work (S, Worker);
          Process (Worker, Font);
          Collect (S, Worker);
-         Assert (S.Pending = Idle and then S.Sound_Status = OK and then S.Sound_Path = "audio/one.wav"
-                 and then S.Sound.Bytes /= null and then S.Sound.Bytes'Length = Silence (3)'Length
-                 and then Worker.Sound.Bytes = null, "its bytes, handed over");
-         for I in S.Sound.Bytes'Range loop
-            if Character'Val (S.Sound.Bytes (I)) /= Silence (3) (Positive (I)) then
-               Assert (False, "the bytes are the file's");
-               exit;
-            end if;
-         end loop;
-         Assert (Ask_Sound (S, "audio/gone.mp3"), "a file the book lacks");
-         Start_Work (S, Worker);
-         Process (Worker, Font);
-         Collect (S, Worker);
-         Assert (S.Sound_Status = Missing and then S.Sound.Bytes = null and then S.Sound_Path = "audio/gone.mp3",
-                 "is missing: " & S.Sound_Status'Image);
-         --  Stopped before it is collected: nothing taken.
-         Assert (Ask_Sound (S, "audio/one.wav"), "asked again");
+         Assert (S.Pending = Idle and then S.Media_Status = OK and then S.Media_For = "audio/one.wav"
+                 and then Length (S.Media_File) > 0 and then Length (Worker.Media_File) = 0, "its copy, handed over");
+         declare
+            Copy : constant String := To_String (S.Media_File);
+         begin
+            Assert (Ada.Directories.Exists (Copy) and then Ada.Strings.Fixed.Tail (Copy, 4) = ".wav"
+                    and then Natural (Ada.Directories.Size (Copy)) = Silence (3)'Length, "the file's bytes, copied");
+            Assert (Ask_Media (S, "audio/gone.mp3"), "a file the book lacks");
+            Start_Work (S, Worker);
+            Process (Worker, Font);
+            Collect (S, Worker);
+            Assert (S.Media_Status = Missing and then Length (S.Media_File) = 0 and then S.Media_For = "audio/gone.mp3"
+                    and then not Ada.Directories.Exists (Copy), "is missing, and the copy before it removed: "
+                    & S.Media_Status'Image);
+         end;
+         --  Stopped before it is collected: nothing taken, nothing left.
+         Assert (Ask_Media (S, "audio/one.wav"), "asked again");
          Start_Work (S, Worker);
          Worker.Stop.Cancel;
          Process (Worker, Font);
          Collect (S, Worker);
-         Assert (S.Sound_Path = "audio/gone.mp3", "a stopped read is not taken");
+         Assert (S.Media_For = "audio/gone.mp3" and then Length (Worker.Media_File) = 0, "a stopped copy is not taken");
          S.Pending := Idle;
       end;
       Load_Narration (S, Stop, Status);
