@@ -1,5 +1,6 @@
 with Ada.Strings.Unbounded;
 with Ada.Containers.Vectors;
+with Ada.Containers.Ordered_Maps;
 with Books.XML;
 
 package Books.Styles is
@@ -208,4 +209,17 @@ package Books.Styles is
    --  gets, as it inherits everything.
    procedure Override (C : in out Computed; E : XML.Element; Options : Preferences);
    package Table is new Ada.Containers.Vectors (Positive, Computed);
+   --  What a narration's class changes in how an element is drawn: its
+   --  colour and background colour ("" for unchanged), its decoration and
+   --  whether it is bold, where the class's rules set them.
+   type Narration_Paint is record
+      Ink, Paper : Ada.Strings.Unbounded.Unbounded_String;
+      Decorated, Underline, Strike : Boolean := False;
+      Weighted, Bold : Boolean := False;
+   end record;
+   --  An element's paint, by its node.
+   package Paints is new Ada.Containers.Ordered_Maps (Positive, Narration_Paint);
+   --  The paints of the elements a narrated element's class reaches, by
+   --  the node of the element given the class.
+   package Paint_Sets is new Ada.Containers.Ordered_Maps (Positive, Paints.Map, "=" => Paints."=");
 end Books.Styles;

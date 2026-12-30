@@ -1312,7 +1312,7 @@ package body Books.CSS is
       Tree : XML.Elements.Vector; Options : Preferences; Stop : Jobs.Cancellation;
       Sheet : out Styles.Table.Vector; Fonts : out Embedded.Faces.Vector;
       Warnings : out Natural; Status : out Code; Generated : out Styles.Pseudo_Boxes.Vector;
-      Active : String; Active_Ink, Active_Paper : out Unbounded_String)
+      Active, Playing : String; Active_Paints : out Styles.Paint_Sets.Map; Playing_Paints : out Styles.Paints.Map)
    is
       Data : Blocks.Vector;
       --  What pseudo-elements' default styles derive from.
@@ -1327,6 +1327,11 @@ package body Books.CSS is
       Lists : Chains.Vector;
       Spaces_Of : Prefixes.Vector;
       Budget : Natural := 4_000_000;
+      --  While the narration's paints are found: the element taken to have
+      --  the active class (0 for none), and whether the root has the
+      --  playback class.
+      Pretend : Natural := 0;
+      Pretend_Playing : Boolean := False;
       --  The elements :has may visit in one chapter.
       Has_Budget : Natural := 2_000_000;
       Has_Spent : Boolean := False;
@@ -2055,7 +2060,9 @@ package body Books.CSS is
                   Class : constant String := XML.Get (E, "class");
                begin
                   Charge (Class'Length);
-                  return XML.Token (Class, To_String (Item.Name));
+                  return XML.Token (Class, To_String (Item.Name))
+                    or else (Pretend = I and then Active /= "" and then Item.Name = Active)
+                    or else (Pretend_Playing and then not Child and then Playing /= "" and then Item.Name = Playing);
                end;
             when Attribute_Sel =>
                for F of E.Fields loop
@@ -3060,8 +3067,8 @@ package body Books.CSS is
       Generated.Clear;
       Fonts.Clear;
       Warnings := 0;
-      Active_Ink := Null_Unbounded_String;
-      Active_Paper := Null_Unbounded_String;
+      Active_Paints.Clear;
+      Playing_Paints.Clear;
       Status := OK;
       if Options.Publisher then
          for I in 1 .. Tree.Last_Index loop
@@ -3136,46 +3143,155 @@ package body Books.CSS is
          Style_Node (I);
          Close_Afters (I);
       end loop;
-      --  The colours of the narration's active class: the rules whose
-      --  selector is that class alone, or an element name with it.
-      if Active /= "" and then Options.Publisher then
+      --  The narration's classes, through the cascade: the rules that name
+      --  one of them and set a property drawn, matched as if the element
+      --  read (or the root) had the class and not otherwise.
+      if Options.Publisher and then (Active /= "" or else Playing /= "") then
          declare
-            Ink_Rank, Paper_Rank : Natural := 0;
-            Trial : Computed;
-            function Alone (R : Rule) return Boolean is
-              (R.Part = Whole and then R.Chain.Last_Index = 1
-               and then (declare
-                           Piece : constant Compound_Range := Pieces (R.Chain (1).Index);
-                         begin
-                           (for some J in Piece.First .. Piece.Last =>
-                              Pool (J).Kind = Class_Sel and then To_String (Pool (J).Name) = Active)
-                           and then (for all J in Piece.First .. Piece.Last =>
-                                       (Pool (J).Kind = Class_Sel and then To_String (Pool (J).Name) = Active)
-                                       or else Pool (J).Kind = Element_Sel)));
-         begin
-            for R of Selectors loop
-               if Alone (R) then
-                  for D of Data (R.Block) loop
+            Painting : constant array (Property) of Boolean :=
+              [Ink | Paper | Decoration | Weight => True, others => False];
+            --  Whether a chain names the class Name, in any argument.
+            function Names (Chain : Parts.Vector; Name : String; Depth : Natural := 0) return Boolean is
+            begin
+               for Step of Chain loop
+                  for J in Pieces (Step.Index).First .. Pieces (Step.Index).Last loop
                      declare
-                        Rank : constant Positive := 1 + R.Specificity + (if D.Important then 100_000_000 else 0);
+                        Item : Simple renames Pool (J);
                      begin
-                        if D.Key in Ink | Paper and then Rank >= (if D.Key = Ink then Ink_Rank else Paper_Rank)
-                        then
-                           Apply (Trial, Trial, D.Key, To_String (D.Value), Options);
-                           if D.Key = Ink then
-                              Active_Ink := Trial.Foreground;
-                              Ink_Rank := Rank;
-                           else
-                              Active_Paper := Trial.Background;
-                              Paper_Rank := Rank;
-                           end if;
+                        if Item.Kind = Class_Sel and then Item.Name = Name then
+                           return True;
+                        elsif Item.Kind in Not_Sel | Is_Sel | Has_Sel and then Depth < 8 then
+                           for L in Item.First .. Item.Last loop
+                              if Names (Lists (L), Name, Depth + 1) then
+                                 return True;
+                              end if;
+                           end loop;
                         end if;
-                     exception
-                        when Invalid => null;
                      end;
                   end loop;
+               end loop;
+               return False;
+            end Names;
+            function Candidates (Name : String) return Rules.Vector is
+               Result : Rules.Vector;
+            begin
+               if Name /= "" then
+                  for R of Selectors loop
+                     if R.Part = Whole and then (for some D of Data (R.Block) => Painting (D.Key))
+                       and then Names (R.Chain, Name)
+                     then
+                        Result.Append (R);
+                     end if;
+                  end loop;
                end if;
-            end loop;
+               return Result;
+            end Candidates;
+            For_Active : constant Rules.Vector := Candidates (Active);
+            For_Playing : constant Rules.Vector := Candidates (Playing);
+            --  The paint of element D from the rules of List that hold for
+            --  it now and not without the class; False for none.
+            function Paint_Of (D : Positive; List : Rules.Vector; Result : out Styles.Narration_Paint)
+               return Boolean
+            is
+               Ranks : array (Property) of Natural := [others => 0];
+               Trial : Computed := Sheet (D);
+               Parent : constant Computed :=
+                 (if Tree (D).Parent = 0 then Trial else Sheet (Tree (D).Parent));
+               Saved : constant Natural := Pretend;
+               Saved_Playing : constant Boolean := Pretend_Playing;
+               Any : Boolean := False;
+               Holding : array (1 .. List.Last_Index) of Boolean := [others => False];
+            begin
+               Result := (others => <>);
+               for K in List.First_Index .. List.Last_Index loop
+                  Holding (K) := Matches (List (K).Chain, List (K).Chain.Last_Index, D);
+               end loop;
+               Pretend := 0;
+               Pretend_Playing := False;
+               for K in List.First_Index .. List.Last_Index loop
+                  if Holding (K) then
+                     Holding (K) := not Matches (List (K).Chain, List (K).Chain.Last_Index, D);
+                  end if;
+               end loop;
+               Pretend := Saved;
+               Pretend_Playing := Saved_Playing;
+               for K in List.First_Index .. List.Last_Index loop
+                  if Holding (K) then
+                     for Item of Data (List (K).Block) loop
+                        declare
+                           Rank : constant Positive :=
+                             1 + List (K).Specificity + (if Item.Important then 100_000_000 else 0);
+                        begin
+                           if Painting (Item.Key) and then Rank >= Ranks (Item.Key) then
+                              Apply (Trial, Parent, Item.Key, To_String (Item.Value), Options);
+                              Ranks (Item.Key) := Rank;
+                              Any := True;
+                              case Item.Key is
+                                 when Ink => Result.Ink := Trial.Foreground;
+                                 when Paper => Result.Paper := Trial.Background;
+                                 when Decoration =>
+                                    Result.Decorated := True;
+                                    Result.Underline := Trial.Underline;
+                                    Result.Strike := Trial.Strike;
+                                 when Weight =>
+                                    Result.Weighted := True;
+                                    Result.Bold := Trial.Weight >= 600;
+                                 when others => null;
+                              end case;
+                           end if;
+                        exception
+                           when Invalid => null;
+                        end;
+                     end loop;
+                  end if;
+               end loop;
+               return Any;
+            end Paint_Of;
+            Paint : Styles.Narration_Paint;
+            Saved_Budget : constant Natural := Budget;
+         begin
+            --  A budget of its own: a book whose classes reach too far is
+            --  painted as far as it goes, and still read.
+            Budget := 1_000_000;
+            begin
+               if not For_Playing.Is_Empty then
+                  Pretend_Playing := True;
+                  for D in 1 .. Tree.Last_Index loop
+                     if not Tree (D).Is_Text and then Paint_Of (D, For_Playing, Paint) then
+                        Playing_Paints.Insert (D, Paint);
+                     end if;
+                  end loop;
+                  Pretend_Playing := False;
+               end if;
+               if not For_Active.Is_Empty then
+                  for T in 1 .. Tree.Last_Index loop
+                     if not Tree (T).Is_Text and then (XML.Get (Tree (T), "id") /= "" or else Tree (T).Name = "body")
+                     then
+                        declare
+                           Reached : Styles.Paints.Map;
+                        begin
+                           Pretend := T;
+                           --  The element and its descendants; a later sibling
+                           --  reached by + or ~ is not painted.
+                           for D in T .. Tree (T).Last loop
+                              if not Tree (D).Is_Text and then Paint_Of (D, For_Active, Paint) then
+                                 Reached.Insert (D, Paint);
+                              end if;
+                           end loop;
+                           Pretend := 0;
+                           if not Reached.Is_Empty then
+                              Active_Paints.Insert (T, Reached);
+                           end if;
+                        end;
+                     end if;
+                  end loop;
+               end if;
+            exception
+               when Limit => null;
+            end;
+            Pretend := 0;
+            Pretend_Playing := False;
+            Budget := Saved_Budget;
          end;
       end if;
    exception

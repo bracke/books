@@ -175,6 +175,9 @@ package Books.Reader is
       Narration : Overlays.Clips.Vector;
       Narration_In : Types.Occurrence_ID := 1;
       Narrated : Natural := 0;
+      --  The skippable structures the narration leaves out (the reader's
+      --  settings).
+      Skip : Overlays.Kind_Set := Overlays.No_Kinds;
       --  The audio file Load_Sound reads (Sound_Wanted), and the one it read
       --  last: Sound_Path's bytes in Sound (empty once taken), or why it
       --  could not in Sound_Status.
@@ -238,6 +241,13 @@ package Books.Reader is
    function Speaking_Over (S : Session; First, Limit : Natural) return Boolean is
      (S.Spoken_End > 0 and then Types."=" (S.Spoken_In, S.Doc.Occurrence)
       and then First < S.Spoken_End and then Limit > S.Spoken);
+   --  How the book's narration classes paint node Node of the chapter
+   --  shown while its narration plays: the paint of the nearest element at
+   --  or above it that the active class of the element read reaches, over
+   --  that of the playback class, each field set by the first that sets
+   --  it. A colour is not inherited past an element with its own. Nothing
+   --  set when no narration plays.
+   function Narration_Paint (S : Session; Node : Natural) return Styles.Narration_Paint;
    --  The path of the SMIL document narrating the chapter shown (its
    --  manifest item's media-overlay, an application/smil+xml item), "" for
    --  none.
@@ -253,9 +263,16 @@ package Books.Reader is
    procedure Narrate (S : in out Session; Index : Positive)
      with Pre => Index <= S.Narration.Last_Index;
    --  Narrate from byte From of the chapter shown: the clip whose element
-   --  holds it, else the first one after it, else the last; 0 where the
-   --  chapter has no narration loaded.
+   --  holds it, else the first one after it, else the last, or the first
+   --  from there that S.Skip does not leave out; 0 where the chapter has no
+   --  narration loaded, or Skip leaves out the rest.
    function Narrate_From (S : in out Session; From : Natural) return Natural;
+   --  The first clip after After that S.Skip does not leave out, 0 for none.
+   function Next_Clip (S : Session; After : Natural) return Natural;
+   --  The first clip past the outermost escapable structure the clip heard
+   --  is in, that S.Skip does not leave out; 0 past the last, and
+   --  Natural'Last where the clip heard is in none.
+   function Escape_Clip (S : Session) return Natural;
    --  Read the narration's audio file Path in the background: set Load_Sound
    --  pending and return True; the caller runs it as any operation, and
    --  Sound_Path is Path once it is collected. False, and nothing pending,

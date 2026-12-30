@@ -7,6 +7,7 @@ package body Books.Overlays is
    use type Books.Errors.Code;
 
    SMIL_NS : constant String := "http://www.w3.org/ns/SMIL";
+   EPUB_NS : constant String := "http://www.idpf.org/2007/ops";
    Top : constant := Natural'Last - 1;
 
    function Clock (Value : String; Ms : out Natural) return Boolean is
@@ -185,6 +186,49 @@ package body Books.Overlays is
             elsif Name = "par" then
                Finish;
                Current.Par := I;
+               Current.Item.Par := I;
+               --  What the par and every seq or par around it are.
+               declare
+                  N : Natural := I;
+               begin
+                  while N /= 0 loop
+                     if not Tree (N).Is_Text and then To_String (Tree (N).URI) = SMIL_NS
+                       and then To_String (Tree (N).Name) in "par" | "seq"
+                     then
+                        declare
+                           Kind : constant String := XML.Get (Tree (N), "type", EPUB_NS);
+                           function Has (Word : String) return Boolean is (XML.Token (Kind, Word));
+                        begin
+                           if Kind /= "" then
+                              if Has ("pagebreak") then
+                                 Current.Item.Kinds (Page_Numbers) := True;
+                              end if;
+                              if Has ("note") or else Has ("footnote") or else Has ("endnote") or else Has ("rearnote")
+                                or else Has ("annotation") or else Has ("noteref")
+                              then
+                                 Current.Item.Kinds (Notes) := True;
+                              end if;
+                              if Has ("sidebar") or else Has ("practice") or else Has ("marginalia")
+                                or else Has ("help")
+                              then
+                                 Current.Item.Kinds (Sidebars) := True;
+                              end if;
+                              if Has ("table") or else Has ("table-row") or else Has ("table-cell") or else Has ("list")
+                                or else Has ("list-item")
+                              then
+                                 Current.Item.Kinds (Tables_Lists) := True;
+                              end if;
+                              if Has ("table") or else Has ("table-row") or else Has ("table-cell") or else Has ("list")
+                                or else Has ("list-item") or else Has ("figure") or else Has ("aside")
+                              then
+                                 Current.Item.Escape_End := Natural'Max (Current.Item.Escape_End, Tree (N).Last);
+                              end if;
+                           end if;
+                        end;
+                     end if;
+                     N := Tree (N).Parent;
+                  end loop;
+               end;
             elsif Inside (I, Current.Par) and then Tree (E.Parent).Name = "par" then
                if Name = "text" then
                   declare

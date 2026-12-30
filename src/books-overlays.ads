@@ -9,6 +9,16 @@ with Books.Jobs;
 --  order they read the chapter aloud, each element highlighted while heard.
 package Books.Overlays is
 
+   --  The kinds of skippable structure (EPUB Media Overlays 3.3, §3.5.1) a
+   --  reader may choose not to hear, by the epub:type of a par or of the
+   --  seq or par around it: page numbers (pagebreak); notes (note,
+   --  footnote, endnote, rearnote, annotation and noteref); sidebars
+   --  (sidebar, practice, marginalia and help); and tables and lists
+   --  (table, table-row, table-cell, list and list-item).
+   type Skippable is (Page_Numbers, Notes, Sidebars, Tables_Lists);
+   type Kind_Set is array (Skippable) of Boolean;
+   No_Kinds : constant Kind_Set := [others => False];
+
    --  An element and the stretch of audio that reads it.
    type Clip is record
       --  The element's id in the chapter, "" for the chapter as a whole.
@@ -19,6 +29,14 @@ package Books.Overlays is
       --  to the file's end.
       First_Ms : Natural := 0;
       Last_Ms : Natural := Natural'Last;
+      --  The skippable structures it is part of.
+      Kinds : Kind_Set := No_Kinds;
+      --  Its par's place among the SMIL document's elements, and the last
+      --  place of the outermost escapable structure (§3.5.2: a seq or par
+      --  whose epub:type is table, table-row, table-cell, list, list-item,
+      --  figure or aside) it is in, 0 for none: escaping it goes on with
+      --  the first clip past that place.
+      Par, Escape_End : Natural := 0;
    end record;
    package Clips is new Ada.Containers.Vectors (Positive, Clip);
 
@@ -48,5 +66,9 @@ package Books.Overlays is
    --  overlap a listener would hear (within 50 ms): then the sound need not
    --  be moved to go from A to B.
    function Follows (A, B : Clip) return Boolean;
+
+   --  Whether a clip is part of a structure Skip leaves out.
+   function Skipped (Item : Clip; Skip : Kind_Set) return Boolean is
+     (for some K in Skippable => Skip (K) and then Item.Kinds (K));
 
 end Books.Overlays;

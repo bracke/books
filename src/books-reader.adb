@@ -1262,8 +1262,8 @@ package body Books.Reader is
          begin
             if Node /= 0 then
                if S.Doc.Info (Node).First <= From and then From < S.Doc.Info (Node).Limit then
-                  Narrate (S, I);
-                  return I;
+                  After := I;
+                  exit;
                elsif After = 0 and then S.Doc.Info (Node).First >= From then
                   After := I;
                end if;
@@ -1273,13 +1273,129 @@ package body Books.Reader is
       if After = 0 then
          After := S.Narration.Last_Index;
       end if;
+      if Overlays.Skipped (S.Narration (After), S.Skip) then
+         After := Next_Clip (S, After);
+         if After = 0 then
+            return 0;
+         end if;
+      end if;
       Narrate (S, After);
       return After;
    end Narrate_From;
 
+   function Next_Clip (S : Session; After : Natural) return Natural is
+   begin
+      for I in After + 1 .. S.Narration.Last_Index loop
+         if not Overlays.Skipped (S.Narration (I), S.Skip) then
+            return I;
+         end if;
+      end loop;
+      return 0;
+   end Next_Clip;
+
+   function Escape_Clip (S : Session) return Natural is
+   begin
+      if S.Narrated = 0 or else S.Narrated > S.Narration.Last_Index
+        or else S.Narration (S.Narrated).Escape_End = 0
+      then
+         return Natural'Last;
+      end if;
+      for I in S.Narrated + 1 .. S.Narration.Last_Index loop
+         if S.Narration (I).Par > S.Narration (S.Narrated).Escape_End
+           and then not Overlays.Skipped (S.Narration (I), S.Skip)
+         then
+            return I;
+         end if;
+      end loop;
+      return 0;
+   end Escape_Clip;
+
    function Moved_Away (S : Session) return Boolean is
      (S.Spoken_End > 0
       and then (not Types."=" (S.Spoken_In, S.Doc.Occurrence) or else Layout.Page_At (S.Flow, S.Spoken) /= S.Page));
+
+   function Narration_Paint (S : Session; Node : Natural) return Styles.Narration_Paint is
+      use type Styles.Paints.Cursor;
+      use type Styles.Paint_Sets.Cursor;
+      Doc : Documents.Chapter renames S.Doc;
+      Result : Styles.Narration_Paint;
+      --  Take what Map paints Node with, and the elements above it as far as
+      --  Top, each field from the nearest that sets it.
+      procedure Take (Map : Styles.Paints.Map; Top : Natural) is
+         N : Natural := Node;
+         Own_Ink : Boolean := False;
+         Found : Styles.Paints.Cursor;
+      begin
+         while N /= 0 loop
+            Found := Map.Find (N);
+            if Found /= Styles.Paints.No_Element then
+               declare
+                  P : constant Styles.Narration_Paint := Styles.Paints.Element (Found);
+               begin
+                  if Length (Result.Ink) = 0 and then not Own_Ink then
+                     Result.Ink := P.Ink;
+                  end if;
+                  if Length (Result.Paper) = 0 then
+                     Result.Paper := P.Paper;
+                  end if;
+                  if not Result.Decorated and then P.Decorated then
+                     Result.Decorated := True;
+                     Result.Underline := P.Underline;
+                     Result.Strike := P.Strike;
+                  end if;
+                  if not Result.Weighted and then P.Weighted then
+                     Result.Weighted := True;
+                     Result.Bold := P.Bold;
+                  end if;
+               end;
+            end if;
+            exit when N = Top;
+            declare
+               Parent : constant Natural := Doc.Tree (N).Parent;
+            begin
+               if Parent /= 0 and then not Doc.Tree (N).Is_Text
+                 and then Doc.Info (N).Style.Foreground /= Doc.Info (Parent).Style.Foreground
+               then
+                  Own_Ink := True;
+               end if;
+               N := Parent;
+            end;
+         end loop;
+      end Take;
+   begin
+      if S.Spoken_End = 0 or else S.Narrated = 0 or else S.Narrated > S.Narration.Last_Index
+        or else not Types."=" (S.Narration_In, Doc.Occurrence) or else not Types."=" (S.Spoken_In, Doc.Occurrence)
+        or else Node = 0 or else Node > Doc.Tree.Last_Index
+      then
+         return Result;
+      end if;
+      declare
+         Fragment : constant String := To_String (S.Narration (S.Narrated).Fragment);
+         Read : Natural := (if Fragment = "" then 0 else Documents.Anchor (Doc, Fragment));
+      begin
+         if Fragment = "" then
+            for I in 1 .. Doc.Tree.Last_Index loop
+               if not Doc.Tree (I).Is_Text and then Doc.Tree (I).Name = "body" then
+                  Read := I;
+                  exit;
+               end if;
+            end loop;
+         end if;
+         if Read /= 0 and then Node >= Read and then Node <= Doc.Tree (Read).Last then
+            declare
+               Found : constant Styles.Paint_Sets.Cursor := Doc.Active_Paints.Find (Read);
+            begin
+               if Found /= Styles.Paint_Sets.No_Element then
+                  Take (Doc.Active_Paints.Constant_Reference (Found), Read);
+               end if;
+            end;
+         end if;
+      end;
+      if not Doc.Playing_Paints.Is_Empty then
+         Take (Doc.Playing_Paints, 0);
+      end if;
+      return Result;
+   end Narration_Paint;
 
    procedure Stop_Speaking (S : in out Session) is
    begin

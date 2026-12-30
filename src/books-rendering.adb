@@ -760,6 +760,11 @@ package body Books.Rendering is
       Add ("NARRATION_SPEED", Text ("typeset.NARRATION_SPEED_ROW"), Image (P.Narration_Speed));
       Steps (0, 100, 10, P.Narration_Volume, " %");
       Add ("NARRATION_VOLUME", Text ("typeset.NARRATION_VOLUME_ROW"), Image (P.Narration_Volume));
+      Add ("SKIP_PAGES", Text ("typeset.SKIP_PAGES_ROW"), (if P.Skip_Pages then "true" else "false"), Toggle);
+      Add ("SKIP_NOTES", Text ("typeset.SKIP_NOTES_ROW"), (if P.Skip_Notes then "true" else "false"), Toggle);
+      Add ("SKIP_SIDEBARS", Text ("typeset.SKIP_SIDEBARS_ROW"), (if P.Skip_Sidebars then "true" else "false"),
+           Toggle);
+      Add ("SKIP_TABLES", Text ("typeset.SKIP_TABLES_ROW"), (if P.Skip_Tables then "true" else "false"), Toggle);
       Add ("LANGUAGE", Text ("settings.language"), "", Section);
       for L in Language loop
          Option (L'Image, Text ("locale." & L'Image));
@@ -2176,15 +2181,28 @@ package body Books.Rendering is
                         X : constant Float := Float (L) + Row.X + G.X;
                         Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                         Link : constant Natural := Doc.Info (G.Node).Link_Node;
-                        --  The book's narration reads it: its media:active-class colours.
-                        Narrated : constant Boolean :=
-                          Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit)
+                        --  The book's narration plays here: how its classes paint it.
+                        Narrating_Here : constant Boolean :=
+                          Markable and then S.Spoken_End > 0
                           and then Books.Types."=" (S.Narration_In, Doc.Occurrence) and then not S.Narration.Is_Empty;
+                        Narrated : constant Boolean :=
+                          Narrating_Here and then Reader.Speaking_Over (S.all, G.First, G.Limit);
+                        Book_Paint : constant Styles.Narration_Paint :=
+                          (if Narrating_Here then Reader.Narration_Paint (S.all, G.Node) else (others => <>));
+                        Painted : constant Boolean :=
+                          Length (Book_Paint.Ink) > 0 or else Length (Book_Paint.Paper) > 0
+                          or else Book_Paint.Decorated or else Book_Paint.Weighted;
                         Color : constant Render_Color :=
-                          (if Narrated and then Length (Doc.Active_Ink) > 0
-                           then Colors.Resolve (Doc.Active_Ink, V.Theme, Text_Color)
+                          (if Length (Book_Paint.Ink) > 0
+                           then Colors.Resolve (Book_Paint.Ink, V.Theme, Text_Color)
                            else Colors.Resolve
                              (Style.Foreground, V.Theme, (if Link > 0 then Accent_Blue_Color else Text_Color)));
+                        Underline : constant Boolean :=
+                          (if Book_Paint.Decorated then Book_Paint.Underline else Style.Underline);
+                        Strike : constant Boolean := (if Book_Paint.Decorated then Book_Paint.Strike else Style.Strike);
+                        Bolder : constant Boolean :=
+                          (Style.Weight >= 600 and then Drawn_Bolder)
+                          or else (Book_Paint.Weighted and then Book_Paint.Bold and then Style.Weight < 600);
                      begin
                         if G.Codepoint = Books.Math.Picture and then Doc.Pictures.Contains (G.Node) then
                            --  A picture in a formula (mglyph), its bottom at the piece's rise.
@@ -2248,12 +2266,12 @@ package body Books.Rendering is
                            then
                               Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
                                    Selection_Color);
-                           elsif Narrated and then (Length (Doc.Active_Ink) > 0 or else Length (Doc.Active_Paper) > 0)
-                           then
-                              --  The book's own look for it, where its class gives one.
-                              if Length (Doc.Active_Paper) > 0 then
+                           elsif Painted and then not (Narrated and then Doc.Active_Paints.Is_Empty) then
+                              --  The book's own look for it, where its classes give one;
+                              --  the element read keeps Books' mark unless its class has one.
+                              if Length (Book_Paint.Paper) > 0 then
                                  Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance),
-                                       Integer (Row.Height), Colors.Resolve (Doc.Active_Paper, V.Theme, Selection_Color,
+                                       Integer (Row.Height), Colors.Resolve (Book_Paint.Paper, V.Theme, Selection_Color,
                                                                               True));
                               end if;
                            elsif Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit) then
@@ -2265,8 +2283,8 @@ package body Books.Rendering is
                               Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
                                     Integer (Row.Height), Text_Color);
                            end if;
-                           if Style.Underline or else Style.Strike then
-                              Fill (Integer (X), Integer (Y + (if Style.Strike then -Style.Size * 0.3 else 2.0)),
+                           if Underline or else Strike then
+                              Fill (Integer (X), Integer (Y + (if Strike then -Style.Size * 0.3 else 2.0)),
                                    Integer (G.Advance), 1, Color);
                            end if;
                            --  A formula, for a screen reader: what it says, where it is.
@@ -2298,7 +2316,7 @@ package body Books.Rendering is
                            then
                               Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color,
                                      L, Slot);
-                              if Style.Weight >= 600 and then Drawn_Bolder then
+                              if Bolder then
                                  Paint (G.Codepoint, X + Style.Size / 28.0, Y,
                                         Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
                               end if;

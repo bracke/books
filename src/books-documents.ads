@@ -74,9 +74,12 @@ package Books.Documents is
       First_Lines : Styles.Table.Vector;
       Fonts : Embedded.Sheet;
       Blocked, Unsupported : Natural := 0;
-      --  The color and background-color the book's media:active-class
-      --  gives the element its narration reads (Books.CSS.Compute).
-      Active_Ink, Active_Paper : Unbounded_String;
+      --  How the book's media:active-class paints the element its narration
+      --  reads, and the elements that class reaches, by the element read;
+      --  how its media:playback-active-class paints the chapter while it
+      --  plays (Books.CSS.Compute).
+      Active_Paints : Styles.Paint_Sets.Map;
+      Playing_Paints : Styles.Paints.Map;
       --  Whether elements of a named flow were moved into a region
       --  (Node.Source_Parent).
       Moved : Boolean := False;

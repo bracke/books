@@ -113,6 +113,9 @@ package Books.Publications is
       --  The class media:active-class names, given to the element a book's
       --  narration is reading (EPUB Media Overlays 3.3 §3.4): empty for none.
       Active_Class : Text;
+      --  The class media:playback-active-class names, given to the root of
+      --  a chapter while its narration plays (§3.4): empty for none.
+      Playing_Class : Text;
       --  The DRM protecting some of its resources (manifest items Locked),
       --  never all of its linear spine: that book is refused.
       DRM : DRM_Scheme := No_DRM;

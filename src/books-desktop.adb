@@ -877,12 +877,19 @@ package body Books.Desktop is
 
       procedure Next_Aloud (S : Tab);
 
+      --  The skippable structures the reader's settings leave out.
+      function Skip_Set return Overlays.Kind_Set is
+        ([Overlays.Page_Numbers => V.Preferences.Skip_Pages, Overlays.Notes => V.Preferences.Skip_Notes,
+          Overlays.Sidebars => V.Preferences.Skip_Sidebars, Overlays.Tables_Lists => V.Preferences.Skip_Tables]);
+
       --  Read aloud from byte From of the chapter S shows: its narration,
       --  where it has one and there is a sound output to play it on, else in
       --  the system's voice; past the chapter's end, on to the next.
       procedure Read_From (S : Tab; From : Natural) is
          Status : Errors.Code := Missing;
+         Start : Natural := 0;
       begin
+         S.Skip := Skip_Set;
          if Reader.Narration_Path (S.all) /= "" and then Audiolib.Playback.Output_Available then
             if Natural (S.Narration_In) = Natural (S.Doc.Occurrence) and then not S.Narration.Is_Empty then
                Status := OK;
@@ -891,9 +898,21 @@ package body Books.Desktop is
             end if;
          end if;
          if Status = OK then
+            Start := Reader.Narrate_From (S.all, From);
+         end if;
+         if Status = OK and then Start = 0 then
+            --  Everything from here is left out: on to the next chapter.
+            Hostkit.Speech.Stop;
+            if Narrating then
+               Narrator.Stop;
+               Narrator_File := Null_Unbounded_String;
+            end if;
+            Narrating := True;
+            Next_Aloud (S);
+         elsif Status = OK then
             Hostkit.Speech.Stop;
             Narrating := True;
-            Play_Clip (S, Reader.Narrate_From (S.all, From));
+            Play_Clip (S, Start);
          else
             if Narrating then
                Narrator.Stop;
@@ -916,6 +935,7 @@ package body Books.Desktop is
          use type Audiolib.Playback.Player_State;
          I : constant Natural := S.Narrated;
       begin
+         S.Skip := Skip_Set;
          if Waiting_Clip > 0 then
             --  Its audio file read (or not): play it, or ask again where
             --  another operation came first.
@@ -943,11 +963,15 @@ package body Books.Desktop is
             if not Ended and then (Clip.Last_Ms = Natural'Last or else Heard_Ms < Long_Long_Integer (Clip.Last_Ms))
             then
                return;
-            elsif I < S.Narration.Last_Index then
-               Reader.Narrate (S.all, I + 1);
-               if Ended or else not Overlays.Follows (Clip, S.Narration (I + 1)) then
-                  Play_Clip (S, I + 1);
-               end if;
+            elsif Reader.Next_Clip (S.all, I) /= 0 then
+               declare
+                  Next : constant Positive := Reader.Next_Clip (S.all, I);
+               begin
+                  Reader.Narrate (S.all, Next);
+                  if Ended or else Next /= I + 1 or else not Overlays.Follows (Clip, S.Narration (Next)) then
+                     Play_Clip (S, Next);
+                  end if;
+               end;
             else
                Narrator.Stop;
                Narrator_File := Null_Unbounded_String;
@@ -1647,7 +1671,7 @@ package body Books.Desktop is
                Settings.Reduce => K.Minus, Settings.Reset_Size => K.Key_0, Settings.Styles => K.P,
                Settings.Defaults => K.S, Settings.Layout => K.F6, Settings.Colors => K.F7, Settings.Typeset => K.Y,
                Settings.View_Picture => K.Z, Settings.Look_Up => K.K, Settings.Read_Aloud => K.R,
-               Settings.Focus => K.F10,
+               Settings.Skip_Part => K.E, Settings.Focus => K.F10,
                Settings.Fullscreen => K.F11, Settings.Locale => K.L, Settings.Reset_Book => K.Delete,
                Settings.Quit => K.Q];
          begin
@@ -1964,6 +1988,14 @@ package body Books.Desktop is
                P.Narration_Speed := Number;
             elsif Key = "NARRATION_VOLUME" then
                P.Narration_Volume := Number;
+            elsif Key = "SKIP_PAGES" then
+               P.Skip_Pages := Value = "true";
+            elsif Key = "SKIP_NOTES" then
+               P.Skip_Notes := Value = "true";
+            elsif Key = "SKIP_SIDEBARS" then
+               P.Skip_Sidebars := Value = "true";
+            elsif Key = "SKIP_TABLES" then
+               P.Skip_Tables := Value = "true";
             elsif Key = "LOCALE" then
                Change_Language (Language'Value (Value));
             elsif Key'Length = 6 and then Key (Key'First .. Key'First + 4) = "BIND_" then
@@ -2808,6 +2840,24 @@ package body Books.Desktop is
                Aloud_Tab := S;
                Aloud_Wanted := 0;
                Read_From (S, Reader.Reading_Start (S.all));
+            end if;
+         elsif Key = K.E and then not E.Primary and then not E.Alt then
+            --  Out of the table, list or figure the narration reads, on with
+            --  what follows it.
+            if Narrating and then Aloud_Tab = S then
+               S.Skip := Skip_Set;
+               declare
+                  Past : constant Natural := Reader.Escape_Clip (S.all);
+               begin
+                  if Past = 0 then
+                     Narrator.Stop;
+                     Narrator_File := Null_Unbounded_String;
+                     Next_Aloud (S);
+                  elsif Past /= Natural'Last then
+                     Reader.Narrate (S.all, Past);
+                     Play_Clip (S, Past);
+                  end if;
+               end;
             end if;
          elsif Key = K.Z and then not E.Primary then
             --  The first picture on the page, in the viewer.
@@ -4016,6 +4066,18 @@ package body Books.Desktop is
                   delay 0.01;
                   Drain;
                end loop;
+               --  E, in nothing to escape, goes on as it was.
+               if Aloud then
+                  declare
+                     Before : constant Natural := Active.Narrated;
+                  begin
+                     Press (K.E);
+                     Drain;
+                     if not Narrating or else Active.Narrated < Before then
+                        return Failed (GNAT.Source_Info.Line);
+                     end if;
+                  end;
+               end if;
                if Aloud and then (Active.Narrated < 3 or else Active.Spoken_End = 0) then
                   return Failed (GNAT.Source_Info.Line);
                elsif not Aloud and then Active.Notice /= No_Sound then

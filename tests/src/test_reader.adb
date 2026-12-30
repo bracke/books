@@ -364,6 +364,8 @@ begin
          for F of Fields loop
             if F.Kind = Section then
                Sections := Sections + 1;
+            elsif F.Kind = Toggle then
+               Assert (To_String (F.Value) in "true" | "false", "a toggle on or off: " & To_String (F.Key));
             else
                Assert (F.Option_Values.Contains (F.Value), "a value among its options: " & To_String (F.Key));
                Assert (Ada.Containers."=" (F.Option_Values.Length, F.Option_Labels.Length),

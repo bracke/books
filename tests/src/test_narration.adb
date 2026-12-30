@@ -3,7 +3,9 @@ with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
+with Books.Documents;
 with Books.Layout;
+with Books.Styles;
 with Books.Overlays; use Books.Overlays;
 with Books.Reader; use Books.Reader;
 with Books.Rendering;
@@ -55,7 +57,7 @@ procedure Test_Narration is
    end Ms_Of;
    NS : constant String := "<smil xmlns='http://www.w3.org/ns/SMIL' xmlns:epub='http://www.idpf.org/2007/ops' "
      & "version='3.0'><body epub:textref='../one.xhtml'>";
-   Clips_Read : Clips.Vector;
+   Clips_Read, Typed : Clips.Vector;
    Status : Code;
 begin
    --  Clock values.
@@ -112,13 +114,42 @@ begin
               and then not Follows (Clips_Read (4), Clips_Read (1)), "which clip plays on from which");
    end if;
    declare
-      A : constant Clip := (To_Unbounded_String ("x"), To_Unbounded_String ("a.mp3"), 0, 1_000);
+      A : constant Clip := (To_Unbounded_String ("x"), To_Unbounded_String ("a.mp3"), 0, 1_000, others => <>);
    begin
-      Assert (Follows (A, (A.Fragment, A.Audio, 1_050, 2_000))
-              and then not Follows (A, (A.Fragment, A.Audio, 1_051, 2_000))
-              and then Follows (A, (A.Fragment, A.Audio, 950, 2_000))
-              and then not Follows (A, (A.Fragment, A.Audio, 949, 2_000)), "within 50 ms, either way");
+      Assert (Follows (A, (A.Fragment, A.Audio, 1_050, 2_000, others => <>))
+              and then not Follows (A, (A.Fragment, A.Audio, 1_051, 2_000, others => <>))
+              and then Follows (A, (A.Fragment, A.Audio, 950, 2_000, others => <>))
+              and then not Follows (A, (A.Fragment, A.Audio, 949, 2_000, others => <>)), "within 50 ms, either way");
    end;
+   --  Skippable and escapable structures, by the epub:type of the par and
+   --  of every seq or par around it.
+   Parse (NS & "<seq epub:type='table'><par epub:type='table-row'><text src='../one.xhtml#p1'/>"
+          & "<audio src='../audio/one.wav'/></par><par><text src='../one.xhtml#p2'/><audio src='../audio/one.wav'/>"
+          & "</par></seq><par epub:type='pagebreak'><text src='../one.xhtml#p3'/><audio src='../audio/one.wav'/>"
+          & "</par><par epub:type='footnote'><text src='../one.xhtml#p4'/><audio src='../audio/one.wav'/></par>"
+          & "<seq epub:type='aside'><seq epub:type='sidebar'><par><text src='../one.xhtml#p5'/>"
+          & "<audio src='../audio/one.wav'/></par></seq></seq>"
+          & "<par epub:type='bodymatter'><text src='../one.xhtml#p6'/><audio src='../audio/one.wav'/></par>"
+          & "</body></smil>", "smil/one.smil", "one.xhtml", Stop, Clips_Read, Status);
+   Assert (Status = OK and then Natural (Clips_Read.Length) = 6, "six typed clips:" & Clips_Read.Length'Image);
+   if Natural (Clips_Read.Length) = 6 then
+      Assert (Clips_Read (1).Kinds = Kind_Set'[Tables_Lists => True, others => False]
+              and then Clips_Read (2).Kinds = Kind_Set'[Tables_Lists => True, others => False]
+              and then Clips_Read (3).Kinds = Kind_Set'[Page_Numbers => True, others => False]
+              and then Clips_Read (4).Kinds = Kind_Set'[Notes => True, others => False]
+              and then Clips_Read (5).Kinds = Kind_Set'[Sidebars => True, others => False]
+              and then Clips_Read (6).Kinds = No_Kinds, "what each is part of");
+      Assert (Clips_Read (1).Escape_End /= 0 and then Clips_Read (1).Escape_End = Clips_Read (2).Escape_End
+              and then Clips_Read (2).Escape_End < Clips_Read (3).Par
+              and then Clips_Read (3).Escape_End = 0 and then Clips_Read (4).Escape_End = 0
+              and then Clips_Read (5).Escape_End > Clips_Read (5).Par
+              and then Clips_Read (5).Escape_End < Clips_Read (6).Par and then Clips_Read (6).Escape_End = 0,
+              "the escapable table and aside");
+      Assert (Skipped (Clips_Read (3), [Page_Numbers => True, others => False])
+              and then not Skipped (Clips_Read (3), [Notes => True, others => False])
+              and then not Skipped (Clips_Read (6), [others => True]), "skipped by kind");
+   end if;
+   Typed := Clips_Read;
    Parse ("<smil>", "one.smil", "one.xhtml", Stop, Clips_Read, Status);
    Assert (Status /= OK and then Clips_Read.Is_Empty, "a broken document");
    Parse ("<smil xmlns='http://www.w3.org/ns/SMIL'><body/></smil>", "one.smil", "one.xhtml", Stop, Clips_Read, Status);
@@ -145,7 +176,8 @@ begin
         & "<dc:identifier id='id'>urn:example:narrated</dc:identifier><dc:language>en</dc:language>"
         & "<meta property='dcterms:modified'>2026-01-01T00:00:00Z</meta>"
         & "<meta property='media:duration'>0:01:00</meta>"
-        & "<meta property='media:active-class'> -epub-media-overlay-active  extra</meta></metadata><manifest>"
+        & "<meta property='media:active-class'> -epub-media-overlay-active  extra</meta>"
+        & "<meta property='media:playback-active-class'>-epub-media-overlay-playing</meta></metadata><manifest>"
         & "<item id='n' href='nav.xhtml' media-type='application/xhtml+xml' properties='nav'/>"
         & "<item id='c' href='one.xhtml' media-type='application/xhtml+xml' media-overlay='s'/>"
         & "<item id='t' href='two.xhtml' media-type='application/xhtml+xml' media-overlay='w'/>"
@@ -159,7 +191,8 @@ begin
          & ".-epub-media-overlay-active { background-color: #ffff00; color: #000080 }"
          & " p.-epub-media-overlay-active { color: #800000 }"
          & " .other .-epub-media-overlay-active { color: #008000 } .-epub-media-overlay-active:first-child"
-         & " { background-color: #00ff00 }</style></head><body>");
+         & " { background-color: #00ff00 } .-epub-media-overlay-active b { font-weight: bold;"
+         & " text-decoration: underline } .-epub-media-overlay-playing p { color: #808080 }</style></head><body>");
       Smil : Unbounded_String := To_Unbounded_String (NS);
       Plain : constant String := "<html xmlns='http://www.w3.org/1999/xhtml'><body><p>Plain.</p></body></html>";
       Font : Textrender.Renderer;
@@ -167,8 +200,8 @@ begin
       First : Natural;
    begin
       for I in 1 .. 40 loop
-         Append (Chapter, "<p id='p" & Trim (I) & "'>Paragraph" & I'Image
-                 & " is read aloud by the narrator of this book.</p>");
+         Append (Chapter, "<p id='p" & Trim (I) & "'>" & (if I = 3 then "<b>" else "") & "Paragraph" & I'Image
+                 & (if I = 3 then "</b>" else "") & " is read aloud by the narrator of this book.</p>");
          Append (Smil, "<par><text src='../one.xhtml#p" & Trim (I) & "'/><audio src='../audio/one.wav' clipBegin='"
                  & Trim (50 * (I - 1)) & "ms' clipEnd='" & Trim (50 * I) & "ms'/></par>");
       end loop;
@@ -188,14 +221,15 @@ begin
       Assert (Narration_Path (S) = "smil/one.smil", "its chapter's narration: " & Narration_Path (S));
       Assert (S.Pub.Manifest (To_Unbounded_String ("c")).Overlay = "s", "the manifest's media-overlay");
       Assert (Narrate_From (S, 0) = 0, "nothing narrated before it is loaded");
-      --  The book's active class: its own colours for the element narrated,
-      --  from the rules of that class alone, the more specific one winning.
+      --  The book's narration classes, through the cascade: what each would
+      --  change, for each element that could be read.
       Assert (S.Pub.Active_Class = "-epub-media-overlay-active", "the active class: " & To_String (S.Pub.Active_Class));
-      Assert (S.Doc.Active_Ink = "#800000" and then S.Doc.Active_Paper = "#ffff00",
-              "its colours: " & To_String (S.Doc.Active_Ink) & " " & To_String (S.Doc.Active_Paper));
+      Assert (S.Pub.Playing_Class = "-epub-media-overlay-playing",
+              "the playback class: " & To_String (S.Pub.Playing_Class));
+      Assert (S.Doc.Active_Paints.Contains (Books.Documents.Anchor (S.Doc, "p1"))
+              and then not S.Doc.Playing_Paints.Is_Empty, "the elements they would paint");
       --  Its audio, read in the background as the window reads it.
       declare
-         use type Sound_Access;
          Worker : Session;
       begin
          Assert (Ask_Sound (S, "audio/one.wav") and then S.Pending = Load_Sound, "the audio asked for");
@@ -236,6 +270,33 @@ begin
               and then Speaking_Over (S, S.Spoken, S.Spoken + 1) and then not Moved_Away (S),
               "from the start: " & Slice (S.Doc.Visible, S.Spoken + 1, S.Spoken_End));
       First := S.Spoken_End;
+      declare
+         function Paint (Id : String; Down : Natural := 0) return Books.Styles.Narration_Paint is
+           (Narration_Paint (S, Books.Documents.Anchor (S.Doc, Id) + Down));
+         function Show (P : Books.Styles.Narration_Paint) return String is
+           (To_String (P.Ink) & "/" & To_String (P.Paper) & P.Bold'Image & P.Underline'Image);
+      begin
+         --  The first paragraph read: the more specific rule's colour, and
+         --  :first-child's background; its text takes them too.
+         Assert (Paint ("p1").Ink = "#800000" and then Paint ("p1").Paper = "#00ff00"
+                 and then Paint ("p1", 1).Ink = "#800000", "the element read: " & Show (Paint ("p1")));
+         --  Another, while it plays: the playback class's colour.
+         Assert (Paint ("p5").Ink = "#808080" and then Length (Paint ("p5").Paper) = 0,
+                 "the rest, while it plays: " & Show (Paint ("p5")));
+         Narrate (S, 2);
+         Assert (Paint ("p2").Ink = "#800000" and then Paint ("p2").Paper = "#ffff00",
+                 "the second: " & Show (Paint ("p2")));
+         --  A descendant reached by its own rule: bold and underlined, in
+         --  the colours of the element around it.
+         Narrate (S, 3);
+         Assert (Paint ("p3", 1).Weighted and then Paint ("p3", 1).Bold and then Paint ("p3", 1).Decorated
+                 and then Paint ("p3", 1).Underline and then Paint ("p3", 1).Ink = "#800000"
+                 and then Paint ("p3", 1).Paper = "#ffff00", "its bold text: " & Show (Paint ("p3", 1)));
+         Assert (not Paint ("p3").Weighted, "the element itself not bold");
+         Stop_Speaking (S);
+         Assert (Length (Paint ("p3").Ink) = 0 and then Length (Paint ("p5").Ink) = 0, "nothing once it stops");
+      end;
+      Narrate (S, 1);
       --  From inside the tenth paragraph: that one.
       Narrate (S, 10);
       declare
@@ -255,10 +316,30 @@ begin
       S.Page := 1;
       Assert (Moved_Away (S), "a page turned to by hand");
       --  A clip for the chapter as a whole highlights all of it.
-      S.Narration.Append (Clip'(Null_Unbounded_String, To_Unbounded_String ("audio/one.wav"), 0, Natural'Last));
+      S.Narration.Append (Clip'(Null_Unbounded_String, To_Unbounded_String ("audio/one.wav"), 0, Natural'Last,
+                                others => <>));
       Narrate (S, S.Narration.Last_Index);
       Assert (S.Spoken = 0 and then S.Spoken_End = Length (S.Doc.Visible), "the whole chapter");
       S.Narration.Delete_Last;
+      --  Skipping what the reader leaves out, and escaping a table or aside.
+      S.Narration := Typed;
+      S.Skip := [Page_Numbers | Notes => True, others => False];
+      Assert (Narrate_From (S, 0) = 1 and then Next_Clip (S, 2) = 5 and then Next_Clip (S, 6) = 0,
+              "page numbers and notes skipped");
+      Assert (Escape_Clip (S) = 5, "out of the table, past what is skipped:" & Escape_Clip (S)'Image);
+      Narrate (S, 5);
+      Assert (Escape_Clip (S) = 6, "out of the aside");
+      Narrate (S, 6);
+      Assert (Escape_Clip (S) = Natural'Last, "nothing to escape");
+      S.Skip := [Tables_Lists | Sidebars => True, others => False];
+      Assert (Narrate_From (S, 0) = 3, "tables and sidebars skipped");
+      Narrate (S, 2);
+      Assert (Escape_Clip (S) = 3, "escaped to what is not skipped");
+      S.Skip := [others => True];
+      S.Narration.Delete_Last;
+      Narrate (S, 1);
+      Assert (Narrate_From (S, 0) = 0 and then Escape_Clip (S) = 0, "everything left out");
+      S.Skip := No_Kinds;
       --  A chapter whose media-overlay is no SMIL document has no narration;
       --  nor has one without media-overlay.
       Execute (S, Font, Next_Chapter);

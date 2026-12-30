@@ -22,6 +22,46 @@ package body Books.Settings is
       Value.Recent.Prepend (Name);
    end Remember;
 
+   --  The narration's skip settings, by their keys in the file.
+   function Get_Pages (C : Config) return Boolean is (C.Skip_Pages);
+   function Get_Notes (C : Config) return Boolean is (C.Skip_Notes);
+   function Get_Sidebars (C : Config) return Boolean is (C.Skip_Sidebars);
+   function Get_Tables (C : Config) return Boolean is (C.Skip_Tables);
+   procedure Set_Pages (C : in out Config; Value : Boolean);
+   procedure Set_Notes (C : in out Config; Value : Boolean);
+   procedure Set_Sidebars (C : in out Config; Value : Boolean);
+   procedure Set_Tables (C : in out Config; Value : Boolean);
+   procedure Set_Pages (C : in out Config; Value : Boolean) is
+   begin
+      C.Skip_Pages := Value;
+   end Set_Pages;
+   procedure Set_Notes (C : in out Config; Value : Boolean) is
+   begin
+      C.Skip_Notes := Value;
+   end Set_Notes;
+   procedure Set_Sidebars (C : in out Config; Value : Boolean) is
+   begin
+      C.Skip_Sidebars := Value;
+   end Set_Sidebars;
+   procedure Set_Tables (C : in out Config; Value : Boolean) is
+   begin
+      C.Skip_Tables := Value;
+   end Set_Tables;
+   type Skip_Key is record
+      Key : not null access constant String;
+      Get : not null access function (C : Config) return Boolean;
+      Set : not null access procedure (C : in out Config; Value : Boolean);
+   end record;
+   Pages_Key : aliased constant String := "skip_page_numbers";
+   Notes_Key : aliased constant String := "skip_notes";
+   Sidebars_Key : aliased constant String := "skip_sidebars";
+   Tables_Key : aliased constant String := "skip_tables_lists";
+   Skip_Keys : constant array (1 .. 4) of Skip_Key :=
+     [(Pages_Key'Access, Get_Pages'Access, Set_Pages'Access),
+      (Notes_Key'Access, Get_Notes'Access, Set_Notes'Access),
+      (Sidebars_Key'Access, Get_Sidebars'Access, Set_Sidebars'Access),
+      (Tables_Key'Access, Get_Tables'Access, Set_Tables'Access)];
+
    Unknown_Schema : exception;
    function Decode (Data : String; Value : out Config) return Boolean is
       D : Document;
@@ -104,6 +144,11 @@ package body Books.Settings is
          Value.Narration_Volume := Natural
            (Long_Long_Integer'Max (0, Long_Long_Integer'Min (100, D.As_Integer (D.Find ("narration_volume")))));
       end if;
+      for Item of Skip_Keys loop
+         if D.Find (Item.Key.all) /= No_Node then
+            Item.Set (Value, D.As_Boolean (D.Find (Item.Key.all)));
+         end if;
+      end loop;
       if D.Find ("hyphenation") /= No_Node then
          Value.Hyphenate := Books.Styles.Hyphenation_Choice'Value (D.As_String (D.Find ("hyphenation")));
       end if;
@@ -221,6 +266,11 @@ package body Books.Settings is
       if Mine.Narration_Volume /= Base.Narration_Volume then
          Result.Narration_Volume := Mine.Narration_Volume;
       end if;
+      for Item of Skip_Keys loop
+         if Item.Get (Mine) /= Item.Get (Base) then
+            Item.Set (Result, Item.Get (Mine));
+         end if;
+      end loop;
       if Mine.Reading_Speed /= Base.Reading_Speed then
          Result.Reading_Speed := Mine.Reading_Speed;
       end if;
@@ -310,6 +360,9 @@ package body Books.Settings is
       D.Set (Root, "voice_speed", D.New_Integer (Long_Long_Integer (Value.Voice_Speed)));
       D.Set (Root, "narration_volume", D.New_Integer (Long_Long_Integer (Value.Narration_Volume)));
       D.Set (Root, "reading_speed", D.New_Integer (Long_Long_Integer (Value.Reading_Speed)));
+      for Item of Skip_Keys loop
+         D.Set (Root, Item.Key.all, D.New_Boolean (Item.Get (Value)));
+      end loop;
       D.Set (Root, "locale", D.New_String (Value.Locale'Image));
       for Item of Value.Bindings loop
          D.Append (Keys, D.New_String (Item'Image));

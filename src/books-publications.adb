@@ -417,7 +417,8 @@ package body Books.Publications is
             then
                Parse_Viewport (To_String (E.Content), P.Viewport_Width, P.Viewport_Height);
             elsif E.Parent = Metadata and then E.URI = OPF and then E.Name = "meta"
-              and then XML.Get (E, "refines") = "" and then XML.Get (E, "property") = "media:active-class"
+              and then XML.Get (E, "refines") = ""
+              and then XML.Get (E, "property") in "media:active-class" | "media:playback-active-class"
             then
                --  One class name; the first word of anything longer.
                declare
@@ -432,7 +433,11 @@ package body Books.Publications is
                   while Last < Value'Last and then Value (Last + 1) not in ' ' | ASCII.HT | ASCII.LF | ASCII.CR loop
                      Last := Last + 1;
                   end loop;
-                  P.Active_Class := To_Unbounded_String (Value (First .. Last));
+                  if XML.Get (E, "property") = "media:active-class" then
+                     P.Active_Class := To_Unbounded_String (Value (First .. Last));
+                  else
+                     P.Playing_Class := To_Unbounded_String (Value (First .. Last));
+                  end if;
                end;
             elsif E.Parent = Manifest and then E.URI = OPF and then E.Name = "item" then
                Add_Item (E);

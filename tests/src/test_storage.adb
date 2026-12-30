@@ -98,7 +98,13 @@ begin
       Assert (C.Voice_Speed = 100, "the system's voice at its own speed");
       C.Voice_Speed := 180;
       C.Narration_Volume := 40;
+      Assert (not C.Skip_Pages and then not C.Skip_Notes and then not C.Skip_Sidebars and then not C.Skip_Tables,
+              "a narration skips nothing at first");
+      C.Skip_Notes := True;
+      C.Skip_Tables := True;
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
+      Assert (D.Skip_Notes and then D.Skip_Tables and then not D.Skip_Pages and then not D.Skip_Sidebars,
+              "what a narration skips is kept");
       Assert (D.Reading_Speed = 333, "the reading speed learned is kept");
       Assert (D.Narration_Speed = 150 and then D.Narration_Volume = 40, "the narration's speed and volume are kept");
       Assert (D.Voice_Speed = 180, "the voice's speed is kept");
@@ -478,6 +484,8 @@ begin
          Mine.Narration_Speed := 120;
          Mine.Voice_Speed := 130;
          Mine.Narration_Volume := 40;
+         Mine.Skip_Sidebars := True;
+         Theirs.Skip_Pages := True;
          Mine.Reading_Speed := 400;
          Mine.Mode := 2;
          Mine.Margin := 60;
@@ -494,6 +502,7 @@ begin
                  and then Books.Styles."=" (Result.Hyphenate, Books.Styles.Hyphenation_On)
                  and then Result.Turns = Slide_Turn and then Result.Narration_Speed = 120
                  and then Result.Voice_Speed = 130 and then Result.Narration_Volume = 40
+                 and then Result.Skip_Sidebars and then Result.Skip_Pages
                  and then Result.Reading_Speed = 400 and then Result.Mode = 2 and then Result.Margin = 60
                  and then Result.Column = 700 and then Result.Base_Size = 24 and then not Result.Publisher
                  and then Result.Locale = Books.Localization.French and then Result.Bindings (1) = Find,

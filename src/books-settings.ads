@@ -12,7 +12,8 @@ package Books.Settings is
                    Copy_Text, Copy_Formatted, Select_All, Find, Previous_Hit, Next_Hit, Bookmark, Highlight, Add_Note,
                    Annotations,
                    Contents, Information, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge, Reduce,
-                   Reset_Size, Styles, Defaults, Layout, Colors, Typeset, View_Picture, Look_Up, Read_Aloud, Focus,
+                   Reset_Size, Styles, Defaults, Layout, Colors, Typeset, View_Picture, Look_Up, Read_Aloud, Skip_Part,
+                   Focus,
                    Fullscreen,
                    Locale,
                    Reset_Book, Quit);
@@ -55,6 +56,9 @@ package Books.Settings is
       --  Read-aloud by the system's voice: its speed, 50 to 200 % of the voice's own.
       Voice_Speed : Positive range 50 .. 200 := 100;
       Narration_Volume : Natural range 0 .. 100 := 100;
+      --  The skippable structures of a narration not heard: page numbers,
+      --  notes, sidebars, and tables and lists (Books.Overlays.Skippable).
+      Skip_Pages, Skip_Notes, Skip_Sidebars, Skip_Tables : Boolean := False;
       --  Words per minute, learned from page turns, for the time left.
       Reading_Speed : Books.Pace.Speed := Books.Pace.Default_Speed;
       Mode : Natural range 0 .. 2 := 0;
