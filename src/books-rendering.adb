@@ -29,6 +29,7 @@ with Books.Rendering.Icons;
 with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Ada.Wide_Wide_Characters.Handling;
 with Guikit.Layout;
+with Books.Regexp_Forms;
 package body Books.Rendering is
    use type Settings.Action;
 
@@ -377,7 +378,9 @@ package body Books.Rendering is
       return 0;
    end Note_At_Row;
 
-   Chips : constant := 4;
+   --  Case, accents, whole words, the pattern switch, and the regexp
+   --  helper's button, as Files' search bar has it.
+   Chips : constant := 5;
 
    procedure Search_Field (V : View; X, W : out Natural) is
       Tools_End : constant Natural := Tool_X (V, Fullscreen) + Tool_Width (V) + Px (V, 12);
@@ -428,7 +431,8 @@ package body Books.Rendering is
    end Search_Chip_At;
 
    function Chip_Tip (Chip : Positive) return String is
-     (Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left)) & " (F"
+     ((if Chip = Chips then Text ("regexp.open")
+       else Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left))) & " (F"
       & Ada.Strings.Fixed.Trim (Natural'Image (Chip + 3), Ada.Strings.Left) & ")");
 
    function Chip_On (Settings : Search.Options; Chip : Positive) return Boolean is
@@ -436,7 +440,8 @@ package body Books.Rendering is
          when 1 => Settings.Match_Case,
          when 2 => Settings.Match_Accents,
          when 3 => Settings.Whole_Word,
-         when others => Settings.Regular);
+         when 4 => Settings.Regular,
+         when others => False);
 
    function Search_Field_Wide (V : View) return Boolean is
       FX, FW : Natural;
@@ -890,6 +895,71 @@ package body Books.Rendering is
       Settings_Region (V, PX, PY, PW, PH);
       return Closes (V, PX, PY, PW, PH, X, Y);
    end Settings_Close_At;
+
+   procedure Open_Regexp (V : in out View; S : access constant Reader.Session) is
+      Fresh : Guikit.Row_Form.Form;
+      Draft : constant Guikit.Regexp_Builder.Draft :=
+        Regexp_Forms.Draft_For (To_String (V.Buffer), S /= null and then S.Search_Settings.Regular);
+
+      --  The chapter's lines, as Files tries an open text's.
+      procedure Add_Lines (Chapter : String) is
+         First : Positive := Chapter'First;
+         procedure Add (Line : String) is
+         begin
+            if Line'Length > 0
+              and then Natural (V.Regexp_Samples.Texts.Length) < Guikit.Regexp_Builder.Most_Samples
+            then
+               V.Regexp_Samples.Texts.Append (To_Unbounded_String (Line));
+            end if;
+         end Add;
+      begin
+         for I in Chapter'Range loop
+            exit when Natural (V.Regexp_Samples.Texts.Length) >= Guikit.Regexp_Builder.Most_Samples;
+            if Chapter (I) = ASCII.LF then
+               Add (Chapter (First .. I - 1));
+               First := I + 1;
+            end if;
+         end loop;
+         if First <= Chapter'Last then
+            Add (Chapter (First .. Chapter'Last));
+         end if;
+      end Add_Lines;
+   begin
+      V.Regexp_Draft := Draft;
+      V.Regexp_Samples := (Are_Lines => True, others => <>);
+      if S /= null and then not S.Loading then
+         Add_Lines (Documents.Searchable (S.Doc));
+      end if;
+      V.Regexp_Form := Fresh;
+      List_Regexp (V);
+      Guikit.Row_Form.Focus_On (V.Regexp_Form, Regexp_Forms.First_Field (Draft));
+   end Open_Regexp;
+
+   procedure List_Regexp (V : in out View) is
+   begin
+      Guikit.Row_Form.Set_Rows (V.Regexp_Form, Regexp_Forms.Rows_Of (V.Regexp_Draft, V.Regexp_Samples));
+   end List_Regexp;
+
+   --  Files' place for it: centred, as wide as a thousand pixels at most,
+   --  as tall as six blocks and the rows about the expression.
+   procedure Regexp_Region (V : View; X, Y, W, H : out Natural) is
+      Edge : constant Natural := Px (V, 8);
+      Top : constant Natural := Toolbar_Top (V) + Px (V, 58);
+      Room : constant Natural := (if V.Width > 2 * Edge then V.Width - 2 * Edge else V.Width);
+      Tall : constant Natural := (if V.Height > Top + 2 * Edge then V.Height - Top - 2 * Edge else 1);
+   begin
+      W := Natural'Min (Room, Px (V, 1_000));
+      H := Natural'Min (Tall, Guikit.Row_Form.Height_For (17, 2, Palette_Line (V)));
+      X := (V.Width - W) / 2;
+      Y := Top + (Natural'Max (Tall, H) - H) / 2 + Edge;
+   end Regexp_Region;
+
+   function Regexp_Close_At (V : View; X, Y : Integer) return Boolean is
+      PX, PY, PW, PH : Natural;
+   begin
+      Regexp_Region (V, PX, PY, PW, PH);
+      return Closes (V, PX, PY, PW, PH, X, Y);
+   end Regexp_Close_At;
 
    --  The print panel's fields: the printer, what is printed, the copies,
    --  the sides, the paper and the orientation, then Print and Cancel.
@@ -3240,7 +3310,9 @@ package body Books.Rendering is
                      when 1 => "Aa",
                      when 2 => Character'Val (16#C3#) & Character'Val (16#A9#),
                      when 3 => "W",
-                     when others => ".*");
+                     when 4 => ".*",
+                     --  Files' helper button: an ellipsis.
+                     when others => Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#A6#));
                Wide : constant Integer := Integer (Measure (Caption, 13.0));
             begin
                Box (Chip_X, Top_Y + P (4), Chip_W, Tall - P (8),
@@ -3249,7 +3321,9 @@ package body Books.Rendering is
                      elsif Over then Hover_Color else Pane_Color));
                Label (Caption, Chip_X + (Chip_W - Wide) / 2, Top_Y + Tall / 2 + P (5), Chip_X + Chip_W,
                       (if not Ready then Disabled_Text_Color elsif On then Text_Color else Muted_Text_Color), 13.0);
-               Describe (Role_Button, Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image, Ada.Strings.Left)),
+               Describe (Role_Button, (if Chip = Chips then Text ("regexp.title")
+                                       else Text ("search.chip." & Ada.Strings.Fixed.Trim (Chip'Image,
+                                                                                         Ada.Strings.Left))),
                          Chip_X, Top_Y + P (4), Chip_W, Tall - P (8), Selected => On, Enabled => Ready,
                          Description => Chip_Tip (Chip));
             end;
@@ -3399,7 +3473,7 @@ package body Books.Rendering is
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
                          when Commands => "commands", when Settings_Form => "settings.tabs",
-                         when Print_Setup => "print.keys",
+                         when Print_Setup => "print.keys", when Regexp_Helper => "regexp.title",
                          when Filter_Notes => "notes_filter",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
@@ -3415,9 +3489,10 @@ package body Books.Rendering is
                  else "")
               & "  " & To_String (V.Buffer);
          begin
-            Describe ((if V.Input in Viewing | Settings_Form | Print_Setup then Role_Static_Text else Role_Text_Input),
+            Describe ((if V.Input in Viewing | Settings_Form | Print_Setup | Regexp_Helper then Role_Static_Text
+                       else Role_Text_Input),
                       Prompt, P (12), Toolbar_Top (V), V.Width, P (58),
-                      V.Input not in Viewing | Settings_Form | Print_Setup);
+                      V.Input not in Viewing | Settings_Form | Print_Setup | Regexp_Helper);
             if V.Input = Confirm_Web then
                Label (Text ("web"), P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input = Viewing then
@@ -3425,7 +3500,7 @@ package body Books.Rendering is
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
                       P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
-              | Commands | Settings_Form | Print_Setup
+              | Commands | Settings_Form | Print_Setup | Regexp_Helper
             then
                Label (Prompt, P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             else
@@ -3480,7 +3555,7 @@ package body Books.Rendering is
                Y := Y + P (28);
             end loop;
          end;
-      elsif V.Input in Commands | Settings_Form | Print_Setup then
+      elsif V.Input in Commands | Settings_Form | Print_Setup | Regexp_Helper then
          --  Guikit's command palette or settings panel, as Files draws them:
          --  the panel, its fields or search field and rows, and its close
          --  button over the page, their text in this renderer's fonts.
@@ -3497,6 +3572,11 @@ package body Books.Rendering is
                Guikit.Command_Palette.Build_Frame
                  (V.Palette, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Marks, Nodes,
                   Drawable'Access);
+            elsif V.Input = Regexp_Helper then
+               Regexp_Region (V, X, Y, W, H);
+               Regexp_Forms.Draw
+                 (V.Regexp_Form, X, Y, W, H, V.Width, V.Height, Palette_Line (V), True, V.Hover_X, V.Hover_Y,
+                  Rects, Texts, Nodes);
             elsif V.Input = Print_Setup then
                Settings_Region (V, X, Y, W, H);
                Guikit.Settings_Panel.Build_Frame
@@ -3533,7 +3613,7 @@ package body Books.Rendering is
                --  which the panel gives only as the node's description.
                V.Access_Details.Append
                  (Accessibility_Detail'
-                    (Value => (if V.Input in Settings_Form | Print_Setup
+                    (Value => (if V.Input in Settings_Form | Print_Setup | Regexp_Helper
                                  and then N.Role in Role_Combo_Box | Role_Text_Input
                                then N.Description else Null_Unbounded_String),
                      others => <>));

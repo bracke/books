@@ -33,6 +33,7 @@ guikit = { path = "../../guikit" }
 hostkit = { path = "../../hostkit" }
 humanize = { path = "../../humanize" }
 a11y = { path = "../../a11ykit" }
+regexp = { path = "../../regexp" }  # guikit's regexp helper
 project_tools = { path = "../../project_tools" }
 textrender = { path = "../../textrender" }
 shaping = { path = "../../shaping" }

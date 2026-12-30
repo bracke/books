@@ -71,6 +71,10 @@ with Books.Sessions;
 with Guikit.Command_Palette;
 with Guikit.Input;
 with Guikit.Settings_Panel;
+with Guikit.Row_Form;
+with Guikit.Text_Fields;
+with Guikit.Regexp_Builder;
+with Books.Regexp_Forms;
 with Guikit.Device_Memory;
 with Guikit.Display_Scale;
 with Guikit.Draw;
@@ -2848,7 +2852,9 @@ package body Books.Desktop is
             V.Print_Sent := False;
          end if;
          if V.Input /= Reading then
-            if Key = K.Escape then
+            --  Escape leaves a prompt; the regexp helper's goes back to the
+            --  search box, or closes the list it has open.
+            if Key = K.Escape and then V.Input /= Regexp_Helper then
                if V.Input = Viewing and then S /= null then
                   Close_Viewer;
                end if;
@@ -2940,6 +2946,148 @@ package body Books.Desktop is
                   if Go then
                      Start_Print;
                   end if;
+               end;
+            elsif V.Input = Regexp_Helper then
+               --  Files' regexp helper: Tab and the arrows move between its
+               --  fields, Enter opens a list or presses a button; typing,
+               --  the caret keys and the clipboard edit the field with the
+               --  keyboard. Cancel, Escape or a click outside closes it,
+               --  back to the search box; Apply puts the expression there,
+               --  its pattern chip on.
+               declare
+                  package RF renames Guikit.Row_Form;
+                  use Guikit.Text_Fields;
+                  Mods : constant Guikit.Input.Modifier_Set :=
+                    [Guikit.Input.Shift_Key => E.Shift, Guikit.Input.Control_Key => E.Primary,
+                     Guikit.Input.Alt_Key => E.Alt, Guikit.Input.Meta_Key => False];
+                  Code : constant Guikit.Input.Key_Code := Glfw.Input.Keys.Codes.To_Key_Code (Key);
+                  Field : Field_State := RF.Focused_Text (V.Regexp_Form);
+                  Typed : constant String := To_String (Field.Text);
+                  Closed : Boolean := False;
+                  --  A character's boundary beside the caret, in UTF-8.
+                  function Step (Right : Boolean) return Natural is
+                     At_Byte : Natural := Field.Cursor;
+                  begin
+                     if Right then
+                        if At_Byte < Typed'Length then
+                           At_Byte := At_Byte + 1;
+                           while At_Byte < Typed'Length
+                             and then Character'Pos (Typed (Typed'First + At_Byte)) in 16#80# .. 16#BF#
+                           loop
+                              At_Byte := At_Byte + 1;
+                           end loop;
+                        end if;
+                     elsif At_Byte > 0 then
+                        At_Byte := At_Byte - 1;
+                        while At_Byte > 0 and then Character'Pos (Typed (Typed'First + At_Byte)) in 16#80# .. 16#BF#
+                        loop
+                           At_Byte := At_Byte - 1;
+                        end loop;
+                     end if;
+                     return At_Byte;
+                  end Step;
+                  --  The field's text as edited, its caret kept.
+                  procedure Edited is
+                  begin
+                     RF.Set_Text (V.Regexp_Form, To_String (Field.Text));
+                     RF.Select_Text (V.Regexp_Form, Field);
+                  end Edited;
+               begin
+                  if E.Click then
+                     declare
+                        X, Y : Glfw.Size;
+                        FX : Float := E.X;
+                        FY : Float := E.Y;
+                     begin
+                        if not (Headless or else E.Framebuffer or else Win = null) then
+                           Win.Get_Size (X, Y);
+                           if X > 0 and then Y > 0 then
+                              FX := E.X * Float (V.Width) / Float (X);
+                              FY := E.Y * Float (V.Height) / Float (Y);
+                           end if;
+                        end if;
+                        Closed := not RF.Click (V.Regexp_Form, Integer (FX), Integer (FY))
+                          and then Regexp_Close_At (V, Integer (FX), Integer (FY));
+                     end;
+                  elsif E.Wheel /= 0.0 then
+                     RF.Scroll (V.Regexp_Form, (if E.Wheel > 0.0 then -3 else 3));
+                  elsif Key = K.Escape then
+                     if RF.List_Is_Open (V.Regexp_Form) then
+                        RF.Close_List (V.Regexp_Form);
+                     else
+                        Closed := True;
+                     end if;
+                  elsif E.Scalar >= 32 and then not E.Primary then
+                     if RF.List_Is_Open (V.Regexp_Form) then
+                        RF.Type_In_List (V.Regexp_Form, Guikit.Utf8.Encode (E.Scalar));
+                     elsif RF.In_Text (V.Regexp_Form) then
+                        Insert (Field, Guikit.Utf8.Encode (E.Scalar));
+                        Edited;
+                     end if;
+                  elsif RF.In_Text (V.Regexp_Form) and then not RF.List_Is_Open (V.Regexp_Form)
+                    and then (Key in K.Backspace | K.Delete | K.Left | K.Right | K.Home | K.Key_End
+                              or else (E.Primary and then Key in K.A | K.C | K.X | K.V))
+                  then
+                     case Key is
+                        when K.Backspace | K.Delete =>
+                           Delete (Field, Backward => Key = K.Backspace, By_Word => E.Primary);
+                           Edited;
+                        when K.Left | K.Right =>
+                           Place_Caret (Field, Step (Key = K.Right), Extend => E.Shift);
+                           RF.Select_Text (V.Regexp_Form, Field);
+                        when K.Home | K.Key_End =>
+                           Place_Caret (Field, (if Key = K.Home then 0 else Typed'Length), Extend => E.Shift);
+                           RF.Select_Text (V.Regexp_Form, Field);
+                        when K.A =>
+                           Choose_All (Field);
+                           RF.Select_Text (V.Regexp_Form, Field);
+                        when others =>
+                           if not Headless and then Win /= null then
+                              if Key in K.C | K.X and then Selected_Text (Field) /= "" then
+                                 W.Clipboard.Set (Win, Selected_Text (Field));
+                                 if Key = K.X then
+                                    Insert (Field, "");
+                                    Edited;
+                                 end if;
+                              elsif Key = K.V then
+                                 Insert (Field, W.Clipboard.Get (Win));
+                                 Edited;
+                              end if;
+                           end if;
+                     end case;
+                  elsif RF.Handle_Key (V.Regexp_Form, Code, Mods) then
+                     null;
+                  end if;
+                  declare
+                     Draft : Guikit.Regexp_Builder.Draft := V.Regexp_Draft;
+                     What : constant RF.Change := RF.Take_Change (V.Regexp_Form);
+                     Focus : Unbounded_String;
+                     Answer : Books.Regexp_Forms.Outcome;
+                     use type RF.Change_Kind;
+                     use type Books.Regexp_Forms.Outcome;
+                  begin
+                     Books.Regexp_Forms.Follow (Draft, What, Focus, Answer);
+                     if What.Kind /= RF.Nothing then
+                        V.Regexp_Draft := Draft;
+                        List_Regexp (V);
+                        if Length (Focus) > 0 then
+                           RF.Focus_On (V.Regexp_Form, To_String (Focus));
+                        end if;
+                     end if;
+                     if Answer = Books.Regexp_Forms.Accepted then
+                        V.Buffer := Draft.Expression;
+                        V.Caret := Length (V.Buffer);
+                        V.Origin := V.Caret;
+                        if S /= null then
+                           S.Search_Settings.Regular := True;
+                           S.Match := 0;
+                           S.Match_End := 0;
+                        end if;
+                        V.Input := Searching;
+                     elsif Closed or else Answer = Books.Regexp_Forms.Cancelled then
+                        V.Input := Searching;
+                     end if;
+                  end;
                end;
             elsif V.Input = Settings_Form then
                --  Guikit's settings panel, as Files': the arrows, Tab and
@@ -3087,13 +3235,20 @@ package body Books.Desktop is
                declare
                   Chip : constant Natural := Search_Chip_At (V, Scaled (E.X, True), Scaled (E.Y, False));
                begin
-                  if Chip > 0 then
+                  if Chip = 5 then
+                     Open_Regexp (V, S);
+                     V.Input := Regexp_Helper;
+                  elsif Chip > 0 then
                      Toggle_Option ((case Chip is when 1 => K.F4, when 2 => K.F5,
                                                   when 3 => K.F6, when others => K.F7));
                      S.Match := 0;
                      S.Match_End := 0;
                   end if;
                end;
+            elsif V.Input = Searching and then Key = K.F8 then
+               --  F8, as the fifth chip: Files' regexp helper.
+               Open_Regexp (V, S);
+               V.Input := Regexp_Helper;
             elsif V.Input = Searching and then Key in K.F4 | K.F5 | K.F6 | K.F7 then
                Toggle_Option (Key);
                S.Match := 0;
@@ -3461,7 +3616,16 @@ package body Books.Desktop is
                         declare
                            Chip : constant Natural := Search_Chip_At (V, Integer (BX), Integer (BY));
                         begin
-                           if Chip > 0 then
+                           if Chip = 5 then
+                              if V.Input /= Searching then
+                                 Prompt (Searching);
+                                 V.Buffer := S.Query;
+                                 V.Caret := Length (V.Buffer);
+                                 V.Origin := 0;
+                              end if;
+                              Open_Regexp (V, S);
+                              V.Input := Regexp_Helper;
+                           elsif Chip > 0 then
                               Toggle_Option ((case Chip is when 1 => K.F4, when 2 => K.F5,
                                                            when 3 => K.F6, when others => K.F7));
                               S.Match := 0;
@@ -5495,6 +5659,76 @@ package body Books.Desktop is
             if Active.Search_Settings.Whole_Word or else V.Input /= Reading then
                return Failed (GNAT.Source_Info.Line);
             end if;
+            --  Files' regexp helper: F8 or the fifth chip opens it over the
+            --  search box; typing builds a block, Escape or a click outside
+            --  closes it, Apply puts the expression in the box, its pattern
+            --  chip on.
+            Press (K.F, True);
+            Press (K.F8);
+            Drain;
+            if V.Input /= Regexp_Helper or else V.Regexp_Samples.Texts.Is_Empty then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Character_Entered (Win, 'e');
+            Character_Entered (Win, Wide_Wide_Character'Val (16#E9#));
+            Character_Entered (Win, 'x');
+            Press (K.Left);
+            Press (K.Left, Shift => True);
+            Press (K.Right);
+            Press (K.Home);
+            Press (K.Key_End, Shift => True);
+            Press (K.A, True);
+            Press (K.Backspace);
+            Character_Entered (Win, 'T');
+            Character_Entered (Win, 'h');
+            Press (K.Delete);
+            Press (K.Tab);
+            Press (K.Tab, Shift => True);
+            V.Hover_X := V.Width / 2;
+            V.Hover_Y := V.Height / 2;
+            Enqueue (Win, (Key => K.Down, Wheel => -1.0, others => <>));
+            Enqueue (Win, (Key => K.Up, Wheel => 1.0, others => <>));
+            Drain;
+            if V.Input /= Regexp_Helper or else V.Regexp_Draft.Expression = Null_Unbounded_String then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Guikit.Row_Form.Focus_On (V.Regexp_Form, "apply");
+            Press (K.Enter);
+            Drain;
+            if V.Input /= Searching or else not Active.Search_Settings.Regular
+              or else V.Buffer /= V.Regexp_Draft.Expression
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.F7);
+            Search_Chip (V, 5, CX, CW);
+            Click (Float (CX + CW / 2), Mid);
+            Drain;
+            if V.Input /= Regexp_Helper then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            if V.Input /= Searching or else Active.Search_Settings.Regular then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.F8);
+            Drain;
+            Click (2.0, Float (V.Height - 2));
+            Drain;
+            if V.Input /= Searching then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Drain;
+            Click (Float (CX + CW / 2), Mid);
+            Drain;
+            if V.Input /= Regexp_Helper then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Escape);
+            Press (K.Escape);
+            Drain;
          end;
          --  The bottom bar's zoom: a press on the slider's right end asks for
          --  the largest size, the wheel over it a step smaller; a press

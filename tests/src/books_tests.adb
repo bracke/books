@@ -11,6 +11,7 @@ with Test_Turns;
 with Test_Narration;
 with Test_Lookups;
 with Test_Search;
+with Test_Regexp;
 with Test_Printing;
 with Test_Reader;
 with Test_Documents;
@@ -467,6 +468,7 @@ procedure Books_Tests is
       pragma Unreferenced (T);
    begin
       Test_Search;
+      Test_Regexp;
       Test_Lookups;
    end Search;
 

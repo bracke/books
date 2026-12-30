@@ -1,6 +1,8 @@
 with Guikit.Bidi;
 with Guikit.Command_Palette;
 with Guikit.Settings_Panel;
+with Guikit.Row_Form;
+with Guikit.Regexp_Builder;
 with System;
 with Ada.Calendar;
 with Ada.Containers.Vectors;
@@ -28,7 +30,7 @@ package Books.Rendering is
    package Mark_Lists is new Ada.Containers.Vectors (Positive, Natural);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup);
+                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -183,6 +185,12 @@ package Books.Rendering is
       --  draws its dialogs: the printers it offers and the system's
       --  default among them, and what it holds.
       Print_Form : Guikit.Settings_Panel.Panel;
+      --  The regexp helper (Regexp_Helper), Files' dialog that builds the
+      --  search's expression from blocks: its form, the draft it shows and
+      --  the chapter's lines it is tried on.
+      Regexp_Form : Guikit.Row_Form.Form;
+      Regexp_Draft : Guikit.Regexp_Builder.Draft;
+      Regexp_Samples : Guikit.Regexp_Builder.Samples;
       Printers : Hostkit.String_Vectors.Vector;
       Default_Printer : Ada.Strings.Unbounded.Unbounded_String;
       Print_Choice : Printing.Options;
@@ -369,6 +377,13 @@ package Books.Rendering is
    procedure Settings_Region (V : View; X, Y, W, H : out Natural);
    --  Whether (X, Y) is on the panel's close button, or outside it.
    function Settings_Close_At (V : View; X, Y : Integer) return Boolean;
+   --  The regexp helper, as Files': opened on what the search box holds,
+   --  an expression when its pattern chip is on, and tried on the lines of
+   --  the chapter shown.
+   procedure Open_Regexp (V : in out View; S : access constant Reader.Session);
+   procedure List_Regexp (V : in out View);
+   procedure Regexp_Region (V : View; X, Y, W, H : out Natural);
+   function Regexp_Close_At (V : View; X, Y : Integer) return Boolean;
    --  The print panel: opened on V.Print_Choice with V.Printers listed,
    --  in the settings panel's region; listed again after a change.
    procedure Open_Print (V : in out View);
