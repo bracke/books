@@ -1160,7 +1160,6 @@ package body Books.Desktop is
                   --  Its chapters' starts, marked on the seek bar; its
                   --  descriptions, spoken as they come where D asks.
                   declare
-                     use type Videolib.Tick;
                      Marks : constant Videolib.Subtitles.Cue_Track := Cues_Of (S.Chapters_Data, Movie_Chapters_Kind);
                   begin
                      V.Video_Marks.Clear;
@@ -1198,8 +1197,9 @@ package body Books.Desktop is
                exit when Cue.Start > Now;
                if Now < Cue.Finish then
                   Described := I;
-                  if Hostkit.Speech.Speak (To_String (Cue.Text), To_String (S.Pub.Language)) then
-                     null;
+                  --  No speech on this system: descriptions off again.
+                  if not Hostkit.Speech.Speak (To_String (Cue.Text), To_String (S.Pub.Language)) then
+                     Describe_On := False;
                   end if;
                   exit;
                end if;
@@ -5198,15 +5198,24 @@ package body Books.Desktop is
          end if;
          Press (K.Enter);
          Drain;
-         if V.Input /= Reading or else not Printing_Now then
-            return Failed (GNAT.Source_Info.Line);
-         end if;
-         for Step in 1 .. 4 loop
-            exit when not Printing_Now;
-            Print_Step;
-         end loop;
-         if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
-            return Failed (GNAT.Source_Info.Line);
+         if not Print_Jobs.Renderer_Available then
+            --  No Vulkan device here (a windowless build machine): the
+            --  pages cannot be drawn, and the job is refused as it should be.
+            if V.Input /= Reading or else Printing_Now or else Active.Notice /= Print_Error then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Active.Notice := OK;
+         else
+            if V.Input /= Reading or else not Printing_Now then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            for Step in 1 .. 4 loop
+               exit when not Printing_Now;
+               Print_Step;
+            end loop;
+            if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
          end if;
          --  The panel's buttons answer the keyboard: Down to the row of
          --  Print and Cancel, Right to Cancel, Enter presses it, closing

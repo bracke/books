@@ -1,6 +1,5 @@
 with Ada.Directories;
 with Ada.Calendar.Formatting;
-with Ada.Unchecked_Deallocation;
 with Ada.Strings.Fixed;
 with Ada.Strings.Maps;
 with Books.CFI;
@@ -857,7 +856,6 @@ package body Books.Reader is
       S.Pending := Look_Note;
       return True;
    end Ask_Note;
-
 
    function Ask_Media
      (S : in out Session; Path : String; Track : String := ""; Chapters : String := ""; Descriptions : String := "")

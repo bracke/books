@@ -1,6 +1,4 @@
 with Ada.Containers.Vectors;
-with Ada.Finalization;
-with Ada.Streams;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
 with Books.Containers;

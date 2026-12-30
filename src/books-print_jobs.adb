@@ -52,6 +52,15 @@ package body Books.Print_Jobs is
       return Red /= 0;
    end Learn_Order;
 
+   function Renderer_Available return Boolean is
+      Device : Guikit.Vulkan.Vulkan_Renderer;
+      Made : constant Boolean :=
+        Guikit.Vulkan.Initialize_Headless (Device, 16, 16) = Guikit.Vulkan.Vulkan_Swapchain_Ready;
+   begin
+      Guikit.Vulkan.Shutdown (Device);
+      return Made;
+   end Renderer_Available;
+
    procedure Open
      (Item : in out Job; Source : Reader.Session; Look : Rendering.View; Choice : Printing.Options;
       Result : out Outcome)

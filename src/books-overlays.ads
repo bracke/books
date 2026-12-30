@@ -40,7 +40,6 @@ package Books.Overlays is
    end record;
    package Clips is new Ada.Containers.Vectors (Positive, Clip);
 
-
    --  A SMIL clock value as milliseconds: a full clock (h:mm:ss.fff, the
    --  hours any number of digits), a partial one (mm:ss.fff) or a count with
    --  h, min, s or ms after it, or none for seconds ("1.5", "1500ms").

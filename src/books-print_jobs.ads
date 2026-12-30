@@ -28,6 +28,10 @@ package Books.Print_Jobs is
      (Item : in out Job; Source : Reader.Session; Look : Rendering.View; Choice : Printing.Options;
       Result : out Outcome);
 
+   --  Whether a renderer without a window can be made here, as Open makes
+   --  one: False on a machine with no Vulkan device.
+   function Renderer_Available return Boolean;
+
    --  Draw the next page.
    --  @param Item An open job.
    --  @param Picture Receives the page, four bytes a pixel (red, green,

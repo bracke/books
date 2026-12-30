@@ -1624,7 +1624,6 @@ package body Books.Rendering is
       function Drawn (Value : String; Backward : out Boolean) return Guikit.Bidi.Codepoint_Vectors.Vector is
         (Label_Points (Font, Value, Backward));
 
-
       --  Size is at the display scale unless Scaled is False: book text is laid out at it already.
       --  A right-to-left label too wide for X .. Right loses its left end, where its text ends.
       procedure Label_Glyphs (Value : String; X, Y, Right : Integer; Color : Render_Color; Size : Float;
