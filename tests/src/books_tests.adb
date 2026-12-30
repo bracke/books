@@ -10,6 +10,7 @@ with Test_Turns;
 with Test_Narration;
 with Test_Lookups;
 with Test_Search;
+with Test_Printing;
 with Test_Reader;
 with Test_Documents;
 with Test_Navigation;
@@ -110,7 +111,7 @@ procedure Books_Tests is
             Expected : constant Category :=
               (case Value is
                   when OK => Success,
-                  when Read_Error => IO,
+                  when Read_Error | Print_Error => IO,
                   when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected | DRM_Adobe | DRM_LCP
                      | DRM_Apple | No_Speech | No_Sound | Plain_Copy
                      => Unsupported,
@@ -468,6 +469,12 @@ procedure Books_Tests is
       Test_Lookups;
    end Search;
 
+   procedure Printing (T : in out Context) is
+      pragma Unreferenced (T);
+   begin
+      Test_Printing;
+   end Printing;
+
    procedure Storage (T : in out Context) is
       pragma Unreferenced (T);
    begin
@@ -512,6 +519,7 @@ procedure Books_Tests is
       S.Add_Test (Caller.Create ("XHTML and CSS", Documents'Access));
       S.Add_Test (Caller.Create ("reader and Guikit submissions", Reader'Access));
       S.Add_Test (Caller.Create ("normalized primary spine search", Search'Access));
+      S.Add_Test (Caller.Create ("printing", Printing'Access));
       S.Add_Test (Caller.Create ("reading state and annotations", Storage'Access));
       S.Add_Test (Caller.Create ("image aspect and fallbacks", Media'Access));
       S.Add_Test (Caller.Create ("MathML formulas", Formulas'Access));

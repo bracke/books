@@ -6,6 +6,7 @@ with Ada.Calendar;
 with Ada.Containers.Vectors;
 with Ada.Strings.Unbounded;
 with Books.Budgets;
+with Books.Printing;
 with Books.Reader;
 with Books.Search;
 with Books.Embedded;
@@ -18,13 +19,14 @@ with Books.Lookups;
 with Guikit.Draw;
 with Guikit.Fonts;
 with Guikit.Vulkan;
+with Hostkit;
 with Textrender;
 
 package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu);
+                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup);
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -163,6 +165,17 @@ package Books.Rendering is
       --  Whether the pointer has rested half a second, so the panel's
       --  tooltip shows.
       Rested : Boolean := False;
+      --  The print panel (Print_Setup), Guikit's settings panel as Files
+      --  draws its dialogs: the printers it offers and the system's
+      --  default among them, and what it holds.
+      Print_Form : Guikit.Settings_Panel.Panel;
+      Printers : Hostkit.String_Vectors.Vector;
+      Default_Printer : Ada.Strings.Unbounded.Unbounded_String;
+      Print_Choice : Printing.Options;
+      --  The page a print job is drawing, 0 for none; and whether the last
+      --  job went to the printer, shown until the next key or click.
+      Print_Page : Natural := 0;
+      Print_Sent : Boolean := False;
    end record;
    function Left (V : View) return Natural;
    function Sidebar (V : View) return Natural;
@@ -342,6 +355,12 @@ package Books.Rendering is
    procedure Settings_Region (V : View; X, Y, W, H : out Natural);
    --  Whether (X, Y) is on the panel's close button, or outside it.
    function Settings_Close_At (V : View; X, Y : Integer) return Boolean;
+   --  The print panel: opened on V.Print_Choice with V.Printers listed,
+   --  in the settings panel's region; listed again after a change.
+   procedure Open_Print (V : in out View);
+   procedure List_Print (V : in out View);
+   --  A field of the print panel changed: Key's value is now Value.
+   procedure Apply_Print (V : in out View; Key, Value : String);
    --  A click at X on the page facing this one in a spread of fixed pages
    --  makes that page the session's own (Reader.Adopt), laid out already,
    --  so its links and text are reached; the spread shown stays the same.

@@ -14,6 +14,7 @@ with Guikit.Utf8;
 with Guikit.Widgets;
 with Guikit.Mirroring;
 with Guikit.Shared_Bytes;
+with Hostkit.Printing;
 with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
 with Books.Colors;
@@ -815,6 +816,99 @@ package body Books.Rendering is
       Settings_Region (V, PX, PY, PW, PH);
       return Closes (V, PX, PY, PW, PH, X, Y);
    end Settings_Close_At;
+
+   --  The print panel's fields: the printer, what is printed, the copies,
+   --  the sides, the paper and the orientation, then Print and Cancel.
+   function Print_Fields (V : View) return Guikit.Settings_Panel.Field_Vectors.Vector is
+      use Guikit.Settings_Panel;
+      use type Hostkit.Printing.Paper_Size;
+      Job : Printing.Options renames V.Print_Choice;
+      Fields : Field_Vectors.Vector;
+      Values, Labels : UString_Vectors.Vector;
+      procedure Option (Value, Caption : String) is
+      begin
+         Values.Append (To_Unbounded_String (Value));
+         Labels.Append (To_Unbounded_String (Caption));
+      end Option;
+      procedure Add (Key, Caption, Value : String; Kind : Field_Kind := Choice; Low, High : Integer := 0) is
+      begin
+         Fields.Append
+           (Field'(Key => To_Unbounded_String (Key), Label => To_Unbounded_String (Caption), Kind => Kind,
+                   Value => To_Unbounded_String (Value), Option_Values => Values, Option_Labels => Labels,
+                   Min => Low, Max => High, others => <>));
+         Values.Clear;
+         Labels.Clear;
+      end Add;
+   begin
+      Add ("PRINT", Text ("print.title"), "", Section);
+      Option ("", (if Length (V.Default_Printer) > 0 then Text ("print.default") & " ("
+                   & To_String (V.Default_Printer) & ")" else Text ("print.default")));
+      for Name of V.Printers loop
+         Option (To_String (Name), To_String (Name));
+      end loop;
+      Add ("PRINTER", Text ("print.printer"), To_String (Job.Printer), Dropdown);
+      for E in Printing.Extent loop
+         Option (E'Image, Text ("print." & E'Image));
+      end loop;
+      Add ("PAGES", Text ("print.pages"), Job.Pages'Image);
+      Add ("COPIES", Text ("print.copies"), Ada.Strings.Fixed.Trim (Job.Copies'Image, Ada.Strings.Left), Number,
+           1, Printing.Most_Copies);
+      Option ("ONE", Text ("print.one_sided"));
+      Option ("TWO", Text ("print.two_sided"));
+      Add ("SIDES", Text ("print.sides"), (if Job.Two_Sided then "TWO" else "ONE"));
+      for P in Hostkit.Printing.Paper_Size loop
+         Option (P'Image, (if P = Hostkit.Printing.Printer_Paper then Text ("print.printer_paper")
+                           else Printing.Media_Name (P)));
+      end loop;
+      Add ("PAPER", Text ("print.paper"), Job.Paper'Image, Dropdown);
+      for O in Hostkit.Printing.Paper_Orientation loop
+         Option (O'Image, Text ("print." & O'Image));
+      end loop;
+      Add ("ORIENTATION", Text ("print.orientation"), Job.Orientation'Image);
+      Option ("PRINT", Text ("print.print"));
+      Option ("CANCEL", Text ("print.cancel"));
+      Add ("ACTIONS", "", "", Buttons);
+      return Fields;
+   end Print_Fields;
+
+   procedure List_Print (V : in out View) is
+   begin
+      Guikit.Settings_Panel.Set_Configuration
+        (V.Print_Form,
+         (Line_Height => Palette_Line (V), Title => To_Unbounded_String (Text ("print.title")),
+          Status => To_Unbounded_String
+            (if V.Printers.Is_Empty and then Length (V.Default_Printer) = 0 then Text ("print.none") else ""),
+          Close_Label => To_Unbounded_String (Text ("palette.close")), others => <>));
+      Guikit.Settings_Panel.Set_Fields (V.Print_Form, Print_Fields (V));
+   end List_Print;
+
+   procedure Open_Print (V : in out View) is
+   begin
+      Guikit.Settings_Panel.Reset (V.Print_Form);
+      List_Print (V);
+      Guikit.Settings_Panel.Set_Active_Section (V.Print_Form, 1);
+   end Open_Print;
+
+   procedure Apply_Print (V : in out View; Key, Value : String) is
+      Job : Printing.Options renames V.Print_Choice;
+   begin
+      if Key = "PRINTER" then
+         Job.Printer := To_Unbounded_String (Value);
+      elsif Key = "PAGES" then
+         Job.Pages := Printing.Extent'Value (Value);
+      elsif Key = "COPIES" then
+         Job.Copies := Integer'Max (1, Integer'Min (Printing.Most_Copies, Integer'Value (Value)));
+      elsif Key = "SIDES" then
+         Job.Two_Sided := Value = "TWO";
+      elsif Key = "PAPER" then
+         Job.Paper := Hostkit.Printing.Paper_Size'Value (Value);
+      elsif Key = "ORIENTATION" then
+         Job.Orientation := Hostkit.Printing.Paper_Orientation'Value (Value);
+      end if;
+   exception
+      when Constraint_Error =>  --  AQ: audited exception boundary. A value that does not read keeps the field.
+         null;
+   end Apply_Print;
 
    function Origin (V : View; RTL, Second : Boolean) return Natural is
      (Left (V) + (if Two (V) and then (RTL xor Second) then Width (V) + 32 else 0));
@@ -2764,6 +2858,7 @@ package body Books.Rendering is
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
                          when Commands => "commands", when Settings_Form => "settings.tabs",
+                         when Print_Setup => "print.keys",
                          when Filter_Notes => "notes_filter",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
@@ -2779,8 +2874,9 @@ package body Books.Rendering is
                  else "")
               & "  " & To_String (V.Buffer);
          begin
-            Describe ((if V.Input in Viewing | Settings_Form then Role_Static_Text else Role_Text_Input), Prompt,
-                      P (12), Toolbar_Top (V), V.Width, P (58), V.Input not in Viewing | Settings_Form);
+            Describe ((if V.Input in Viewing | Settings_Form | Print_Setup then Role_Static_Text else Role_Text_Input),
+                      Prompt, P (12), Toolbar_Top (V), V.Width, P (58),
+                      V.Input not in Viewing | Settings_Form | Print_Setup);
             if V.Input = Confirm_Web then
                Label (Text ("web"), P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input = Viewing then
@@ -2788,7 +2884,7 @@ package body Books.Rendering is
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
                       P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
-              | Commands | Settings_Form
+              | Commands | Settings_Form | Print_Setup
             then
                Label (Prompt, P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             else
@@ -2843,7 +2939,7 @@ package body Books.Rendering is
                Y := Y + P (28);
             end loop;
          end;
-      elsif V.Input in Commands | Settings_Form then
+      elsif V.Input in Commands | Settings_Form | Print_Setup then
          --  Guikit's command palette or settings panel, as Files draws them:
          --  the panel, its fields or search field and rows, and its close
          --  button over the page, their text in this renderer's fonts.
@@ -2860,6 +2956,11 @@ package body Books.Rendering is
                Guikit.Command_Palette.Build_Frame
                  (V.Palette, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Marks, Nodes,
                   Drawable'Access);
+            elsif V.Input = Print_Setup then
+               Settings_Region (V, X, Y, W, H);
+               Guikit.Settings_Panel.Build_Frame
+                 (V.Print_Form, X, Y, W, H, V.Width, V.Height, True, V.Hover_X, V.Hover_Y, Rects, Texts, Nodes,
+                  Drawable'Access, Tooltip_Ready => V.Rested);
             else
                Settings_Region (V, X, Y, W, H);
                Guikit.Settings_Panel.Build_Frame
@@ -2891,7 +2992,8 @@ package body Books.Rendering is
                --  which the panel gives only as the node's description.
                V.Access_Details.Append
                  (Accessibility_Detail'
-                    (Value => (if V.Input = Settings_Form and then N.Role in Role_Combo_Box | Role_Text_Input
+                    (Value => (if V.Input in Settings_Form | Print_Setup
+                                 and then N.Role in Role_Combo_Box | Role_Text_Input
                                then N.Description else Null_Unbounded_String),
                      others => <>));
                V.Access_Spans.Append (Documents.Text_Span'(First => 0, Limit => 0));
@@ -3297,7 +3399,11 @@ package body Books.Rendering is
             elsif Two (V) or else (V.Display = Continuous and then V.Scroll > 0) then
                Page (True, S.Doc, S.Flow, S.Page + 1);
             end if;
-            if S.Pending not in Reader.Idle | Reader.Look_Around then
+            if V.Print_Page > 0 then
+               Label (Text ("print.progress") & V.Print_Page'Image, P (20), V.Height - P (44), V.Width);
+            elsif V.Print_Sent then
+               Label (Text ("print.sent"), P (20), V.Height - P (44), V.Width);
+            elsif S.Pending not in Reader.Idle | Reader.Look_Around then
                Label (Text ("working"), P (20), V.Height - P (44), V.Width);
             elsif S.Notice /= OK then
                Label (Text (Key (S.Notice)), P (20), V.Height - P (44), V.Width, Error_Text_Color);

@@ -94,6 +94,7 @@ can do nothing. Rest the pointer on one for its name and key.
 | Highlights and notes | Select text, then H or Ctrl+N. Shift+H cycles the color. With the notes panel (M) open, Ctrl+F filters it by note, quote or "bookmark" as you type (case and accents aside); Enter keeps the filter, an empty one shows all |
 | Browse annotations | M, arrows, Enter to jump, F2 to edit or Delete to remove |
 | Export | Ctrl+E for JSON or Ctrl+Shift+E for Markdown, enter a path, confirm before replacing |
+| Print | Ctrl+Shift+P, or Print in the command palette, opens the print panel: the printer, the whole book, this chapter or this page, copies, one or both sides, paper and orientation; Enter or Print sends it. Pages are laid out at the paper's size at 200 dpi in the reading settings, in light colours, and go to lp on Linux and macOS and to the system's spooler on Windows. The progress shows at the foot of the window, which goes on answering |
 | Reset position and marks | Ctrl+Shift+Delete, then Enter to confirm |
 | Recent paths | Ctrl+R, arrows and Enter. Delete forgets one, Shift+Delete clears the list |
 | Bottom bar | Drawn like Files': the book and its tab, the time left, where you are, and the book's size in KB and in pages once counted. The zoom slider at its right end sets the text size from 8 to 72 px (44–400 %): click or drag along it, or turn the mouse wheel over it. It is hidden for fixed-layout pages and in focus mode |

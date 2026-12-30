@@ -26,6 +26,9 @@ with Books.Settings;
 with Books.Styles;
 with Books.Looks;
 with Books.Storage;
+with Books.Printing;
+with Books.Print_Jobs;
+with Imagelib;
 with Hostkit.Fs;
 with Hostkit.Process;
 with Books.URIs;
@@ -1610,6 +1613,76 @@ package body Books.Desktop is
          end loop;
       end Follow_Turn;
 
+      --  The print job under way, one at a time for all windows: its pages
+      --  drawn by Print_Jobs, one each pass of the event loop so the windows
+      --  go on answering, and handed to the printer as they come; and the
+      --  window that started it, which shows its progress.
+      Print_Work : Print_Jobs.Job;
+      Print_Out : Printing.Spool;
+      Printing_Now : Boolean := False;
+      Print_Window : Guikit.Accessibility.Window_Id := 1;
+
+      --  Start printing the active tab as the print panel holds.
+      procedure Start_Print is
+         use type Print_Jobs.Outcome;
+         Result : Print_Jobs.Outcome := Print_Jobs.Not_Laid_Out;
+         S : constant Tab := (if V.Current > 0 then Active else null);
+      begin
+         if Printing_Now or else S = null or else S.Loading or else S.Status /= OK then
+            return;
+         end if;
+         Print_Jobs.Open (Print_Work, S.all, V, V.Print_Choice, Result);
+         if Result /= Print_Jobs.Ready
+           or else not Printing.Start (Print_Out, V.Print_Choice, To_String (S.Pub.Title))
+         then
+            Print_Jobs.Close (Print_Work);
+            Printing.Cancel (Print_Out);
+            S.Notice := Print_Error;
+            V.Announcement := To_Unbounded_String (Text (Key (Print_Error)));
+            return;
+         end if;
+         Printing_Now := True;
+         Print_Window := Window_Number;
+         V.Print_Page := 1;
+         V.Print_Sent := False;
+      end Start_Print;
+
+      --  Draw and hand over the next page of the job under way; once the
+      --  last is, hand the job to the printer's queue.
+      procedure Print_Step is
+         Picture : Imagelib.Image;
+         Owner : constant Natural := Window_Of (Print_Window);
+         Drawn, Sent : Boolean := False;
+         Progress : Natural := 0;
+      begin
+         if not Printing_Now then
+            return;
+         end if;
+         Drawn := Print_Jobs.Next (Print_Work, Picture) and then Printing.Put (Print_Out, Picture);
+         if Drawn and then Print_Jobs.More (Print_Work) then
+            Progress := Print_Jobs.Drawn (Print_Work) + 1;
+         else
+            Sent := Drawn and then Print_Jobs.Complete (Print_Work) and then Printing.Finish (Print_Out);
+            if not Sent then
+               Printing.Cancel (Print_Out);
+            end if;
+            Print_Jobs.Close (Print_Work);
+            Printing_Now := False;
+         end if;
+         if Owner > 0 then
+            Serve (Owner);
+            V.Print_Page := Progress;
+            if not Printing_Now then
+               V.Print_Sent := Sent;
+               if not Sent and then V.Current > 0 then
+                  Active.Notice := Print_Error;
+               end if;
+               V.Announcement := To_Unbounded_String (Text (if Sent then "print.sent" else Key (Print_Error)));
+            end if;
+            Win.Dirty := True;
+         end if;
+      end Print_Step;
+
       procedure Render is
       begin
          for I in 1 .. V.Count loop
@@ -1660,7 +1733,7 @@ package body Books.Desktop is
               [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
                Settings.Next_Tab => K.Tab,
                Settings.Close_Other_Tabs | Settings.Close_Tabs_Right | Settings.Tab_To_Window => K.Unknown,
-               Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E,
+               Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E, Settings.Print => K.P,
                Settings.Copy_Text | Settings.Copy_Formatted => K.C, Settings.Select_All => K.A, Settings.Find => K.F,
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
@@ -1690,7 +1763,8 @@ package body Books.Desktop is
                             | Settings.Previous_Chapter | Settings.Next_Chapter | Settings.Go_Page
                             | Settings.Enlarge .. Settings.Reset_Size
                             | Settings.Defaults | Settings.Locale .. Settings.Quit,
-                          Shift => Item in Settings.Export_MD | Settings.Copy_Formatted | Settings.Previous_Hit
+                          Shift => Item in Settings.Export_MD | Settings.Print | Settings.Copy_Formatted
+                            | Settings.Previous_Hit
                             | Settings.Reset_Book | Settings.Reopen_Tab,
                           Alt => Item in Settings.Back | Settings.Forward, others => <>));
             end if;
@@ -2137,6 +2211,9 @@ package body Books.Desktop is
             end if;
          end Insert;
       begin
+         if E.Click or else Key /= K.Unknown then
+            V.Print_Sent := False;
+         end if;
          if V.Input /= Reading then
             if Key = K.Escape then
                if V.Input = Viewing and then S /= null then
@@ -2174,6 +2251,63 @@ package body Books.Desktop is
                elsif Key = K.Up and then V.Picker.Selected > 0 then
                   V.Picker.Selected := V.Picker.Selected - 1;
                end if;
+            elsif V.Input = Print_Setup then
+               --  The print panel, Guikit's settings panel as the settings
+               --  are: the arrows and Tab move between fields, Left, Right
+               --  and Space step one, Enter opens a list. Enter elsewhere
+               --  or Print starts the job, as Files' print dialog; Cancel,
+               --  Escape or a click outside the panel closes it.
+               declare
+                  use Guikit.Settings_Panel;
+                  Mods : constant Guikit.Input.Modifier_Set :=
+                    [Guikit.Input.Shift_Key => E.Shift, Guikit.Input.Control_Key => E.Primary,
+                     Guikit.Input.Alt_Key => E.Alt, Guikit.Input.Meta_Key => False];
+                  Pressed : constant Guikit.Input.Key_Code := Glfw.Input.Keys.Codes.To_Key_Code (Key);
+                  Done, Go : Boolean := False;
+               begin
+                  if E.Click then
+                     declare
+                        X, Y : Glfw.Size;
+                        FX : Float := E.X;
+                        FY : Float := E.Y;
+                     begin
+                        if not (Headless or else E.Framebuffer or else Win = null) then
+                           Win.Get_Size (X, Y);
+                           if X > 0 and then Y > 0 then
+                              FX := E.X * Float (V.Width) / Float (X);
+                              FY := E.Y * Float (V.Height) / Float (Y);
+                           end if;
+                        end if;
+                        Done := not Click (V.Print_Form, Integer (FX), Integer (FY))
+                          and then Settings_Close_At (V, Integer (FX), Integer (FY));
+                     end;
+                  elsif E.Wheel /= 0.0 then
+                     Scroll (V.Print_Form, (if E.Wheel > 0.0 then -3 else 3));
+                  elsif E.Scalar >= 32 then
+                     Type_Text (V.Print_Form, Guikit.Utf8.Encode (E.Scalar));
+                  elsif Handle_Key (V.Print_Form, Pressed, Mods) then
+                     null;
+                  elsif Key = K.Enter and then not E.Primary then
+                     Go := True;
+                  end if;
+                  declare
+                     Edit : constant Change := Take_Change (V.Print_Form);
+                  begin
+                     if Edit.Kind = Value_Changed then
+                        Apply_Print (V, To_String (Edit.Key), To_String (Edit.Value));
+                        List_Print (V);
+                     elsif Edit.Kind = Button_Pressed then
+                        Done := True;
+                        Go := To_String (Edit.Value) = "PRINT";
+                     end if;
+                  end;
+                  if Done or else Go then
+                     V.Input := Reading;
+                  end if;
+                  if Go then
+                     Start_Print;
+                  end if;
+               end;
             elsif V.Input = Settings_Form then
                --  Guikit's settings panel, as Files': the arrows, Tab and
                --  Ctrl+Tab move between fields and sections, Left, Right and
@@ -2518,6 +2652,17 @@ package body Books.Desktop is
             end if;
             Prompt (Settings_Form);
             Open_Settings (V, S);
+         elsif E.Primary and then E.Shift and then Key = K.P then
+            --  The print panel, as Files' print dialog, on the printers
+            --  this system has now; one job at a time.
+            if S /= null and then not S.Loading and then S.Status = OK and then not Printing_Now then
+               Printing.Find_Printers (V.Printers, V.Default_Printer);
+               if not V.Printers.Contains (V.Print_Choice.Printer) then
+                  V.Print_Choice.Printer := Null_Unbounded_String;
+               end if;
+               Prompt (Print_Setup);
+               Open_Print (V);
+            end if;
          elsif Key = K.F1 or else (E.Primary and then Key = K.P) then
             Prompt (Commands);
             Open_Palette (V);
@@ -4224,6 +4369,41 @@ package body Books.Desktop is
          if V.Input /= Reading then
             return Failed (GNAT.Source_Info.Line);
          end if;
+         --  The print panel, as Files' print dialog: Ctrl+Shift+P opens it,
+         --  Right steps what is printed to this page, Enter prints it. The
+         --  printers' lister and the spooler are a program that takes any
+         --  job, so nothing reaches a real printer.
+         Printing.Lister := To_Unbounded_String ("true");
+         Printing.Spooler := To_Unbounded_String ("true");
+         Press (K.P, Primary => True, Shift => True);
+         Drain;
+         if V.Input /= Print_Setup then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         for Step in 1 .. 12 loop
+            exit when Guikit.Settings_Panel.Focused_Key (V.Print_Form) = "PAGES";
+            Press (K.Down);
+            Drain;
+         end loop;
+         Press (K.Right);
+         Drain;
+         if Printing."/=" (V.Print_Choice.Pages, Printing.This_Page) then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Enter);
+         Drain;
+         if V.Input /= Reading or else not Printing_Now then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         for Step in 1 .. 4 loop
+            exit when not Printing_Now;
+            Print_Step;
+         end loop;
+         Printing.Lister := To_Unbounded_String ("lpstat");
+         Printing.Spooler := To_Unbounded_String ("lp");
+         if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
          Press (K.L, True);
          Press (K.F1);
          Press (K.Home);
@@ -5498,6 +5678,8 @@ package body Books.Desktop is
                Serve_Window (Moving_Now);
                exit Serving when Quit or else Stopping;
             end loop;
+            Print_Step;
+            Moving_Now := Moving_Now or else Printing_Now;
             --  Windows closed meanwhile.
             for Window in reverse 1 .. Window_Count loop
                Serve (Window);
