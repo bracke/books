@@ -3470,7 +3470,8 @@ package body Books.Rendering is
          declare
             Prompt : constant String := Text (case V.Input is
                          when Opening => "open", when Searching => "find", when New_Note | Edit_Note => "note",
-                         when Save_JSON => "json", when Save_MD => "markdown", when Confirm_Replace => "overwrite",
+                         when Save_JSON => "json", when Save_MD => "markdown", when Load_Marks => "import",
+                         when Confirm_Replace => "overwrite",
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
                          when Commands => "commands", when Settings_Form => "settings.tabs",

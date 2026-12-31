@@ -40,4 +40,26 @@ package Books.CFI is
    --  steps after its last "!", or all of them when it has none. -1 where
    --  they name nothing in Doc.
    function Resolve (Doc : Documents.Chapter; Fragment : String) return Integer;
+
+   --  KOReader's XPointers (crengine's toStringV2), as its sidecar files keep
+   --  marks: "/body/DocFragment[3]/body/div/p[2]/text().15". DocFragment's
+   --  index is the chapter's place in the spine, from 1; the html element is
+   --  left out; an element's index among its parent's elements of its name,
+   --  and a text node's among its parent's text, is written where there is
+   --  more than one, from 1; text of white space alone, which crengine does
+   --  not keep, is not counted; the offset counts Unicode characters.
+
+   --  The XPointer of Offset in Doc's Visible, Doc being the chapter at
+   --  spine place Fragment; "" for an empty chapter.
+   --  Side as in Local: Before for where a range ends, in the text before
+   --  the place.
+   function XPointer (Doc : Documents.Chapter; Offset : Natural; Fragment : Positive;
+                      Side : Types.Affinity := Types.After) return String;
+
+   --  The spine place an XPointer's DocFragment step names; 0 for none.
+   function XPointer_Fragment (Path : String) return Natural;
+
+   --  The offset in Doc's Visible an XPointer names, the steps after its
+   --  DocFragment: an index left out is 1. -1 where they name nothing.
+   function From_XPointer (Doc : Documents.Chapter; Path : String) return Integer;
 end Books.CFI;

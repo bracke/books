@@ -63,11 +63,23 @@ begin
          Headless : constant Boolean := Argument_Count > 0 and then Argument (1) in
            "--headless-gui" | "--headless-smoke";
          Live : constant Boolean := Argument_Count > 0 and then Argument (1) = "--live-smoke";
+         --  Whether it draws with the GPU: a window, or the smoke that draws
+         --  without one.
+         Draws : constant Boolean := not Headless or else Argument (1) = "--headless-smoke";
          Status : Code;
       begin
          if Live and then not Hostkit.Host.Has_Window_Server then
             Ada.Text_IO.Put_Line ("SKIP " & Text ("error.window"));
             Set_Exit_Status (Exit_Status (77));
+         elsif Draws and then not Books.Renderer_Probe.Window_Safe then
+            --  MoltenVK ends the process where Metal lacks what it needs, as on
+            --  virtual Macs: say so instead. A smoke without a window skips.
+            if Headless then
+               Ada.Text_IO.Put_Line ("SKIP " & Text ("error.window"));
+            else
+               Ada.Text_IO.Put_Line (Text ("error.window"));
+               Set_Exit_Status (if Live then Exit_Status (77) else Failure);
+            end if;
          elsif not Headless and then not Live and then Argument_Count > 0 and then Argument (1)'Length > 0
                     and then Argument (1) (1) = '-'
          then

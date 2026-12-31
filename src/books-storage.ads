@@ -32,6 +32,9 @@ package Books.Storage is
    function Save (Store : Files.Owner; S : in out Reader.Session; Reset : Boolean := False) return Outcome;
    function Load (Store : Files.Owner; S : in out Reader.Session; Font : in out Textrender.Renderer) return Outcome;
    function Export (S : Reader.Session; Path : String; Markdown : Boolean; Replace : Boolean := False) return Boolean;
+   --  The marks of a file Export wrote as JSON for this book (its sha256
+   --  this book's), of the rendition read; False where Data is not one.
+   function Exported_Marks (S : Reader.Session; Data : String; Marks : out Reader.Annotations.Vector) return Boolean;
 private
    type Pending_Save is record
       Data : Ada.Strings.Unbounded.Unbounded_String;

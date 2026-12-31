@@ -179,17 +179,17 @@ package body Books.CFI is
       end;
    end Element_Path;
 
-   function Local (Doc : Documents.Chapter; Offset : Natural; Side : Types.Affinity := Types.After) return String is
-      use type Documents.Role;
-      At_Offset : constant Natural :=
-        (if Documents.Is_Generated (Doc, Offset) then Documents.From_Own (Doc, Documents.To_Own (Doc, Offset), Side)
-         else Offset);
+   --  The book's own place of Offset in Doc's Visible: past generated text.
+   function Own_Place (Doc : Documents.Chapter; Offset : Natural; Side : Types.Affinity) return Natural is
+     (if Documents.Is_Generated (Doc, Offset) then Documents.From_Own (Doc, Documents.To_Own (Doc, Offset), Side)
+      else Offset);
+
+   --  The text node or image At_Offset is in, or at the end of the one
+   --  before it (where a block's line break is); 0 for none.
+   function Node_At (Doc : Documents.Chapter; At_Offset : Natural; Side : Types.Affinity) return Natural is
       Total : constant Natural := Length (Doc.Visible);
       Found, Before : Natural := 0;
    begin
-      if Doc.Tree.Is_Empty then
-         return "";
-      end if;
       for K in 1 .. Doc.Info.Last_Index loop
          declare
             N : Documents.Node renames Doc.Info (K);
@@ -208,10 +208,18 @@ package body Books.CFI is
             end if;
          end;
       end loop;
-      if Found = 0 and then Before /= 0 then
-         --  Between texts (where a block's line break is): at the end of the one before.
-         Found := Before;
+      return (if Found = 0 then Before else Found);
+   end Node_At;
+
+   function Local (Doc : Documents.Chapter; Offset : Natural; Side : Types.Affinity := Types.After) return String is
+      use type Documents.Role;
+      At_Offset : constant Natural := Own_Place (Doc, Offset, Side);
+      Found : Natural;
+   begin
+      if Doc.Tree.Is_Empty then
+         return "";
       end if;
+      Found := Node_At (Doc, At_Offset, Side);
       if Found = 0 then
          declare
             Body_Path : Unbounded_String;
@@ -663,4 +671,248 @@ package body Books.CFI is
    exception
       when Malformed | Constraint_Error => return -1;
    end Resolve;
+   --  XPointers.
+
+   function Lower (Value : String) return String is
+      Result : String := Value;
+   begin
+      for C of Result loop
+         if C in 'A' .. 'Z' then
+            C := Character'Val (Character'Pos (C) + 32);
+         end if;
+      end loop;
+      return Result;
+   end Lower;
+
+   --  Whether text node K is white space alone, which crengine does not keep.
+   function Blank (Doc : Documents.Chapter; K : Positive) return Boolean is
+     (for all C of To_String (Doc.Tree (K).Content) => Is_Space (C));
+
+   --  Unicode characters of UTF-8 bytes.
+   function Characters (Data : String) return Natural is
+      Result : Natural := 0;
+   begin
+      for C of Data loop
+         if Character'Pos (C) not in 128 .. 191 then
+            Result := Result + 1;
+         end if;
+      end loop;
+      return Result;
+   end Characters;
+
+   --  The bytes of Data that make up its first Count characters, at most
+   --  all of them.
+   function Character_Bytes (Data : String; Count : Natural) return Natural is
+      Seen : Natural := 0;
+   begin
+      for I in Data'Range loop
+         if Character'Pos (Data (I)) not in 128 .. 191 then
+            if Seen = Count then
+               return I - Data'First;
+            end if;
+            Seen := Seen + 1;
+         end if;
+      end loop;
+      return Data'Length;
+   end Character_Bytes;
+
+   --  "[Index]" where Count is more than one.
+   function Indexed (Index, Count : Natural) return String is (if Count > 1 then "[" & Image (Index) & "]" else "");
+
+   --  The steps from the html element to element E: "/body/div/p[2]".
+   function Named_Path (Doc : Documents.Chapter; E : Positive) return String is
+      P : constant Natural := Parent_Of (Doc, E);
+      Name : constant String := Lower (Name_Of (Doc, E));
+      Index, Count : Natural := 0;
+   begin
+      if P = 0 then
+         return "";
+      end if;
+      for K of Children (Doc, P) loop
+         if not Doc.Tree (K).Is_Text and then Lower (Name_Of (Doc, K)) = Name then
+            Count := Count + 1;
+            if K = E then
+               Index := Count;
+            end if;
+         end if;
+      end loop;
+      return Named_Path (Doc, P) & "/" & Name & Indexed (Index, Count);
+   end Named_Path;
+
+   function XPointer (Doc : Documents.Chapter; Offset : Natural; Fragment : Positive;
+                      Side : Types.Affinity := Types.After) return String is
+      use type Documents.Role;
+      At_Offset : constant Natural := Own_Place (Doc, Offset, Side);
+      Found : Natural;
+      Head : constant String := "/body/DocFragment[" & Image (Fragment) & "]";
+   begin
+      if Doc.Tree.Is_Empty then
+         return "";
+      end if;
+      Found := Node_At (Doc, At_Offset, Side);
+      if Found = 0 then
+         for K of Children (Doc, 1) loop
+            if Name_Of (Doc, K) = "body" then
+               return Head & Named_Path (Doc, K);
+            end if;
+         end loop;
+         return "";
+      elsif Doc.Info (Found).Kind = Documents.Image then
+         return Head & Named_Path (Doc, Found);
+      end if;
+      declare
+         T : constant Positive := Found;
+         P : constant Positive := Parent_Of (Doc, T);
+         Content : constant String := To_String (Doc.Tree (T).Content);
+         Byte : Natural;
+         Index, Count : Natural := 0;
+      begin
+         Walk (Doc, T, Natural'Min (At_Offset, Doc.Info (T).Limit), 0, True, Byte);
+         for K of Children (Doc, P) loop
+            if Doc.Tree (K).Is_Text and then (K = T or else not Blank (Doc, K)) then
+               Count := Count + 1;
+               if K = T then
+                  Index := Count;
+               end if;
+            end if;
+         end loop;
+         return Head & Named_Path (Doc, P) & "/text()" & Indexed (Index, Count) & "."
+           & Image (Characters (Content (Content'First .. Content'First + Byte - 1)));
+      end;
+   end XPointer;
+
+   --  An XPointer step's name and index: "p[2]" is ("p", 2), "div" ("div", 1).
+   procedure Split_Step (Item : String; Name : out Unbounded_String; Index : out Natural) is
+      Open : constant Natural := Ada.Strings.Fixed.Index (Item, "[");
+   begin
+      Index := 1;
+      if Open = 0 then
+         Name := To_Unbounded_String (Item);
+         return;
+      elsif Item (Item'Last) /= ']' or else Open + 1 > Item'Last - 1
+        or else (for some C of Item (Open + 1 .. Item'Last - 1) => C not in '0' .. '9')
+        or else Item'Last - Open > 9
+      then
+         raise Malformed;
+      end if;
+      Name := To_Unbounded_String (Item (Item'First .. Open - 1));
+      Index := Natural'Value (Item (Open + 1 .. Item'Last - 1));
+   end Split_Step;
+
+   --  An XPointer's steps: what is between its slashes.
+   function Steps_Of (Path : String) return Token_Lists.Vector is
+      Result : Token_Lists.Vector;
+      Start : Positive := Path'First + 1;
+   begin
+      if Path'Length < 2 or else Path (Path'First) /= '/' then
+         raise Malformed;
+      end if;
+      for I in Path'First + 1 .. Path'Last + 1 loop
+         if I > Path'Last or else Path (I) = '/' then
+            if I = Start then
+               raise Malformed;
+            end if;
+            Result.Append (To_Unbounded_String (Path (Start .. I - 1)));
+            Start := I + 1;
+         end if;
+      end loop;
+      return Result;
+   end Steps_Of;
+
+   function XPointer_Fragment (Path : String) return Natural is
+      List : Token_Lists.Vector;
+      Name : Unbounded_String;
+      Index : Natural;
+   begin
+      List := Steps_Of (Path);
+      if List.Last_Index < 2 or else List (1) /= "body" then
+         return 0;
+      end if;
+      Split_Step (To_String (List (2)), Name, Index);
+      return (if Name = "DocFragment" then Index else 0);
+   exception
+      when Malformed | Constraint_Error => return 0;
+   end XPointer_Fragment;
+
+   function From_XPointer (Doc : Documents.Chapter; Path : String) return Integer is
+      List : Token_Lists.Vector;
+      Current : Positive := 1;
+   begin
+      if Doc.Tree.Is_Empty or else XPointer_Fragment (Path) = 0 then
+         return -1;
+      end if;
+      List := Steps_Of (Path);
+      for K in 3 .. List.Last_Index loop
+         declare
+            Item : constant String := To_String (List (K));
+            Dot : constant Natural := Ada.Strings.Fixed.Index (Item, ".", Ada.Strings.Backward);
+            Has_Offset : constant Boolean := K = List.Last_Index and then Dot > Item'First and then Dot < Item'Last
+              and then (for all C of Item (Dot + 1 .. Item'Last) => C in '0' .. '9');
+            Step_Text : constant String := (if Has_Offset then Item (Item'First .. Dot - 1) else Item);
+            Name : Unbounded_String;
+            Index : Natural;
+            Seen : Natural := 0;
+            Next : Natural := 0;
+         begin
+            Split_Step (Step_Text, Name, Index);
+            if Name = "text()" then
+               if K /= List.Last_Index then
+                  return -1;
+               end if;
+               for C of Children (Doc, Current) loop
+                  if Doc.Tree (C).Is_Text and then not Blank (Doc, C) then
+                     Seen := Seen + 1;
+                     if Seen = Index then
+                        Next := C;
+                        exit;
+                     end if;
+                  end if;
+               end loop;
+               if Next = 0 then
+                  return -1;
+               end if;
+               declare
+                  Content : constant String := To_String (Doc.Tree (Next).Content);
+                  Wanted : constant Natural :=
+                    (if Has_Offset and then Item'Last - Dot <= 9 then Natural'Value (Item (Dot + 1 .. Item'Last))
+                     else 0);
+                  Result : Natural;
+               begin
+                  if Wanted > Characters (Content) then
+                     return -1;
+                  end if;
+                  Walk (Doc, Next, 0, Character_Bytes (Content, Wanted), False, Result);
+                  return Natural'Min (Result, Length (Doc.Visible));
+               end;
+            end if;
+            if K = 3 and then Lower (To_String (Name)) /= "body" then
+               return -1;
+            end if;
+            for C of Children (Doc, Current) loop
+               if not Doc.Tree (C).Is_Text and then Lower (Name_Of (Doc, C)) = Lower (To_String (Name)) then
+                  Seen := Seen + 1;
+                  if Seen = Index then
+                     Next := C;
+                     exit;
+                  end if;
+               end if;
+            end loop;
+            if Next = 0 then
+               return -1;
+            end if;
+            Current := Next;
+         end;
+      end loop;
+      --  An element: where its text starts, past the break before it.
+      declare
+         Result : Natural := Natural'Min (Doc.Info (Current).First, Length (Doc.Visible));
+      begin
+         while Result < Length (Doc.Visible) and then Element (Doc.Visible, Result + 1) in ASCII.LF | ' ' loop
+            Result := Result + 1;
+         end loop;
+         return Result;
+      end;
+   exception
+      when Malformed | Constraint_Error => return -1;
+   end From_XPointer;
 end Books.CFI;

@@ -6,6 +6,7 @@ with Test_Math;
 with Test_Damaged;
 with Test_Stress;
 with Test_Storage;
+with Test_Exchange;
 with Test_Statistics;
 with Test_Turns;
 with Test_Narration;
@@ -113,7 +114,7 @@ procedure Books_Tests is
          declare
             Expected : constant Category :=
               (case Value is
-                  when OK => Success,
+                  when OK | Marks_Imported | Nothing_Imported => Success,
                   when Read_Error | Print_Error => IO,
                   when Unsupported_Method | Unsupported_Content | Encrypted | DRM_Protected | DRM_Adobe | DRM_LCP
                      | DRM_Apple | No_Speech | No_Sound | No_Video | Plain_Copy
@@ -483,6 +484,7 @@ procedure Books_Tests is
       pragma Unreferenced (T);
    begin
       Test_Storage;
+      Test_Exchange;
       Test_Statistics;
    end Storage;
 

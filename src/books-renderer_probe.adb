@@ -1,4 +1,5 @@
 with Ada.Calendar;
+with Books_Config;
 with Ada.Command_Line;
 with Ada.Strings.Unbounded;
 with Guikit.Vulkan;
@@ -71,6 +72,14 @@ package body Books.Renderer_Probe is
          Answer := Value;
       end Set;
    end Kept;
+
+   function Window_Safe return Boolean is
+      pragma Warnings (Off, "condition is always*");
+      On_Mac : constant Boolean := Books_Config.Alire_Host_OS = "macos";
+      pragma Warnings (On, "condition is always*");
+   begin
+      return not On_Mac or else Safe;
+   end Window_Safe;
 
    function Safe return Boolean is
       Known, Value : Boolean;

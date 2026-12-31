@@ -20,6 +20,12 @@ package Books.Renderer_Probe is
    --  so it counts as safe, as before the probe.
    function Safe return Boolean;
 
+   --  Whether opening the reading window is safe: Safe on macOS, where
+   --  MoltenVK ends the process if Metal lacks what it needs (as on virtual
+   --  Macs, whose window would need the same renderer); True elsewhere,
+   --  with no child started.
+   function Window_Safe return Boolean;
+
    --  Whether Program, started with Argument, ends with success: True also
    --  where it cannot be started; False where it fails, is ended by a
    --  signal or is still running after Most_Seconds, when it is stopped.

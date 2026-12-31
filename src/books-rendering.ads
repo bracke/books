@@ -28,7 +28,7 @@ with Textrender;
 package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    package Mark_Lists is new Ada.Containers.Vectors (Positive, Natural);
-   type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Confirm_Replace,
+   type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Load_Marks, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper);
    type Display_Mode is (Single, Spread, Continuous);

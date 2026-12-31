@@ -28,6 +28,8 @@ with Books.Overlays;
 with Books.Errors; use Books.Errors;
 with Books.Localization; use Books.Localization;
 with Books.Publications;
+with Books.Exchange;
+with Books.Quotes;
 with Books.Navigation;
 with Books.Budgets;
 with Books.Limits;
@@ -2375,8 +2377,10 @@ package body Books.Desktop is
               [Settings.Open_Book => K.O, Settings.Recent_Books => K.R, Settings.Close_Tab => K.W,
                Settings.Next_Tab => K.Tab,
                Settings.Close_Other_Tabs | Settings.Close_Tabs_Right | Settings.Tab_To_Window => K.Unknown,
-               Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E, Settings.Print => K.P,
-               Settings.Copy_Text | Settings.Copy_Formatted => K.C, Settings.Select_All => K.A, Settings.Find => K.F,
+               Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E,
+               Settings.Import_Marks => K.M, Settings.Print => K.P,
+               Settings.Copy_Text | Settings.Copy_Formatted | Settings.Copy_Quote => K.C, Settings.Select_All => K.A,
+               Settings.Find => K.F,
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
                Settings.Annotations => K.M, Settings.Contents => K.T, Settings.Information => K.I,
@@ -2407,10 +2411,11 @@ package body Books.Desktop is
                             | Settings.Previous_Chapter | Settings.Next_Chapter | Settings.Go_Page
                             | Settings.Enlarge .. Settings.Reset_Size
                             | Settings.Defaults | Settings.Locale .. Settings.Quit,
-                          Shift => Item in Settings.Export_MD | Settings.Print | Settings.Copy_Formatted
+                          Shift => Item in Settings.Export_MD | Settings.Import_Marks | Settings.Print
+                            | Settings.Copy_Formatted
                             | Settings.Previous_Hit
                             | Settings.Reset_Book | Settings.Reopen_Tab,
-                          Alt => Item in Settings.Back | Settings.Forward, others => <>));
+                          Alt => Item in Settings.Back | Settings.Forward | Settings.Copy_Quote, others => <>));
             end if;
          end Invoke;
          function Safe_Export return Boolean is
@@ -3345,11 +3350,26 @@ package body Books.Desktop is
                   then
                      V.Input := Confirm_Replace;
                   else
-                     S.Notice := (if Safe_Export and then Storage.Export
-                                  (S.all, To_String (V.Buffer), V.Export_MD, V.Input = Confirm_Replace)
+                     --  The format the path's extension names: a Calibre,
+                     --  KOReader or Readwise file, else JSON or Markdown.
+                     S.Notice := (if Safe_Export and then Exchange.Export
+                                  (S.all, To_String (V.Buffer), Exchange.Format_Of (To_String (V.Buffer), V.Export_MD),
+                                   V.Input = Confirm_Replace)
                                   then OK else Save_Error);
                      V.Input := Reading;
                   end if;
+               elsif V.Input = Load_Marks then
+                  declare
+                     Added : Natural;
+                     Status : Books.Errors.Code;
+                  begin
+                     Exchange.Import (S.all, To_String (V.Buffer), Added, Status);
+                     S.Notice := Status;
+                     V.Input := Reading;
+                     if Added > 0 then
+                        Changed (True);
+                     end if;
+                  end;
                elsif V.Input = Filter_Notes then
                   V.Note_Filter := V.Buffer;
                   V.Input := Reading;
@@ -3854,6 +3874,9 @@ package body Books.Desktop is
             end if;
          elsif E.Primary and then Key = K.N then
             Prompt (New_Note);
+         elsif E.Primary and then E.Shift and then Key = K.M then
+            --  Marks from a Calibre, KOReader or Books file.
+            Prompt (Load_Marks);
          elsif E.Primary and then Key = K.E then
             V.Export_MD := E.Shift;
             Prompt (if E.Shift then Save_MD else Save_JSON);
@@ -3866,6 +3889,23 @@ package body Books.Desktop is
                Reader.Annotate (S.all, "", V.Ink);
                Changed (True);
             end if;
+         elsif E.Primary and then E.Alt and then Key = K.C and then
+           (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
+         then
+            --  A quote: the passage in its language's quotation marks, with
+            --  the book's author and title.
+            declare
+               Passage : constant String := Reader.Selected_Text (S.all);
+               Language : constant String :=
+                 (if Length (S.Pub.Language) > 0 then To_String (S.Pub.Language) else Locale_Code);
+               Author : constant String := To_String (S.Pub.Creator);
+               Title : constant String := To_String (S.Pub.Title);
+               Plain : constant String := Quotes.Plain (Passage, Author, Title, Language);
+            begin
+               if not Hostkit.Rich_Clipboard.Put (Quotes.HTML (Passage, Author, Title, Language), Plain) then
+                  W.Clipboard.Set (Win, Plain);
+               end if;
+            end;
          elsif E.Primary and then E.Shift and then Key = K.C and then
            (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
          then

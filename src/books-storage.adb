@@ -142,8 +142,10 @@ package body Books.Storage is
    end Snapshot;
 
    Bad : exception;
+   --  Exported: a file Export wrote (Exporting), which keeps no place or
+   --  options: only its marks are read.
    function Decode (Data : String; Pub : Publications.Publication; Options : Styles.Preferences;
-                    Value : out State) return Outcome is
+                    Value : out State; Exported : Boolean := False) return Outcome is
       D : Document;
       Error : Jsonlib.Errors.Error_Info;
       Root, List : Node;
@@ -203,16 +205,18 @@ package body Books.Storage is
          return Invalid;
       end if;
       Value.Options := Options;
-      Value.Options.Base_Size := Number (Root, "size");
-      Value.Options.Publisher := D.As_Boolean (Member (Root, "publisher", Boolean_Value));
-      Value.Elsewhere := Is_Present (D.Member (Root, "rendition"))
-        and then Text (Root, "rendition", 4096) /= Pub.Package_Path;
-      if Value.Elsewhere then
-         Value.Kept_In := Text (Root, "rendition", 4096);
-      end if;
-      Value.Position := Point (Root, "position", Here => not Value.Elsewhere);
-      if Is_Present (D.Member (Root, "reading_speed")) and then Number (Root, "reading_speed") in Pace.Speed then
-         Value.Speed := Number (Root, "reading_speed");
+      if not Exported then
+         Value.Options.Base_Size := Number (Root, "size");
+         Value.Options.Publisher := D.As_Boolean (Member (Root, "publisher", Boolean_Value));
+         Value.Elsewhere := Is_Present (D.Member (Root, "rendition"))
+           and then Text (Root, "rendition", 4096) /= Pub.Package_Path;
+         if Value.Elsewhere then
+            Value.Kept_In := Text (Root, "rendition", 4096);
+         end if;
+         Value.Position := Point (Root, "position", Here => not Value.Elsewhere);
+         if Is_Present (D.Member (Root, "reading_speed")) and then Number (Root, "reading_speed") in Pace.Speed then
+            Value.Speed := Number (Root, "reading_speed");
+         end if;
       end if;
       List := Member (Root, "annotations", Array_Value);
       if D.Length (List) > 256 then
@@ -262,6 +266,19 @@ package body Books.Storage is
    exception
       when Bad | Constraint_Error => return Invalid;
    end Decode;
+
+   function Exported_Marks (S : Reader.Session; Data : String; Marks : out Reader.Annotations.Vector) return Boolean is
+      Value : State;
+   begin
+      Marks.Clear;
+      if Decode (Data, S.Pub, S.Options, Value, Exported => True) /= Saved then
+         return False;
+      end if;
+      Marks.Move (Value.Marks);
+      return True;
+   exception
+      when others => return False;
+   end Exported_Marks;
 
    function Save (Store : Files.Owner; S : in out Reader.Session; Reset : Boolean := False) return Outcome is
       Item : Pending_Save := Capture (S, Reset);

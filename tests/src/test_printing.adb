@@ -117,6 +117,8 @@ procedure Test_Printing is
          Assert (Books.Renderer_Probe.Answers ("obj/no-such-program", "x"), "no child: as before the probe");
          Assert (Books.Renderer_Probe.Answers (Self, Books.Renderer_Probe.Probe_Argument) = Books.Renderer_Probe.Safe,
                  "the child's answer kept");
+         Assert ((if Books.Renderer_Probe.Safe then Books.Renderer_Probe.Window_Safe),
+                 "a window where the renderer is safe");
       end;
       if not Books.Renderer_Probe.Safe then
          --  Open refuses here instead of ending the process.
