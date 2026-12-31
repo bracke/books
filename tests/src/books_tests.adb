@@ -35,6 +35,7 @@ with Books.Memory;
 with Books.Heap;
 with System;
 with GNAT.OS_Lib;
+with Guikit.Vulkan;
 with Hostkit.Host;
 with AUnit.Assertions; use AUnit.Assertions;
 with AUnit.Reporter.Text;
@@ -583,6 +584,18 @@ begin
          if Made = Capped then
             Ada.Command_Line.Set_Exit_Status (Ada.Command_Line.Failure);
          end if;
+      end;
+   elsif Ada.Command_Line.Argument_Count = 1 and then Ada.Command_Line.Argument (1) = "--probe-vulkan" then
+      --  A renderer without a window, started and stopped: status 0 where
+      --  that works. Some hosts abort inside the driver instead, as macOS
+      --  CI's Intel runners do in MoltenVK, which no handler can catch, so
+      --  the printing test asks this child first.
+      declare
+         Probe : Guikit.Vulkan.Vulkan_Renderer;
+         Status : constant Guikit.Vulkan.Vulkan_Status := Guikit.Vulkan.Initialize_Headless (Probe, 16, 16);
+      begin
+         Guikit.Vulkan.Shutdown (Probe);
+         Ada.Text_IO.Put_Line (Status'Image);
       end;
    elsif Ada.Command_Line.Argument_Count = 2 and then Ada.Command_Line.Argument (1) = "--probe-disk-full" then
       --  In a directory of a small filesystem of its own (tools/bin/check_disk_full

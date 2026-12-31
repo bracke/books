@@ -7,6 +7,7 @@ with Books.Containers;
 with Books.Documents;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
+with Books.Metadata;
 with Books.Publications; use Books.Publications;
 with Books.Types;
 with Fixtures;
@@ -67,6 +68,9 @@ begin
    Check ("<dc:title>", "<dc:creator>Author</dc:creator><dc:title>", OK);
    Assert (P.Creator = "Author", "creator");
    Check ("unique-identifier=""id""", "unique-identifier=''");
+   --  A package without dc:language opens, the book of no language.
+   Check ("<dc:language>en</dc:language>", "", OK);
+   Assert (P.Language = "" and then P.Info.Languages.Is_Empty, "no language");
    Check ("properties=""nav""", "properties=' x nav y'", OK);
    Assert (P.Navigation = "nav.xhtml", "property tokens");
    Check ("id=""c""", "id='c' properties='nav'");
@@ -413,6 +417,89 @@ begin
       end loop;
       Read (To_String (Many), Invalid_Package);
       Read ("", Invalid_Package);
+   end;
+   --  Metadata as a reader shows it. EPUB 3: refinements before and after
+   --  what they refine, title-type, display-seq, roles, file-as,
+   --  alternate-script, a series, an ISBN, a description with markup.
+   declare
+      package M renames Books.Metadata;
+      function Named (Who : M.Person) return String is (To_String (Who.Name) & "/" & To_String (Who.Role));
+   begin
+      Check ("<dc:title>Fixture</dc:title>",
+             "<meta refines='#t2' property='title-type'>main</meta>"
+             & "<dc:title id='t1'>The  Subtitle</dc:title><dc:title id='t2'>Main Title</dc:title>"
+             & "<meta refines='#t1' property='title-type'>subtitle</meta>"
+             & "<meta refines='#t2' property='alternate-script' xml:lang='de-DE'>Haupttitel</meta>"
+             & "<dc:creator id='c1'>Second Author</dc:creator><dc:creator id='c2'>First Author</dc:creator>"
+             & "<dc:creator id='c3'>An Editor</dc:creator><dc:creator>Last One</dc:creator>"
+             & "<meta refines='#c1' property='display-seq'>2</meta><meta refines='#c2' property='display-seq'>1</meta>"
+             & "<meta refines='#c3' property='role' scheme='marc:relators'>EDT</meta>"
+             & "<meta refines='#c2' property='file-as'>Author, First</meta>"
+             & "<dc:contributor id='k1'>A Translator</dc:contributor>"
+             & "<meta refines='#k1' property='role'>trl</meta>"
+             & "<meta property='belongs-to-collection' id='z'>A Set</meta>"
+             & "<meta refines='#z' property='collection-type'>set</meta>"
+             & "<meta property='belongs-to-collection' id='s'>The Series</meta>"
+             & "<meta refines='#s' property='collection-type'>series</meta>"
+             & "<meta refines='#s' property='group-position'>3</meta>"
+             & "<dc:identifier id='isbn'>9780000000002</dc:identifier>"
+             & "<meta refines='#isbn' property='identifier-type' scheme='onix:codelist5'>15</meta>"
+             & "<dc:publisher>Pub &amp; Co</dc:publisher><dc:date>2020-05-17T10:00:00Z</dc:date>"
+             & "<dc:subject>One</dc:subject><dc:subject>Two</dc:subject><dc:language>fr</dc:language>"
+             & "<dc:description>&lt;p&gt;Para one&lt;/p&gt;&lt;p&gt;An &lt;em&gt;em&lt;/em&gt;.&amp;amp; "
+             & "  two&lt;/p&gt;</dc:description><dc:rights>All rights</dc:rights>"
+             & "<meta property='schema:accessibilitySummary'>Fully  accessible.</meta>", OK);
+      Assert (P.Title = "Main Title" and then P.Info.Subtitle = "The Subtitle", "main title and subtitle");
+      Assert (M.In_Language (P.Info.Title, P.Info.Title_Scripts, "de") = "Haupttitel"
+              and then M.In_Language (P.Info.Title, P.Info.Title_Scripts, "en") = "Main Title"
+              and then M.In_Language (P.Info.Title, P.Info.Title_Scripts, "de-DE") = "Haupttitel",
+              "alternate script");
+      Assert (P.Info.Creators.Last_Index = 4 and then Named (P.Info.Creators (1)) = "First Author/"
+              and then Named (P.Info.Creators (2)) = "Second Author/"
+              and then Named (P.Info.Creators (3)) = "An Editor/edt"
+              and then Named (P.Info.Creators (4)) = "Last One/"
+              and then P.Info.Creators (1).File_As = "Author, First", "creators by display-seq, roles");
+      Assert (P.Creator = "First Author, Second Author, Last One", "the authors " & To_String (P.Creator));
+      Assert (P.Info.Contributors.Last_Index = 1 and then Named (P.Info.Contributors (1)) = "A Translator/trl",
+              "contributor");
+      Assert (P.Info.Series = "The Series" and then P.Info.Series_Position = "3", "series");
+      Assert (P.Info.ISBN = "9780000000002" and then P.Info.Publisher = "Pub & Co"
+              and then P.Info.Date = "2020-05-17T10:00:00Z" and then P.Info.Rights = "All rights", "fields");
+      Assert (P.Info.Subjects.Last_Index = 2 and then P.Info.Languages.Last_Index = 2
+              and then P.Info.Languages (1) = "fr" and then P.Info.Languages (2) = "en" and then P.Language = "fr",
+              "subjects and languages");
+      Assert (P.Info.Description = "Para one An em.& two", "description " & To_String (P.Info.Description));
+      Assert (P.Info.Accessibility_Summary = "Fully accessible.", "accessibility summary");
+      --  EPUB 2: opf:role, opf:file-as, opf:scheme, opf:event; Calibre's series.
+      Check ("<metadata xmlns:dc=""http://purl.org/dc/elements/1.1/"">",
+             "<metadata xmlns:dc=""http://purl.org/dc/elements/1.1/"" xmlns:opf=""http://www.idpf.org/2007/opf"">"
+             & "<dc:creator opf:role='ill' opf:file-as='Painter, A'>A Painter</dc:creator>"
+             & "<dc:creator opf:role='aut'>The Writer</dc:creator>"
+             & "<dc:identifier opf:scheme='ISBN'>0-00-000000-0</dc:identifier>"
+             & "<dc:date opf:event='modification'>2021</dc:date><dc:date opf:event='publication'>1999</dc:date>"
+             & "<meta name='calibre:series' content='Saga'/><meta name='calibre:series_index' content='2.0'/>",
+             OK);
+      Assert (Named (P.Info.Creators (1)) = "A Painter/ill" and then P.Info.Creators (1).File_As = "Painter, A"
+              and then P.Creator = "The Writer", "EPUB 2 roles " & To_String (P.Creator));
+      Assert (P.Info.ISBN = "0-00-000000-0" and then P.Info.Date = "1999", "EPUB 2 scheme and event");
+      Assert (P.Info.Series = "Saga" and then P.Info.Series_Position = "2", "Calibre's series");
+      --  A urn:isbn identifier; a series position without a series says
+      --  nothing; a title in another script left as it is where no
+      --  alternate matches; only illustrators: they are the authors shown.
+      Check ("<dc:title>Fixture</dc:title>",
+             "<dc:title>T &lt;i&gt; &amp;amp;</dc:title><dc:identifier>urn:isbn:9781111111113</dc:identifier>"
+             & "<meta name='calibre:series_index' content='4'/>"
+             & "<dc:creator id='x'>Drawer</dc:creator><meta refines='#x' property='role'>ill</meta>"
+             & "<dc:creator id='y'>Painter</dc:creator><meta refines='#y' property='role'>ill</meta>", OK);
+      Assert (P.Info.ISBN = "9781111111113" and then P.Info.Series = "" and then P.Info.Series_Position = "",
+              "urn:isbn, no series");
+      Assert (P.Title = "T <i> &amp;" and then P.Creator = "Drawer, Painter",
+              "a title's text kept, no authors: the creators " & To_String (P.Title) & " " & To_String (P.Creator));
+      Assert (P.Info.Modified = "2026-01-01T00:00:00Z", "dcterms:modified");
+      Assert (M.Plain ("abc" & Character'Val (16#C3#) & Character'Val (16#A9#), 4) = "abc", "not inside a character");
+      Assert (M.Plain ("<p>a</p><p>b</p>" & Character'Val (16#C3#) & Character'Val (16#A9#), 4) = "a b",
+              "cut at a character's start " & M.Plain ("<p>a</p><p>b</p>" & Character'Val (16#C3#)
+                                                       & Character'Val (16#A9#), 4));
    end;
    Ada.Directories.Delete_File (Name);
 end Test_Publications;

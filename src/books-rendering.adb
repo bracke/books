@@ -10,6 +10,7 @@ with Books.Pace;
 with Books.Storage;
 with Books.Styles;
 with Books.Localization; use Books.Localization;
+with Books.Metadata;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Guikit.Utf8;
@@ -3715,9 +3716,103 @@ package body Books.Rendering is
                   end Field;
                begin
                   Field (Text ("information"));
-                  Field (To_String (S.Pub.Title));
-                  Field (To_String (S.Pub.Creator));
-                  Field (To_String (S.Pub.Language));
+                  declare
+                     package M renames Books.Metadata;
+                     Info : M.Book_Metadata renames S.Pub.Info;
+                     Locale : constant String := Locale_Code;
+                     --  Value in words, on as many lines as it needs, at most
+                     --  Most.
+                     procedure Paragraph (Value : String; Most : Positive) is
+                        Room : constant Float := Float (Sidebar (V) - P (18));
+                        Line_Start : Positive := Value'First;
+                        Last_Break : Natural := 0;  --  The last space of the line, 0 for none.
+                        Lines : Natural := 0;
+                        I : Positive := Value'First;
+                        procedure Emit (Stop : Natural) is
+                           More : constant Boolean := Lines + 1 = Most and then Stop < Value'Last;
+                        begin
+                           Label (Value (Line_Start .. Stop) & (if More then " ..." else ""), P (12), Y,
+                                  Sidebar (V) - P (6));
+                           Y := Y + P (22);
+                           Lines := Lines + 1;
+                        end Emit;
+                     begin
+                        if Value = "" then
+                           return;
+                        end if;
+                        Describe (Role_Static_Text, Value, 0, Y - P (20), Sidebar (V), P (28));
+                        while Lines < Most and then Y <= V.Height - P (40) loop
+                           if I > Value'Last or else Value (I) = ' ' then
+                              --  A word ends before I.
+                              if Last_Break > Line_Start and then Measure (Value (Line_Start .. I - 1)) > Room then
+                                 Emit (Last_Break - 1);
+                                 Line_Start := Last_Break + 1;
+                                 Last_Break := 0;
+                              elsif I > Value'Last then
+                                 Emit (Value'Last);
+                                 exit;
+                              else
+                                 Last_Break := I;
+                                 I := I + 1;
+                              end if;
+                           else
+                              I := I + 1;
+                           end if;
+                        end loop;
+                        Y := Y + P (6);
+                     end Paragraph;
+                     procedure Name (Who : M.Person) is
+                        Shown : constant String := M.In_Language (Who.Name, Who.Scripts, Locale);
+                        Role : constant String := To_String (Who.Role);
+                     begin
+                        if Role in "edt" | "trl" | "ill" | "nrt" | "aui" | "aft" | "pht" then
+                           Field (Text ("role." & Role, "name", Shown));
+                        else
+                           Field (Shown);
+                        end if;
+                     end Name;
+                     function Joined (List : M.Texts.Vector) return String is
+                        Result : Unbounded_String;
+                     begin
+                        for Item of List loop
+                           if Length (Result) > 0 then
+                              Append (Result, ", ");
+                           end if;
+                           Append (Result, Item);
+                        end loop;
+                        return To_String (Result);
+                     end Joined;
+                     Date : constant String := To_String (Info.Date);
+                  begin
+                     Field (M.In_Language (S.Pub.Title, Info.Title_Scripts, Locale));
+                     Field (To_String (Info.Subtitle));
+                     if Length (Info.Series) > 0 then
+                        Field (if Length (Info.Series_Position) > 0
+                               then Text ("metadata.series", "name", To_String (Info.Series),
+                                          "number", To_String (Info.Series_Position))
+                               else To_String (Info.Series));
+                     end if;
+                     if Info.Creators.Is_Empty then
+                        Field (To_String (S.Pub.Creator));
+                     end if;
+                     for Who of Info.Creators loop
+                        Name (Who);
+                     end loop;
+                     for Who of Info.Contributors loop
+                        Name (Who);
+                     end loop;
+                     Field (To_String (Info.Publisher));
+                     --  The date's day, without the time of day.
+                     Field (Date (Date'First .. Natural'Min (Date'Last, Date'First + 9)));
+                     if Length (Info.ISBN) > 0 then
+                        Field ("ISBN " & To_String (Info.ISBN));
+                     end if;
+                     Field (if Info.Languages.Is_Empty then To_String (S.Pub.Language) else Joined (Info.Languages));
+                     Field (Joined (Info.Subjects));
+                     Paragraph (To_String (Info.Description), 8);
+                     Paragraph (To_String (Info.Accessibility_Summary), 4);
+                     Field (To_String (Info.Rights));
+                  end;
                   Field ("EPUB " & To_String (S.Pub.Version));
                   if S.Pub.Alternatives > 0 then
                      Field (Text ("rendition") & S.Pub.Rendition'Image & " /"

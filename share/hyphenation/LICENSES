@@ -1,7 +1,8 @@
 Hyphenation patterns from the hyph-utf8 collection (TeX Live 2024),
 https://ctan.org/pkg/hyph-utf8, unmodified. Each file's notice follows.
 Where a file is available under several licences, Books uses it under
-the MIT licence or the free-copying notice it carries.
+the MIT licence or the free-copying notice it carries, else under the
+LaTeX Project Public License (LPPL), else under the LGPL or the GPL.
 
 ======== en-us.pat and en-us.hyp
 title: Hyphenation patterns for American English
@@ -1121,3 +1122,936 @@ licence:
             LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
             OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
             THE SOFTWARE.
+
+======== as.pat
+title: Hyphenation patterns for Assamese
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== bn.pat
+title: Hyphenation patterns for Bengali
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== gu.pat
+title: Hyphenation patterns for Gujarati
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== hi.pat
+title: Hyphenation patterns for Hindi
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== kn.pat
+title: Hyphenation patterns for Kannada
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== ml.pat
+title: Hyphenation patterns for Malayalam
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== mr.pat
+title: Hyphenation patterns for Marathi
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== or.pat
+title: Hyphenation patterns for Oriya
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== pa.pat
+title: Hyphenation patterns for Panjabi
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== ta.pat
+title: Hyphenation patterns for Tamil
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== te.pat
+title: Hyphenation patterns for Telugu
+copyright: Copyright (C) 2016 Santhosh Thottingal
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== sa.pat
+title: Hyphenation patterns for Sanskrit and Prakrit, Latin transliteration,
+    and Devanāgari, Bengali, Gujarati, Kannada, Malayalam, and Telugu scripts
+copyright: Copyright (C) 2006-2011 Yves Codet
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Sanskrit
+    tag: sa
+version: 0.6
+authors:
+  -
+    name: Yves Codet
+    contact: ycodet (at) club-internet.fr
+licence:
+    text: You may freely use, copy, modify and/or distribute this file.
+
+======== cop.pat
+title: Hyphenation patterns for Coptic
+copyright: Copyright (C) 2004—2010 Claudio Beccari
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Coptic
+    tag: cop
+authors:
+  -
+    name: Claudio Beccari
+    contact: claudio.beccari (at) gmail.com
+licence:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+    text: >
+          Permission is hereby granted, free of charge, to any person
+          obtaining a copy of this software and associated documentation
+          files (the “Software”), to deal in the Software without
+          restriction, including without limitation the rights to use,
+          copy, modify, merge, publish, distribute, sublicense, and/or
+          sell copies of the Software, and to permit persons to whom the
+          Software is furnished to do so, subject to the following
+          conditions:
+
+          The above copyright notice and this permission notice shall be
+          included in all copies or substantial portions of the Software.
+
+          THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+          EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+          OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+          NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+          HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+          WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+          FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+          OTHER DEALINGS IN THE SOFTWARE.
+
+======== cu.pat and cu.hyp
+title: Hyphenation patterns for Church Slavonic
+copyright: Copyright (C) 2016 Aleksandr Andreev, Mike Kroutikov
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Church Slavonic
+    tag: cu
+version: 1.1
+authors:
+  -
+    name: Aleksandr Andreev
+    contact: aleksandr.andreev (at) gmail.com
+  -
+    name: Mike Kroutikov
+    contact: pgmmpk (at) gmail.com
+licence:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+    text: >
+        Permission is hereby granted, free of charge, to any person obtaining
+        a copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be
+        included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+        EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+        NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+        BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+        ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+        CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+
+======== mul-ethi.pat
+title: Hyphenation patterns for languages written in the Ethiopic script
+copyright: Copyright (C) 2011, 2016 Arthur Reutenauer
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Multiple languages using the Ethiopic script
+    tag: mul-ethi
+version: 0.2 2016-05-22
+authors:
+    - name: Arthur Reutenauer
+    - name: Mojca Miklavec
+licence:
+    - name: MIT
+    - url: https://opensource.org/licenses/MIT
+    - text: >
+        This file is available under the terms of the MIT licence.
+        Permission is hereby granted, free of charge, to any person obtaining a copy
+        of this software and associated documentation files (the “Software”), to deal
+        in the Software without restriction, including without limitation the rights to
+        use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+        of the Software, and to permit persons to whom the Software is furnished to do
+        so, subject to the following conditions:
+
+        The above copyright notice and this permission notice shall be included in all
+        copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+        IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+        FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+        AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+        LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+        OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+
+======== la-x-classic.pat
+title: Hyphenation patterns for classical Latin
+copyright: Copyright (C) 2019 Keno Wehr
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+    These patterns are also suitable for medieval and modern Latin if German
+    or Slavic pronunciation is used.
+    See https://github.com/gregorio-project/hyphen-la/tree/master/doc for
+    documentation.
+
+======== la-x-liturgic.pat
+copyright: Copyright (C) 2016-2019 Claudio Beccari, Elie Roux
+title: Hyphenation patterns for liturgical Latin
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Liturgical Latin
+    tag: la-x-liturgic
+version: 2019-02-04
+authors:
+    -
+        name: Claudio Beccari
+        contact: claudio.beccari (at) gmail.com
+    -
+        name: Monastery of Solesmes
+        contact: adecastelbajac (at) gmx.com
+    -
+        name: Élie Roux
+        contact: elie.roux (at) telecom-bretagne.eu
+licence:
+  -
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+    text: >
+        Permission is hereby granted, free of charge, to any person obtaining
+        a copy of this software and associated documentation files (the
+        "Software"), to deal in the Software without restriction, including
+        without limitation the rights to use, copy, modify, merge, publish,
+        distribute, sublicense, and/or sell copies of the Software, and to
+        permit persons to whom the Software is furnished to do so, subject to
+        the following conditions:
+
+        The above copyright notice and this permission notice shall be
+        included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+        EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+        MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+        NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+        BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+        ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+        CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+        SOFTWARE.
+
+======== pi.pat
+copyright: Copyright (C) 2018 Wie-Ming Cittānurakkho Bhikkhu
+title: Hyphenation patterns for Pāli
+version: 2018-06-29
+language:
+    name: Pāli
+    tag: pi
+notice: >
+    This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+authors:
+     -
+         name: Wie-Ming Cittānurakkho Bhikkhu
+         contact: wiemingang:gmail.com
+licence:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+    text: >
+        Permission is hereby granted, free of charge, to any person
+        obtaining a copy of this software and associated documentation
+        files (the “Software”), to deal in the Software without
+        restriction, including without limitation the rights to use,
+        copy, modify, merge, publish, distribute, sublicense, and/or sell
+        copies of the Software, and to permit persons to whom the
+        Software is furnished to do so, subject to the following
+        conditions:
+
+        The above copyright notice and this permission notice shall be
+        included in all copies or substantial portions of the Software.
+
+        THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+        EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+        OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+        NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+        HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+        WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+        FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+        OTHER DEALINGS IN THE SOFTWARE.
+
+======== zh-latn-pinyin.pat
+title: Hyphenation patterns for Chinese pinyin (Mandarin), with tone
+       markers
+
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+version: 2018-11-25
+
+authors:
+  -
+    name:    Werner Lemberg
+    contact: wl (at) gnu.org
+
+copyright: Copyright (C) 1994-2018 Werner Lemberg
+
+licence:
+    name: MIT
+    url:  http://opensource.org/licenses/mit-license.php
+    text: >
+          Permission is hereby granted, free of charge, to any person
+          obtaining a copy of this software and associated documentation
+          files (the “Software”), to deal in the Software without
+          restriction, including without limitation the rights to use,
+          copy, modify, merge, publish, distribute, sublicense, and/or
+          sell copies of the Software, and to permit persons to whom the
+          Software is furnished to do so, subject to the following
+          conditions:
+
+          The above copyright notice and this permission notice shall be
+          included in all copies or substantial portions of the Software.
+
+          THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND,
+          EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+          OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+          NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+          HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+          WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+          FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+          OTHER DEALINGS IN THE SOFTWARE.
+
+======== fi-x-school.pat
+title: Hyphenation patterns for Finnish according to the method taught in schools
+copyright: Copyright (C) 2020 Teemu Likonen, Arthur Rosendahl
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Finnish, school hyphenation
+    tag: fi-x-school
+version: 1.0 2021-03-21
+
+======== af.pat and af.hyp
+title: Hyphenation patterns for Afrikaans
+copyright: Copyright (C) 2013 Tilla Fick and Chris Swanepoel
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Afrikaans
+    tag: af
+version: 1.0 (September 2013)
+authors:
+    -
+        name: Tilla Fick
+        contact: fickm (at) unisa.ac.za
+    -
+        name: Chris Swanepoel
+        contact: swanecj (at) unisa.ac.za
+    -
+        email: hyphen (at) rekenaar (dot) net
+licence:
+    name: LPPL
+    version: 1.3
+    or_later: true
+
+======== ca.pat and ca.hyp
+title: Hyphenation patterns for Catalan
+copyright: Copyright (C) December 1991-January 1995, July 2003 Gonçal Badenes
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Catalan
+    tag: ca
+version: 1.11 15 July 2003 15:08:12 CET
+authors:
+  -
+    name: Gonçal Badenes
+    contact: g.badenes (at) ieee.org
+  -
+    name: Francina Turon
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/
+
+======== el-monoton.pat
+title: Hyphenation patterns for Modern Greek, monotonic
+copyright: Copyright (C) 2008-2011 Dimitrios Filippou
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Modern Greek, monotonic spelling
+    tag: el-monoton
+version: 5.0
+authors:
+  -
+    name: Dimitrios Filippou
+    contact: dimitrios.filippou (at) riotinto.com
+licence:
+    name: LPPL
+    url: https://latex-project.org/lppl/
+
+======== el-polyton.pat
+title: Hyphenation patterns for Modern Greek, polytonic
+copyright: Copyright (C) 2008-2011 Dimitrios Filippou
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Modern Greek, polytonic spelling
+    tag: el-polyton
+version: 5.0
+authors:
+  -
+    name: Dimitrios Filippou
+    contact: dimitrios.filippou (at) riotinto.com
+licence:
+    name: LPPL
+    url: https://latex-project.org/lppl/
+
+======== eo.pat
+title: Hyphenation patterns for Esperanto
+copyright: Copyright (C) 1999 Sergei B. Pokrovsky (Sergio Pokrovskij)
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Esperanto
+    tag: eo
+version: 1.0 1999-08-10
+authors:
+  -
+    name: Sergei B. Pokrovsky
+    contact: pok (at) iis.nsk.su
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/
+
+======== gl.pat
+title: Hyphenation patterns for Galician
+copyright: Copyright (C) 2006, 2007, 2008, 2010 Javier A. Múgica
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Galician
+    tag: gl
+
+======== grc.pat
+title: Hyphenation patterns for Ancient Greek
+copyright: Copyright (C) 2008-2016 Dimitrios Filippou
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+   name: Ancient Greek
+   tag: grc
+version: 2016-05-12
+
+======== hr.pat
+title: Hyphenation patterns for Croatian
+copyright: Copyright (C) 1994, 1996, 2011, 2015 Igor Marinović
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Croatian
+    tag: hr
+authors:
+  -
+    name: Igor Marinović
+    contact: marinowski (at) gmail.com
+licence:
+    - This file is available under any of these licences:
+    -
+        name: LPPL
+        version: 1
+        or_later: true
+        url: http://www.latex-project.org/lppl/lppl-1-0.html
+    -
+        text: >
+            Permission is hereby granted, free of charge, to any person obtaining
+            a copy of this file and any associated documentation
+            (the "Data Files") to deal in the Data Files
+            without restriction, including without limitation the rights to use,
+            copy, modify, merge, publish, distribute, and/or sell copies of
+            the Data Files, and to permit persons to whom the Data Files
+            are furnished to do so, provided that
+            (a) this copyright and permission notice appear with all copies 
+            of the Data Files,
+            (b) this copyright and permission notice appear in associated 
+            documentation, and
+            (c) there is clear notice in each modified Data File
+            as well as in the documentation associated with the Data File(s)
+            that the data has been modified.
+            
+            THE DATA FILES ARE PROVIDED "AS IS", WITHOUT WARRANTY OF
+            ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+            WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+            NONINFRINGEMENT OF THIRD PARTY RIGHTS.
+            IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS
+            NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL
+            DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE,
+            DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
+            TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+            PERFORMANCE OF THE DATA FILES.
+            
+            Except as contained in this notice, the name of a copyright holder
+            shall not be used in advertising or otherwise to promote the sale,
+            use or other dealings in these Data Files without prior
+            written authorization of the copyright holder.
+
+======== hsb.pat and hsb.hyp
+title: Hyphenation patterns for Upper Sorbian
+copyright: Copyright (C) 1997 Eduard Werner
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Upper Sorbian
+    tag: hsb
+version: 1997-03-22
+authors:
+  -
+    name: Eduard Werner
+    contact: edi.werner (at) gmx.de
+licence:
+    name: LPPL
+    version: 1.3
+    or_later: true
+    url: http://www.latex-project.org/lppl.txt
+
+======== ia.pat and ia.hyp
+title: Hyphenation patterns for Interlingua
+copyright: Copyright (C) 1989-2005 Peter Kleiweg
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Interlingua
+    tag: ia
+version: 0.2c 2005-06-28
+authors:
+  -
+    name: Peter Kleiweg
+    contact: p.c.j.kleiweg (at) rug.nl
+licence:
+    name: LPPL
+    version: 1.3
+    status: maintained
+    maintainer: Peter Kleiweg
+    url: https://latex-project.org/lppl/
+
+======== is.pat
+title: Hyphenation patterns for Icelandic
+copyright: Copyright (C) 1988, 2004 Jörgen Pind
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Icelandic
+    tag: is
+authors:
+  -
+    name: Jörgen Pind
+    affiliation: Institute of Lexicography, Univ. of Iceland
+    contact: jorgen (at) lexis.hi.is
+licence:
+    name: LPPL
+    version: 1.2
+    or_later: true
+    url: http://www.latex-project.org/lppl.txt
+
+======== ka.pat
+title: Hyphenation patterns for Georgian
+copyright: Copyright (C) 2013 Levan Shoshiashvili
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== kmr.pat
+title: Hyphenation patterns for Kurmanji (Northern Kurdish)
+    – as spoken in Turkey and by the Kurdish diaspora in Europe
+copyright: Copyright (C) 2009 Jörg Knappen, Medeni Shemdê
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+version: 1.0
+language:
+    name: Kurmanji, Northern Kurdish
+    tag: kmr
+authors:
+  -
+    name: Jörg Knappen
+    contact: jknappen (at) web.de
+  -
+    name: Medeni Shemdê
+licence:
+    name: LPPL
+    version: 1.3
+    status: maintained
+    maintainer: Jörg Knappen
+    url: https://latex-project.org/lppl/lppl-1-3.html
+
+======== nl.pat and nl.hyp
+title: Hyphenation patterns for Dutch
+copyright: Copyright (C) 1996 Piet Tutelaers
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Dutch
+    tag: nl
+version: 1.1 (November 1996)
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/
+authors:
+    -
+        name: Piet Tutelaers
+        contact: P.T.H.Tutelaers (at) tue.nl
+
+======== ru.pat and ru.hyp
+title: Hyphenation patterns for Russian
+copyright: Copyright (C) 1999-2003 Alexander I. Lebedev
+notice:
+    This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Russian
+    tag: ru
+version: 2003/03/10
+authors:
+    -
+        name: Alexander I. Lebedev
+        contact: swan (at) scon155.phys.msu.su
+licence:
+    name: LPPL
+    version: 1.2
+    or_later: true
+    url: https://latex-project.org/lppl/
+
+======== sh-cyrl.pat and sh-cyrl.hyp
+title: Hyphenation patterns for Serbo-Croatian, Cyrillic script
+copyright: Copyright (C) 1990, 2008 Dejan Muhamedagić
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Serbocroatian, Cyrillic script
+    tag: sh-cyrl
+version: 2.02 Jun 22, 2008
+authors:
+  -
+    name: Dejan Muhamedagić
+    contact: dejan (at) hello-penguin.com
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/
+
+======== sh-latn.pat and sh-latn.hyp
+title: Hyphenation patterns for Serbo-Croatian, Latin script
+copyright: Copyright (C) 1990, 2008 Dejan Muhamedagić
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Serbocroatian, Latin script
+    tag: sh-latn
+version: 2.02 22 June 2008
+authors:
+  -
+    name: Dejan Muhamedagić
+    contact: dejan (at) hello-penguin.com
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/
+
+======== sv.pat
+title: Hyphenation patterns for Swedish
+copyright: Copyright (C) 1994 Jan Michael Rynning
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Swedish
+    tag: sv
+version: 1994-03-03
+authors:
+  -
+    name: Jan Michael Rynning
+    contact: jmr (at) incolumitas.se
+licence:
+    name: LPPL
+    version: 1.2
+    or_later: true
+
+======== tr.pat
+title: Hyphenation patterns for Turkish
+copyright: Copyright (C) 1987 Pierre A. MacKay, 2008, 2011 TUG
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Turkish
+    tag: tr
+authors:
+    -
+        name: Pierre A. MacKay
+    -
+        name: H. Turgut Uyar
+        contact: uyar (at) itu.edu.tr
+    -
+        name: S. Ekin Kocabas
+        contact: kocabas (at) stanford.edu
+    -
+        name: Mojca Miklavec
+licence:
+    name: LPPL
+    version: 1
+    or_later: true
+    url: https://latex-project.org/lppl/lppl-1-0.html
+
+======== uk.pat
+title: Hyphenation patterns for Ukrainian
+copyright: Copyright (C) 1998-2001 Maksym Polyakov
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Ukrainian
+    tag: uk
+version: 2001/05/10
+authors:
+  -
+    name: Maksym Polyakov
+    contact: polyama (at) auburn.edu, mpoliak (at) i.com.ua
+licence:
+    name: LPPL
+    url: https://latex-project.org/lppl/
+
+======== cs.pat and cs.hyp
+title: Hyphenation patterns for Czech
+copyright: Copyright (C) 1995 Pavel Ševeček
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Czech
+    tag: cs
+version: v3, 1995
+authors:
+  -
+    name: Pavel Ševeček
+    affiliation: Lingea s.r.o., Brno, Czech Republic
+    contact: pavel (at) lingea.cz
+licence:
+    name: GPL
+    version: 2
+    or_later: true
+    url: http://www.gnu.org/licenses/gpl.html
+
+======== sk.pat and sk.hyp
+title: Hyphenation patterns for Slovak
+copyright: Copyright (C) 1992 Jana Chlebíková
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+version: 2.0 1992-04-24
+language:
+    name: Slovak
+    tag: sk
+authors:
+  -
+    name: Jana Chlebíková
+    affiliation: Department of Informatics Education, Comenius University, 842 15 Bratislava, Slovakia 
+    contact: chlebikj (at) dcs.fmph.uniba.sk
+licence:
+    name: GPL
+    version: 2
+    or_later: true
+    url: http://www.gnu.org/licenses/gpl.html
+
+======== hu.pat
+title: Hyphenation patterns for Hungarian
+copyright: Copyright (C) 2003 Bence Nagy
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Hungarian
+    tag: hu
+version: 2011-08-15
+authors:
+  -
+    name: Bence Nagy
+    contact: bence.nagy (at) gmail.com
+licence:
+    - This file is available under any of these licences, at your option:
+    -
+        name: MPL
+        version: 1.1
+        initial_developer: Bence Nagy
+        contributors:
+            - Bence Nagy
+        url: https://www.mozilla.org/en-US/MPL/1.1/
+    -
+        name: GPL
+        version: 2.0
+        url: http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+    -
+        name: LGPL
+        version: 2.1
+        url: http://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+======== lv.pat
+title: Hyphenation patterns for Latvian
+copyright: Copyright (C) 2004-2005 Janis Vilims
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+
+======== hy.pat
+title: Hyphenation patterns for Armenian
+copyright: Copyright (C) 2010 Sahak Petrosyan
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Armenian
+    tag: hy
+version: May 2010
+authors:
+  -
+    name: Sahak Petrosyan
+    contact: sahak (at) mit.edu
+licence:
+    name: LGPL
+    url: https://www.gnu.org/licenses/lgpl-3.0.en.html
+
+======== id.pat and id.hyp
+title: Hyphenation patterns for Bahasa Indonesia
+copyright: Copyright (C) 1996, 1997 Jörg Knappen, Terry Mart
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Bahasa Indonesia, Indonesian
+    tag: id
+version: 1.3 19-SEP-1997
+authors:
+  -
+    name: Jörg Knappen
+    contact: knappen (at) vkpmzd.kph.uni-mainz.de
+  -
+    name: Terry Mart
+    contact: mart (at) kph.uni-mainz.de
+licence:
+    name: GPL
+    version: 2
+    url: http://www.gnu.org/licenses/old-licenses/gpl-2.0.html
+
+======== mk.pat
+title: Hyphenation patterns for Macedonian
+copyright: Copyright (C) 2006 Vasil Taneski
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+licence:
+    - name: GPL
+language:
+    name: Macedonian
+    tag: mk
+
+======== ga.pat and ga.hyp
+title: Hyphenation patterns for Irish
+copyright: Copyright (C) 2004-2015 Kevin P. Scannell
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information on the package,
+    and http://borel.slu.edu/fleiscin/index.html for details on Irish hyphenation.
+language:
+    name: Irish
+    tag: ga
+version: 1.0 (2004-01-23:15:46:12 CST)
+authors:
+  -
+    name: Kevin P. Scannell
+    contact: scanell (at) slu.edu
+licence:
+    - This file available under any of these licences:
+    -
+        name: GPL
+        version: 2
+        or_later: true
+        url: http://www.gnu.org/licenses/gpl-2.0.html
+        text: >
+            This program is free software; you can redistribute it and/or
+            modify it under the terms of the GNU General Public License
+            as published by the Free Software Foundation; either version 2
+            of the License, or (at your option) any later version.
+           
+            This program is distributed in the hope that it will be useful,
+            but WITHOUT ANY WARRANTY; without even the implied warranty of
+            MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+            GNU General Public License for more details.
+    -
+        name: MIT
+        url: https://opensource.org/licenses/MIT
+        text: >
+            Permission is hereby granted, free of charge, to any person
+            obtaining a copy of this software and associated documentation
+            files (the "Software"), to deal in the Software without
+            restriction, including without limitation the rights to use,
+            copy, modify, merge, publish, distribute, sublicense, and/or sell
+            copies of the Software, and to permit persons to whom the
+            Software is furnished to do so, subject to the following
+            conditions:
+
+            The above copyright notice and this permission notice shall be
+            included in all copies or substantial portions of the Software.
+
+            THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+            EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES
+            OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+            NONINFRINGEMENT.  IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT
+            HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+            WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+            FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+            OTHER DEALINGS IN THE SOFTWARE.
+
+======== sr-cyrl.pat and sr-cyrl.hyp
+title: Hyphenation patterns for Serbian, Cyrillic script
+copyright: Copyright (C) 1990-2003 Dejan Muhamedagić, Aleksandar Jelenak
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Serbian, Cyrillic script
+    tag: sr-cyrl
+version: 1.0a 2003-06-09
+authors:
+  -
+    name: Dejan Muhamedagić
+    contact: dejan (at) hello-penguin.com
+  -
+    name: Aleksandar Jelenak
+    contact: ajelenak (at) yahoo.com
+licence:
+    name: GPL
+    url: http://www.gnu.org/copyleft/gpl.html

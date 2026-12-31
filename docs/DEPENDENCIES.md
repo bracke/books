@@ -68,11 +68,14 @@ checkout. That directory also contains its MIT license and the Unicode license f
 the local CLDR distribution. Verify upstream versions before packaging.
 
 The hyphenation patterns in share/hyphenation are the hyph-utf8 collection's plain-text files from
-TeX Live 2024, unmodified: 28 pattern sets for 25 languages whose files carry the MIT licence, a
-BSD-style licence or a notice permitting free copying, or offer one of those beside LPPL. Each file's
-copyright and licence notice is in share/hyphenation/LICENSES. Languages whose patterns are only
-under LPPL, GPL, LGPL or MPL, or carry no licence (Dutch, Swedish, Russian, Ukrainian, Czech,
-Slovak, Hungarian, Turkish, Greek, Catalan, Croatian and Romanian among them), are not shipped.
+TeX Live 2024, unmodified: 77 pattern sets. Where a file offers several licences Books takes the MIT
+licence, a BSD-style licence or a notice permitting free copying, else the LPPL, else the LGPL or
+GPL; those under the GPL or LGPL alone are Czech, Slovak, Latvian, Armenian, Indonesian,
+Macedonian and Serbian in Cyrillic, and Hungarian's under MPL, GPL or LGPL, of which Books takes
+the LGPL. They are data files read at run time, kept as separate files with their notices. Each
+file's copyright and licence notice is in share/hyphenation/LICENSES. Files that carry no licence
+(Romanian, and Mongolian's second set) are not shipped, nor Thai's, whose patterns mark word breaks
+drawn without a hyphen.
 
 ## Additional dependency checks
 

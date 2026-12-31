@@ -62,6 +62,10 @@ package body Books.Layout is
       Advance, DX, DY : Float := 0.0;
    end record;
    package Glyph_Lists is new Ada.Containers.Vectors (Positive, Shaped_Glyph);
+   --  A word's characters as hyphenation reads them, and the cluster each is in.
+   package Letter_Lists is new Ada.Containers.Vectors (Positive, Wide_Wide_Character);
+   package Owner_Lists is new Ada.Containers.Vectors (Positive, Positive);
+   package Owner_Sorting is new Owner_Lists.Generic_Sorting;
    Overflow, Missing_Font, Cancel : exception;
    Soft_Hyphen : constant := 16#AD#;
 
@@ -2392,16 +2396,62 @@ package body Books.Layout is
                   declare
                      Cell : constant Natural := Cell_Of (K);
                      E : Extent := (if Cell /= 0 and then Cells.Contains (Cell) then Cells (Cell) else (0.0, 0.0));
-                     Line_Width, Word_Width, Step : Float := 0.0;
+                     Line_Width, Word_Width : Float := 0.0;
                      Tail : Natural;
                      Word_Start : Positive := N.First + 1;
+                     --  The widest piece of the word in bytes From .. To - 1 a
+                     --  line may end after: where hyphens are allowed, the word
+                     --  breaks after a soft hyphen and, under hyphens: auto,
+                     --  where its language's patterns allow, each piece but the
+                     --  last with the hyphen it ends with.
+                     function Narrowest (From, To : Positive) return Float is
+                        Letters : Letter_Lists.Vector;
+                        Ends : Owner_Lists.Vector;  --  Where each letter's bytes end.
+                        Cuts : Owner_Lists.Vector;  --  The bytes after which the word breaks.
+                        Widest, Width, Hyphen : Float := 0.0;
+                        Start : Positive := From;
+                        Pos : Integer := From;
+                        C : Natural;
+                        function Letter_At (L : Positive) return Wide_Wide_Character is (Letters (L));
+                        procedure Mark (L : Positive) is
+                        begin
+                           Cuts.Append (Ends (L));
+                        end Mark;
+                     begin
+                        if N.Style.Hyphens = No_Hyphens then
+                           Measure (From, To, K, Widest, Tail);
+                           return Widest;
+                        end if;
+                        while Pos < To loop
+                           Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                           Letters.Append (Wide_Wide_Character'Val (Natural'Min (C, 16#10FFFF#)));
+                           Ends.Append (Pos - 1);
+                           if C = Soft_Hyphen then
+                              Cuts.Append (Pos - 1);
+                           end if;
+                        end loop;
+                        if N.Style.Hyphens = Auto_Hyphens then
+                           Hyphenation.Hyphenate (To_String (N.Language), Letters.Last_Index, Letter_At'Access,
+                                                  Mark'Access);
+                        end if;
+                        Hyphen := Displayed (Character'Pos ('-'), K, From).Step;
+                        Owner_Sorting.Sort (Cuts);
+                        for Cut of Cuts loop
+                           if Cut >= Start and then Cut < To - 1 then
+                              Measure (Start, Cut + 1, K, Width, Tail);
+                              Widest := Float'Max (Widest, Width + Hyphen);
+                              Start := Cut + 1;
+                           end if;
+                        end loop;
+                        Measure (Start, To, K, Width, Tail);
+                        return Float'Max (Widest, Width);
+                     end Narrowest;
                   begin
                      Measure (N.First + 1, N.Limit + 1, K, Line_Width, Tail);
                      for P in N.First + 1 .. N.Limit + 1 loop
                         if P > N.Limit or else Text (P) = ' ' then
                            if P > Word_Start then
-                              Measure (Word_Start, P, K, Step, Tail);
-                              Word_Width := Float'Max (Word_Width, Step);
+                              Word_Width := Float'Max (Word_Width, Narrowest (Word_Start, P));
                            end if;
                            Word_Start := P + 1;
                         end if;
@@ -2495,6 +2545,7 @@ package body Books.Layout is
          Normal : Clusters.Vector;  --  The clusters as measured without ::first-line.
          Opportunity : Positive := 1;
          First : Positive := 1;
+         Hyphen_Run : Natural := 0;  --  The lines just placed that end with a hyphen.
          Block : Natural;
          Item : Computed;
          Column_Size : Float := 0.0;
@@ -2852,9 +2903,10 @@ package body Books.Layout is
 
          --  Soft hyphens take no space: where hyphens are allowed a line may
          --  end after one with a hyphen, and under hyphens: auto also where
-         --  the language's patterns allow one in a word. A paragraph laid out
-         --  in both directions breaks at soft hyphens without drawing one.
-         procedure Hyphenate_Words (Bidi : Boolean) is
+         --  the language's patterns allow one in a word. A word is a run of
+         --  letters of one language, across elements; an Indic syllable is
+         --  one of its letters, so a hyphen falls only between syllables.
+         procedure Hyphenate_Words is
             function Lead (J : Positive) return Natural is
                Pos : Integer := Points (J).First + 1;
                C : Natural;
@@ -2862,10 +2914,31 @@ package body Books.Layout is
                Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
                return C;
             end Lead;
-            --  A letter of a word that may be hyphenated: an unshaped cluster.
+            --  A letter of a word that may be hyphenated: a cluster led by a
+            --  letter, not a formula.
             function Letter (J : Positive) return Boolean is
-              (Points (J).Shaped_Count = 0 and then Points (J).Formula = 0 and then Lead (J) <= 16#10FFFF#
+              (Points (J).Formula = 0 and then Lead (J) <= 16#10FFFF#
                and then Ada.Wide_Wide_Characters.Handling.Is_Letter (Wide_Wide_Character'Val (Lead (J))));
+            function Auto (J : Positive) return Boolean is
+              (Doc.Info (Points (J).Node).Style.Hyphens = Auto_Hyphens);
+            function Language_Of (J : Positive) return Unbounded_String is (Doc.Info (Points (J).Node).Language);
+            Letters : Letter_Lists.Vector;
+            Owners : Owner_Lists.Vector;
+            function Letter_At (K : Positive) return Wide_Wide_Character is (Letters (K));
+            --  A hyphen after a word's Kth character, where it ends a cluster
+            --  and hyphens: auto holds on both sides.
+            procedure Mark (K : Positive) is
+            begin
+               if K < Letters.Last_Index and then Owners (K) /= Owners (K + 1) then
+                  declare
+                     C : constant Positive := Owners (K);
+                  begin
+                     if Auto (C) and then Auto (C + 1) and then not Points (C).Allowed then
+                        Points.Reference (C).Hyphen := True;
+                     end if;
+                  end;
+               end if;
+            end Mark;
             J : Positive := 1;
          begin
             for K in 1 .. Points.Last_Index loop
@@ -2873,46 +2946,42 @@ package body Books.Layout is
                   if Doc.Info (Points (K).Node).Style.Hyphens = No_Hyphens then
                      Points.Reference (K).Allowed := False;
                   else
-                     Points.Reference (K).Hyphen := Points (K).Allowed and then not Bidi;
+                     Points.Reference (K).Hyphen := Points (K).Allowed;
                   end if;
                end if;
             end loop;
-            if Bidi then
-               return;
-            end if;
-            --  Each word wholly in one text node, between non-letters.
             while J <= Points.Last_Index loop
                if Letter (J) then
                   declare
                      Last : Positive := J;
+                     Same, Any : Boolean;
                   begin
-                     while Last < Points.Last_Index and then Letter (Last + 1)
-                       and then Points (Last + 1).Node = Points (J).Node
-                     loop
+                     while Last < Points.Last_Index and then Letter (Last + 1) loop
                         Last := Last + 1;
                      end loop;
-                     if Doc.Info (Points (J).Node).Style.Hyphens = Auto_Hyphens
-                       and then Last - J < Hyphenation.Max_Word
-                       and then (J = 1 or else not Letter (J - 1))
-                       and then (Last = Points.Last_Index or else not Letter (Last + 1))
-                     then
-                        declare
-                           Word : Wide_Wide_String (1 .. Last - J + 1);
-                        begin
-                           for K in J .. Last loop
-                              Word (K - J + 1) := Wide_Wide_Character'Val (Lead (K));
-                           end loop;
+                     Same := True;
+                     Any := False;
+                     for K in J .. Last loop
+                        Same := Same and then Language_Of (K) = Language_Of (J);
+                        Any := Any or else Auto (K);
+                     end loop;
+                     if Same and then Any and then Last > J then
+                        Letters.Clear;
+                        Owners.Clear;
+                        for K in J .. Last loop
                            declare
-                              Marks : constant Hyphenation.Breaks :=
-                                Hyphenation.Hyphenate (To_String (Doc.Info (Points (J).Node).Language), Word);
+                              Pos : Integer := Points (K).First + 1;
+                              C : Natural;
                            begin
-                              for K in Marks'Range loop
-                                 if Marks (K) and then not Points (J + K - 1).Allowed then
-                                    Points.Reference (J + K - 1).Hyphen := True;
-                                 end if;
+                              while Pos <= Points (K).Limit loop
+                                 Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                                 Letters.Append (Wide_Wide_Character'Val (Natural'Min (C, 16#10FFFF#)));
+                                 Owners.Append (K);
                               end loop;
                            end;
-                        end;
+                        end loop;
+                        Hyphenation.Hyphenate (To_String (Language_Of (J)), Letters.Last_Index, Letter_At'Access,
+                                               Mark'Access);
                      end if;
                      J := Last + 1;
                   end;
@@ -3201,6 +3270,16 @@ package body Books.Layout is
                Base := 0;
             end Add_Shaped;
 
+            --  The hyphen a line broken inside a word draws at the pen, which
+            --  is not the book's text: it covers none of it.
+            procedure Add_Hyphen is
+               Shown : constant Display_Of := Displayed (Character'Pos ('-'), Points (B).Node, Points (B).Limit + 1);
+            begin
+               Result.Items.Append (Glyph'(Shown.Drawn (1), Points (B).Node, Points (B).Limit, Points (B).Limit,
+                                           Cursor, Shown.Step, 0, 0.0, 0, Shown.Scale, 0));
+               Cursor := Cursor + Shown.Step;
+            end Add_Hyphen;
+
             --  A formula's glyphs and rules where it is set, the row as
             --  high and deep as it needs.
             procedure Add_Formula (J : Positive) is
@@ -3299,7 +3378,29 @@ package body Books.Layout is
                   raise Overflow;
                end if;
                declare
-                  Ordered : constant Guikit.Bidi.Line := Guikit.Bidi.Lay_Out (Content, Supports'Access);
+                  --  A line broken inside a word is laid out with its hyphen,
+                  --  held to the direction of the word's last strong letter
+                  --  by a mark, so it stands beside the word.
+                  function Hyphen_Mark return String is
+                     Pos : Integer := Points (A).First + 1;
+                     C : Natural;
+                     Left_To_Right : Boolean := True;
+                  begin
+                     while Pos <= Points (B).Limit loop
+                        Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
+                        case Guikit.Bidi.Class_Of (C) is
+                           when Guikit.Bidi.L => Left_To_Right := True;
+                           when Guikit.Bidi.R | Guikit.Bidi.AL => Left_To_Right := False;
+                           when others => null;
+                        end case;
+                     end loop;
+                     --  U+200E LEFT-TO-RIGHT MARK or U+200F RIGHT-TO-LEFT MARK.
+                     return "-" & Character'Val (16#E2#) & Character'Val (16#80#)
+                       & Character'Val (if Left_To_Right then 16#8E# else 16#8F#);
+                  end Hyphen_Mark;
+                  Hyphened : constant Boolean := not Final and then Points (B).Hyphen;
+                  Ordered : constant Guikit.Bidi.Line :=
+                    Guikit.Bidi.Lay_Out ((if Hyphened then Content & Hyphen_Mark else Content), Supports'Access);
                   Index : array (1 .. Content'Length) of Positive;
                   Before : Guikit.Bidi.Cluster;
                   Placed : Boolean := False;
@@ -3313,6 +3414,14 @@ package body Books.Layout is
                   --  left-to-right run, right then left in a right-to-left one.
                   --  The pair's left glyph takes the adjustment either way.
                   for Chunk of Ordered.Clusters loop
+                     if Chunk.First >= Content'Length then
+                        --  The hyphen, drawn but not the book's text; its mark is not drawn.
+                        if Chunk.First = Content'Length then
+                           Add_Hyphen;
+                        end if;
+                        Placed := False;
+                        goto Next_Chunk;
+                     end if;
                      declare
                         J : constant Positive := Index (Chunk.First + 1);
                         Left_Of : constant Positive := (if Placed then Index (Before.First + 1) else J);
@@ -3376,16 +3485,10 @@ package body Books.Layout is
                   end;
                end loop;
             end if;
-            --  A line broken inside a word ends with a hyphen, which is drawn
-            --  but is not the book's text: it covers none of it.
-            if not Final and then Points (B).Hyphen then
-               declare
-                  Shown : constant Display_Of := Displayed (Character'Pos ('-'), Points (B).Node, Points (B).Limit + 1);
-               begin
-                  Result.Items.Append (Glyph'(Shown.Drawn (1), Points (B).Node, Points (B).Limit, Points (B).Limit,
-                                              Cursor, Shown.Step, 0, 0.0, 0, Shown.Scale, 0));
-                  Cursor := Cursor + Shown.Step;
-               end;
+            --  A line broken inside a word ends with a hyphen; one laid out in
+            --  both directions has placed it beside the word.
+            if not Final and then Points (B).Hyphen and then not Guikit.Bidi.Needs_Layout (Content) then
+               Add_Hyphen;
             end if;
             Row.End_Glyph := Result.Items.Last_Index;
             Shift_Inline (Row.Start_Glyph, Row.End_Glyph);
@@ -3452,7 +3555,7 @@ package body Books.Layout is
          end if;
          Join_Formulas;
          Kern_Clusters;
-         Hyphenate_Words (Guikit.Bidi.Needs_Layout (Data));
+         Hyphenate_Words;
          Block := Points (1).Node;
          while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
             Block := Doc.Tree (Block).Parent;
@@ -3551,6 +3654,11 @@ package body Books.Layout is
                  - Line_Left - Line_Right;
                Used : Float := 0.0;
                Break_At : Natural := 0;
+               --  hyphenate-limit-lines: after as many hyphenated lines as it
+               --  allows, a line ends with a hyphen only where it cannot
+               --  break otherwise.
+               Capped : constant Boolean := Item.Hyphen_Lines > 0 and then Hyphen_Run >= Item.Hyphen_Lines;
+               Held : Natural := 0;
                Next : Positive := First;
             begin
                while Next <= Points.Last_Index loop
@@ -3559,16 +3667,25 @@ package body Books.Layout is
                   --  A break with a hyphen is taken only where the hyphen fits.
                   if Points (Next).Hyphen then
                      if Used + Hyphen_Step (Next) <= Available then
-                        Break_At := Next;
+                        if Capped then
+                           Held := Next;
+                        else
+                           Break_At := Next;
+                        end if;
                      end if;
                   elsif Points (Next).Allowed then
                      Break_At := Next;
                   end if;
                   Next := Next + 1;
                end loop;
+               if Break_At < First then
+                  Break_At := Held;
+               end if;
                if Next <= Points.Last_Index and then Break_At >= First then
                   Next := Break_At + 1;
                end if;
+               Hyphen_Run := (if Next <= Points.Last_Index and then Points (Next - 1).Hyphen then Hyphen_Run + 1
+                              else 0);
                declare
                   Placed : constant Positive := Result.Items.Last_Index + 1;
                begin

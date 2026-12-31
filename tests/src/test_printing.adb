@@ -1,4 +1,5 @@
 with Guikit.Vulkan;
+with Ada.Command_Line;
 with Ada.Directories;
 with Ada.Streams;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
@@ -10,6 +11,7 @@ with Books.Printing;
 with Books.Reader;
 with Books.Rendering;
 with Fixtures;
+with GNAT.OS_Lib;
 with Hostkit;
 with Hostkit.Host;
 with Hostkit.Printing;
@@ -103,6 +105,18 @@ procedure Test_Printing is
       Count : Natural := 0;
       Ink, Paper : Boolean := False;
    begin
+      --  Where starting a renderer without a window kills the process, as
+      --  on macOS CI's Intel runners, the pages are not drawn.
+      declare
+         Args : GNAT.OS_Lib.Argument_List := [1 => new String'("--probe-vulkan")];
+         Lived : constant Boolean := GNAT.OS_Lib.Spawn (Ada.Command_Line.Command_Name, Args) = 0;
+      begin
+         GNAT.OS_Lib.Free (Args (1));
+         if not Lived then
+            Ada.Text_IO.Put_Line ("SKIP printed pages: starting a renderer without a window ended its process");
+            return;
+         end if;
+      end;
       Assert (Books.Rendering.Initialize (Font), "font");
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Long_Chapter));
       Books.Reader.Open (S, File, Font, 400, 320);

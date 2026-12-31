@@ -240,6 +240,64 @@ begin
       Assert (Shown ("Dieses Buch: 0 Min.") and then Shown ("Heute: 0 Min.") and then Shown ("1 Tag in Folge")
               and then Shown ("0 B" & Character'Val (16#C3#) & Character'Val (16#BC#)
                               & "cher dieses Jahr beendet, 0 insgesamt"), "in German, singular");
+      --  The book's metadata: its main title, subtitle, series, people
+      --  with their roles in the reader's language, publisher, day, ISBN,
+      --  subjects and its description in words over several lines.
+      declare
+         Rich : constant String := Ada.Strings.Fixed.Replace_Slice
+           (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "<dc:title>"),
+            Ada.Strings.Fixed.Index (Fixtures.OPF, "</dc:title>") + 10,
+            "<dc:title id='m'>Main Title</dc:title><meta refines='#m' property='title-type'>main</meta>"
+            & "<dc:title id='u'>The Subtitle</dc:title><meta refines='#u' property='title-type'>subtitle</meta>"
+            & "<meta property='belongs-to-collection' id='s'>The Series</meta>"
+            & "<meta refines='#s' property='group-position'>3</meta>"
+            & "<dc:creator>The Writer</dc:creator><dc:contributor id='e'>An Editor</dc:contributor>"
+            & "<meta refines='#e' property='role'>edt</meta><dc:publisher>Pub</dc:publisher>"
+            & "<dc:date>2020-05-17T10:00:00Z</dc:date><dc:identifier>urn:isbn:9780000000002</dc:identifier>"
+            & "<dc:subject>One</dc:subject><dc:subject>Two</dc:subject>"
+            & "<dc:description>" & Ada.Strings.Fixed."*" (30, "word ") & "end</dc:description>");
+         Description : constant String := Ada.Strings.Fixed."*" (30, "word ") & "end";
+      begin
+         Fixtures.Write (File, Fixtures.Build (Package_XML => Rich));
+         Open (S, File, Font, 600, 800);
+         Assert (S.Status = OK, "a book with metadata");
+         V.Height := 1400;
+         Draw (S'Access, V, Font, Frame);
+         Assert (Shown ("Main Title") and then Shown ("The Subtitle") and then Shown ("The Series, book 3")
+                 and then Shown ("The Writer") and then Shown ("An Editor (editor)") and then Shown ("Pub")
+                 and then Shown ("2020-05-17") and then Shown ("ISBN 9780000000002") and then Shown ("One, Two")
+                 and then Shown (Description), "the metadata shown");
+         Books.Localization.Select_Language (Books.Localization.German);
+         Draw (S'Access, V, Font, Frame);
+         Books.Localization.Select_Language (Books.Localization.English);
+         Assert (Shown ("An Editor (Herausgabe)") and then Shown ("The Series, Band 3"), "in German");
+         --  The long description takes lines of its own: what follows it is
+         --  drawn lower than after a one-word one.
+         declare
+            function Top (Name : String) return Integer is
+            begin
+               for N of V.Access_Tree loop
+                  if N.Name = Name then
+                     return N.Y;
+                  end if;
+               end loop;
+               return -1;
+            end Top;
+            Long_Top : constant Integer := Top ("EPUB 3.0");
+            Short : constant String := Ada.Strings.Fixed.Replace_Slice
+              (Rich, Ada.Strings.Fixed.Index (Rich, "<dc:description>"),
+               Ada.Strings.Fixed.Index (Rich, "</dc:description>") + 16, "<dc:description>end</dc:description>");
+         begin
+            Fixtures.Write (File, Fixtures.Build (Package_XML => Short));
+            Open (S, File, Font, 600, 800);
+            Draw (S'Access, V, Font, Frame);
+            Assert (Long_Top > 0 and then Top ("EPUB 3.0") > 0 and then Long_Top - Top ("EPUB 3.0") >= 40,
+                    "the description on several lines" & Long_Top'Image & Integer'Image (Top ("EPUB 3.0")));
+         end;
+         Fixtures.Write (File, Fixtures.Build);
+         Open (S, File, Font, 600, 800);
+         V.Height := 900;
+      end;
       --  Rows that do not fit are left out.
       V.Height := 420;
       Draw (S'Access, V, Font, Frame);

@@ -44,6 +44,9 @@ package Books.Styles is
       Transform : Case_Transform := No_Transform;
       Caps : Caps_Kind := Normal_Caps;
       Hyphens : Hyphen_Mode := Manual_Hyphens;
+      --  hyphenate-limit-lines: the most consecutive lines that end with a
+      --  hyphen, 0 for no limit.
+      Hyphen_Lines : Natural := 0;
       Letter_Spacing, Word_Spacing : Pixels := 0.0;
       Size : Float range 4.0 .. 256.0 := 18.0;
       Leading : Float range 0.5 .. 8.0 := 1.4;

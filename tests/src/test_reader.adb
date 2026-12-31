@@ -1,3 +1,4 @@
+with Ada.Strings.UTF_Encoding.Wide_Wide_Strings;
 with Books.Containers;
 with Books.Limits;
 with Books.Budgets;
@@ -3204,12 +3205,84 @@ begin
               and then Shown ("en", "project") = "project", "exceptions " & Shown ("en", "associate"));
       Assert (Shown ("de", "Silbentrennung") = "Sil-ben-tren-nung", Shown ("de", "Silbentrennung"));
       Assert (Shown ("en", "cat") = "cat" and then Shown ("en", "a") = "a" and then Shown ("xx", "hyphenation")
-              = "hyphenation" and then Shown ("en", Long) = Ada.Strings.Fixed."*" (6, "hyphenation"),
-              "too short, too long, or no patterns");
+              = "hyphenation", "too short, or no patterns");
+      Assert (Shown ("en", Long) = Ada.Strings.Fixed."*" (5, "hy-phen-ation-") & "hy-phen-ation",
+              "a word longer than 64 characters " & Shown ("en", Long));
       --  English keeps three characters after a hyphen, German two.
       Assert (Shown ("en", "hyphenated") = "hy-phen-ated" and then Shown ("en", "dancer") = "dancer"
               and then Shown ("de", "Ofen") = "Ofen"
               and then Shown ("de", "Ameise") = "Amei-se", "the fewest at either end " & Shown ("de", "Ameise"));
+      --  Languages added under the LPPL and with the Indic scripts, by
+      --  their codepoints: Russian "perenos", Hindi "hindibhasha" between
+      --  its syllables.
+      declare
+         type Codes is array (Positive range <>) of Natural;
+         function Of_Codes (C : Codes) return Wide_Wide_String is
+           (Wide_Wide_String'[for K of C => Wide_Wide_Character'Val (K)]);
+         function Marked (Language : String; C : Codes) return String is
+            Marks : constant H.Breaks := H.Hyphenate (Language, Of_Codes (C));
+            Out_Text : Unbounded_String;
+         begin
+            for K in Marks'Range loop
+               if Marks (K) then
+                  Append (Out_Text, K'Image);
+               end if;
+            end loop;
+            return To_String (Out_Text);
+         end Marked;
+         Left, Right : Positive;
+      begin
+         Assert (Shown ("nl", "lettergreep") = "let-ter-greep" and then Shown ("sv", "avstavning") = "av-stav-ning"
+                 and then Shown ("sr-Latn", "rastavljanje") = "ra-sta-vlja-nje", "Dutch, Swedish, Serbian");
+         Assert (Marked ("ru", [16#43F#, 16#435#, 16#440#, 16#435#, 16#43D#, 16#43E#, 16#441#]) = " 2 4",
+                 "Russian " & Marked ("ru", [16#43F#, 16#435#, 16#440#, 16#435#, 16#43D#, 16#43E#, 16#441#]));
+         Assert (Marked ("hi", [16#939#, 16#93F#, 16#928#, 16#94D#, 16#926#, 16#940#, 16#92D#, 16#93E#, 16#937#,
+                                16#93E#]) = " 2 6 8", "Hindi, between syllables");
+         Assert (H.Patterns_For ("ru-RU") = "ru" and then H.Patterns_For ("hi-IN") = "hi"
+                 and then H.Patterns_For ("sr") = "sr-cyrl" and then H.Patterns_For ("sr-Latn") = "sh-latn"
+                 and then H.Patterns_For ("bs-Cyrl") = "sh-cyrl" and then H.Patterns_For ("cs-CZ") = "cs"
+                 and then H.Patterns_For ("bs") = "sh-latn" and then H.Patterns_For ("el") = "el-monoton"
+                 and then H.Patterns_For ("el-polyton") = "el-polyton" and then H.Patterns_For ("am") = "mul-ethi"
+                 and then H.Patterns_For ("la-x-classic") = "la-x-classic" and then H.Patterns_For ("zh") = ""
+                 and then H.Patterns_For ("zh-Latn-pinyin") = "zh-latn-pinyin" and then H.Patterns_For ("ku") = "kmr"
+                 and then H.Patterns_For ("fi-x-school") = "fi-x-school" and then H.Patterns_For ("th") = ""
+                 and then H.Patterns_For ("ro") = "",
+                 "the languages added, and those left out");
+         H.Minima ("hi", Left, Right);
+         Assert (Left = 1 and then Right = 1, "Hindi's minima");
+         H.Minima ("en", Left, Right);
+         Assert (Left = 2 and then Right = 3, "English's minima");
+         H.Minima ("sk", Left, Right);
+         Assert (Left = 2 and then Right = 3, "Slovak's minima");
+         H.Minima ("hy", Left, Right);
+         Assert (Left = 1 and then Right = 2, "Armenian's minima");
+         --  The languages under the GPL or LGPL.
+         Assert (Shown ("cs", "republika") = "re-pub-lika" and then Shown ("cs", "informace") = "in-for-mace"
+                 and then Shown ("sk", "republika") = "re-pub-lika"
+                 and then Shown ("hu", "magyarorszag") = "ma-gyar-or-szag"
+                 and then Shown ("id", "pembangunan") = "pem-ba-ngun-an"
+                 and then Shown ("lv", "programmatura") = "prog-ram-ma-tu-ra"
+                 and then Shown ("ga", "eagarthoir") = "eag-ar-thoir",
+                 "Czech, Slovak, Hungarian, Indonesian, Latvian, Irish");
+         Assert (Marked ("mk", [16#43C#, 16#430#, 16#43A#, 16#435#, 16#434#, 16#43E#, 16#43D#, 16#438#, 16#458#,
+                                16#430#]) = " 2 4 6 8", "Macedonian");
+         Assert (Marked ("sr", [16#440#, 16#430#, 16#441#, 16#442#, 16#430#, 16#432#, 16#459#, 16#430#, 16#45A#,
+                                16#435#]) = " 2 5 8", "Serbian in Cyrillic");
+         H.Minima ("xx", Left, Right);
+         Assert (Left = 2 and then Right = 2, "no patterns");
+      end;
+      --  A word past several windows: each repeat marked as alone.
+      declare
+         Huge : Unbounded_String;
+         Expected : Unbounded_String;
+      begin
+         for K in 1 .. 60 loop
+            Append (Huge, "hyphenation");
+            Append (Expected, (if K = 1 then "" else "-") & "hy-phen-ation");
+         end loop;
+         Assert (Shown ("en", Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Decode (To_String (Huge)))
+                 = To_String (Expected), "a word of 660 characters");
+      end;
       H.Set_Directory ("obj/no-patterns");
       Assert (Shown ("en", "hyphenation") = "hyphenation", "patterns that cannot be read");
       --  Blank lines, CR LF line ends, trailing blanks and lines that are not
@@ -3285,12 +3358,201 @@ begin
          Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "xhyphenation ")
               & "</p>", Room);
          Assert (Count ("~|") > 0, "hyphenated as one word " & Drawn);
-         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "<b>x</b>hyphenation ")
-              & "</p>", Room);
-         Assert (Count ("~") = 0, "a word that starts in another element is not hyphenated " & Drawn);
-         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "hyphenation<b>x</b> ")
-              & "</p>", Room);
-         Assert (Count ("~") = 0, "a word that ends in another element is not hyphenated " & Drawn);
+         declare
+            Whole : constant String := Drawn;
+         begin
+            Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Ada.Strings.Fixed."*" (6, "<i>x</i>hyphenation ")
+                 & "</p>", Room);
+            Assert (Drawn = Whole, "a word that starts in another element " & Drawn);
+            Lay ("<p lang='en' style='margin:0;hyphens:auto'>"
+                 & Ada.Strings.Fixed."*" (6, "x<i>hyphen</i>ation ") & "</p>", Room);
+            Assert (Drawn = Whole, "a word across three elements " & Drawn);
+         end;
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>"
+              & Ada.Strings.Fixed."*" (6, "xhyphen<span lang='xx'>ation</span> ") & "</p>", Room);
+         Assert (Count ("~") = 0, "a word of two languages is not hyphenated " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>"
+              & Ada.Strings.Fixed."*" (6, "xhyphen<span style='hyphens:none'>ation</span> ") & "</p>", Room);
+         Assert (Count ("~|") > 0 and then Ada.Strings.Fixed.Index (Drawn, "phen~|") = 0,
+                 "hyphens: none inside a word holds where it applies " & Drawn);
+      end;
+      --  In a paragraph laid out in both directions, the hyphen stands beside
+      --  the broken word: at the end of a left-to-right word's line, at the
+      --  left of a right-to-left one.
+      declare
+         Alef : constant String := Character'Val (16#D7#) & Character'Val (16#90#);
+         Bet : constant String := Character'Val (16#D7#) & Character'Val (16#91#);
+         Hebrew : constant String := Alef & Alef & Alef & Alef & Soft & Bet & Bet & Bet & Bet;
+      begin
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Alef & Bet & " " & Words & "</p>");
+         Assert (Count ("~|") > 0 and then (for all R of S.Flow.Rows => R.Width <= 150.01),
+                 "a left-to-right word in a paragraph of both directions " & Drawn);
+         Lay ("<p dir='rtl' style='margin:0'>" & Hebrew & " " & Hebrew & " " & Hebrew & " " & Hebrew & "</p>", 70);
+         Assert (Count ("~") > 0, "a right-to-left word's soft hyphen draws one " & Drawn);
+         for R of S.Flow.Rows loop
+            for G in R.Start_Glyph .. R.End_Glyph loop
+               if S.Flow.Items (G).First = S.Flow.Items (G).Limit then
+                  for Other in R.Start_Glyph .. R.End_Glyph loop
+                     Assert (Other = G or else S.Flow.Items (Other).X > S.Flow.Items (G).X,
+                             "the hyphen at the left of its right-to-left word");
+                  end loop;
+               end if;
+            end loop;
+         end loop;
+         --  A line that starts left to right and ends inside a Hebrew word:
+         --  the hyphen between the x and the Hebrew letters.
+         Lay ("<p style='margin:0'>x " & Alef & Alef & Alef & Alef & "-</p>", 600);
+         declare
+            Room : constant Positive := Positive (Float'Ceiling (S.Flow.Rows (1).Width)) + 1;
+            Row : Books.Layout.Line;
+            Hyphen_X, X_X : Float := -1.0;
+         begin
+            Lay ("<p style='margin:0'>x " & Hebrew & "</p>", Room);
+            Row := S.Flow.Rows (1);
+            Assert (S.Flow.Rows.Last_Index = 2, "broken at the soft hyphen " & Drawn);
+            for G in Row.Start_Glyph .. Row.End_Glyph loop
+               if S.Flow.Items (G).First = S.Flow.Items (G).Limit then
+                  Hyphen_X := S.Flow.Items (G).X;
+               elsif S.Flow.Items (G).Codepoint = Character'Pos ('x') then
+                  X_X := S.Flow.Items (G).X;
+               end if;
+            end loop;
+            Assert (Hyphen_X > X_X and then X_X >= 0.0, "the hyphen after the x " & Drawn);
+            for G in Row.Start_Glyph .. Row.End_Glyph loop
+               Assert (S.Flow.Items (G).Codepoint < 16#590# or else S.Flow.Items (G).X > Hyphen_X,
+                       "and before the Hebrew letters " & Drawn);
+            end loop;
+         end;
+      end;
+      --  A book that names no language is not hyphenated, unless a chapter
+      --  names its own.
+      declare
+         No_Language : constant String := Ada.Strings.Fixed.Replace_Slice
+           (Fixtures.OPF, Ada.Strings.Fixed.Index (Fixtures.OPF, "<dc:language>"),
+            Ada.Strings.Fixed.Index (Fixtures.OPF, "</dc:language>") + 13, "");
+         procedure Lay_Unnamed (Inside : String) is
+         begin
+            Fixtures.Write (File, Fixtures.Build
+              (Package_XML => No_Language,
+               Chapter_XML => "<html xmlns='http://www.w3.org/1999/xhtml'><body style='margin:0'>" & Inside
+                 & "</body></html>"));
+            Open (S, File, Font, 150, 600);
+            Assert (S.Status = OK and then S.Pub.Language = "", "a book of no language");
+         end Lay_Unnamed;
+      begin
+         Lay_Unnamed ("<p style='margin:0;hyphens:auto'>" & Words & "</p>");
+         Assert (Count ("~|") = 0, "not hyphenated " & Drawn);
+         Lay_Unnamed ("<p lang='en' style='margin:0;hyphens:auto'>" & Words & "</p>");
+         Assert (Count ("~|") > 0, "hyphenated in the chapter's language " & Drawn);
+      end;
+      --  hyphenate-limit-lines: no more consecutive lines end with a hyphen,
+      --  unless a line cannot break otherwise.
+      declare
+         function Most_In_A_Row return Natural is
+            Run, Most : Natural := 0;
+            D : constant String := Drawn;
+         begin
+            for K in D'Range loop
+               if D (K) = '|' then
+                  Run := (if K > D'First and then D (K - 1) = '~' then Run + 1 else 0);
+                  Most := Natural'Max (Most, Run);
+               end if;
+            end loop;
+            return Most;
+         end Most_In_A_Row;
+         Many : constant String := Ada.Strings.Fixed."*" (8, "hyphenation characterization ");
+      begin
+         --  At 200 pixels each word fits a line: a hyphen is a choice.
+         Lay ("<p lang='en' style='margin:0;hyphens:auto'>" & Many & "</p>", 200);
+         Assert (Most_In_A_Row >= 2, "consecutive hyphenated lines " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto;hyphenate-limit-lines:1'>" & Many & "</p>", 200);
+         Assert (Most_In_A_Row = 1 and then Count ("~|") >= 2, "at most one in a row " & Drawn);
+         --  One long word, with no other place to break: still hyphenated.
+         Lay ("<p lang='en' style='margin:0;hyphens:auto;hyphenate-limit-lines:1'>"
+              & Ada.Strings.Fixed."*" (4, "hyphenation") & "</p>", 60);
+         Assert (Most_In_A_Row >= 2, "where a line cannot break otherwise " & Drawn);
+         Lay ("<div style='-webkit-hyphenate-limit-lines:1'><p lang='en' style='margin:0;hyphens:auto'>" & Many
+              & "</p></div>", 200);
+         Assert (Most_In_A_Row = 1, "prefixed, inherited " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto;hyphenate-limit-lines:1;hyphenate-limit-lines:0'>"
+              & Many & "</p>", 200);
+         Assert (Most_In_A_Row = 1, "zero is invalid: the count before it holds " & Drawn);
+         Lay ("<p lang='en' style='margin:0;hyphens:auto;hyphenate-limit-lines:1;hyphenate-limit-lines:no-limit'>"
+              & Many & "</p>", 200);
+         Assert (Most_In_A_Row >= 2, "no-limit " & Drawn);
+         Lay ("<div style='hyphenate-limit-lines:1'><p lang='en' style='margin:0;hyphens:auto;"
+              & "hyphenate-limit-lines:no-limit'>" & Many & "</p></div>", 200);
+         Assert (Most_In_A_Row >= 2, "no-limit over an inherited limit " & Drawn);
+      end;
+      --  A table's columns are sized by the pieces hyphenation leaves of its
+      --  words, each with its hyphen: however narrow the page, the table
+      --  fits it and its first column breaks only where a hyphen goes,
+      --  where without hyphenation the word is cut anywhere. The widest
+      --  piece of "straightforward" is not its last, so it takes its hyphen.
+      for Long_Word in Boolean loop
+         declare
+            Table : constant String :=
+              "<table style='margin:0'><tr><td>" & (if Long_Word then "straightforward" else "characterization")
+              & "</td><td>Z</td></tr></table>";
+            --  Whether a row of the drawing but the last ends in a letter: the
+            --  word cut where no hyphen goes.
+            function Cut return Boolean is
+            begin
+               for K in Drawn'First + 1 .. Drawn'Last - 1 loop
+                  if Drawn (K) = '|' and then Drawn (K - 1) not in '~' | ' ' | '|' then
+                     return True;
+                  end if;
+               end loop;
+               return False;
+            end Cut;
+            function Right return Float is
+               Edge : Float := 0.0;
+            begin
+               for G of S.Flow.Items loop
+                  Edge := Float'Max (Edge, G.X + G.Advance);
+               end loop;
+               return Edge;
+            end Right;
+            Cuts : Natural := 0;
+         begin
+            for I in 18 .. 40 loop
+               Lay ("<div lang='en'>" & Table & "</div>", 4 * I);
+               if Cut then
+                  Cuts := Cuts + 1;
+               end if;
+               Lay ("<div lang='en' style='hyphens:auto'>" & Table & "</div>", 4 * I);
+               --  Below 88 pixels "straight-" and the Z beside it are wider
+               --  than the page.
+               Assert (not Cut and then (I < 22 or else Right <= Float (4 * I) + 0.5),
+                       "on the page, broken only where a hyphen goes " & Drawn & Right'Image & I'Image);
+            end loop;
+            Assert (Cuts > 0, "the word cut without hyphenation");
+         end;
+      end loop;
+      --  A break the patterns allow inside a cluster, between a letter and
+      --  its accent, is not taken: "characteriza" with a combining acute on
+      --  its last a.
+      declare
+         Acute : constant String := Character'Val (16#CC#) & Character'Val (16#81#);
+         Taken : Boolean := False;
+      begin
+         for I in 20 .. 45 loop
+            Lay ("<p lang='en' style='margin:0;hyphens:auto'>"
+                 & Ada.Strings.Fixed."*" (6, "characteriza" & Acute & "tion ") & "</p>", 4 * I);
+            Assert (Ada.Strings.Fixed.Index (Drawn, "|?") = 0 and then Ada.Strings.Fixed.Index (Drawn, "a~|") = 0,
+                    "no hyphen inside a cluster " & Drawn);
+            Taken := Taken or else Ada.Strings.Fixed.Index (Drawn, "a?~|") > 0;
+         end loop;
+         Assert (Taken, "the break after the cluster taken");
+         --  "separate" with an acute on its second a: the patterns break
+         --  before and inside "a" with its accent, not after it.
+         for I in 15 .. 40 loop
+            Lay ("<p lang='en' style='margin:0;hyphens:auto'>"
+                 & Ada.Strings.Fixed."*" (8, "sepa" & Acute & "rate ") & "</p>", 4 * I);
+            Assert (Ada.Strings.Fixed.Index (Drawn, "|?") = 0 and then Ada.Strings.Fixed.Index (Drawn, "?~|") = 0
+                    and then Ada.Strings.Fixed.Index (Drawn, "a~|") = 0,
+                    "only before the cluster " & Drawn);
+         end loop;
       end;
       Lay ("<p style='margin:0'>" & "aaaa" & Soft & "bbbb aaaa" & Soft & "bbbb aaaa" & Soft & "bbbb aaaa" & Soft
            & "bbbb</p>", 70);

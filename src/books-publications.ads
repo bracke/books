@@ -5,6 +5,7 @@ with Ada.Strings.Unbounded;
 with Books.Containers;
 with Books.Errors;
 with Books.Jobs;
+with Books.Metadata;
 with Books.Types;
 
 package Books.Publications is
@@ -85,6 +86,9 @@ package Books.Publications is
    type Publication is record
       ID : Types.Publication_ID := [others => 0];
       Package_Path, Version, Title, Creator, Language, Identifier : Text;
+      --  The package's metadata as a reader shows it; Title is its main
+      --  title and Creator its authors.
+      Info : Books.Metadata.Book_Metadata;
       Navigation, NCX : Text;
       RTL : Boolean := False;
       --  The package's rendition:layout is pre-paginated, and the size its

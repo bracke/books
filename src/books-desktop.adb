@@ -27,6 +27,7 @@ with Books.Jobs;
 with Books.Overlays;
 with Books.Errors; use Books.Errors;
 with Books.Localization; use Books.Localization;
+with Books.Publications;
 with Books.Navigation;
 with Books.Budgets;
 with Books.Limits;
@@ -94,6 +95,12 @@ package body Books.Desktop is
    package AT_Session renames Guikit.Accessibility.Session;
    use type A11y.Hosts.Request_Kind;
    package Paths renames Glfw.Windows.Drop.Paths;
+
+   --  The language to look a word of Book up in: the book's, else, for a
+   --  book that names none, the reader's.
+   function Lookup_Language (Book : Publications.Publication) return String is
+     (if Ada.Strings.Unbounded.Length (Book.Language) = 0 then Locale_Code
+      else Ada.Strings.Unbounded.To_String (Book.Language));
    type Inbox is new Paths.Receiver with record
       Pending : Paths.Path_Vectors.Vector;
    end record;
@@ -3397,7 +3404,7 @@ package body Books.Desktop is
             if Key = K.Enter and then Length (V.Lookup.Word) > 0 and then S /= null
               and then V.Lookup.Status in Lookups.Found_Local | Lookups.Missing_Local
             then
-               Lookups.Ask (To_String (V.Lookup.Word), To_String (S.Pub.Language), Lookups.Web);
+               Lookups.Ask (To_String (V.Lookup.Word), Lookup_Language (S.Pub), Lookups.Web);
                V.Lookup.Status := Lookups.Looking;
                V.Lookup.Text := To_Unbounded_String (Text ("lookup.looking_web"));
                V.Announcement := V.Lookup.Text;
@@ -3775,7 +3782,7 @@ package body Books.Desktop is
                else
                   V.Lookup := (Word => To_Unbounded_String (Word), Status => Lookups.Looking,
                                Text => To_Unbounded_String (Text ("lookup.looking")), others => <>);
-                  Lookups.Ask (Word, To_String (S.Pub.Language), Lookups.Local);
+                  Lookups.Ask (Word, Lookup_Language (S.Pub), Lookups.Local);
                end if;
                V.Announcement := V.Lookup.Text;
             end;

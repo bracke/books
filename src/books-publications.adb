@@ -444,8 +444,17 @@ package body Books.Publications is
             end if;
          end;
       end loop;
-      if P.Title = "" or else P.Language = "" or else P.Identifier = "" or else Spine = 0 then
+      --  A book without dc:language, which many EPUB 2 books are, opens as
+      --  one of no language: its chapters' own lang attributes still say.
+      if P.Title = "" or else P.Identifier = "" or else Spine = 0 then
          raise Invalid;
+      end if;
+      P.Info := Books.Metadata.Read (Tree, Metadata);
+      if Length (P.Info.Title) > 0 then
+         P.Title := P.Info.Title;
+      end if;
+      if Books.Metadata.Authors (P.Info) /= "" then
+         P.Creator := To_Unbounded_String (Books.Metadata.Authors (P.Info));
       end if;
       Validate_Fallbacks (P);
       if P.Manifest.Contains (Toc) then

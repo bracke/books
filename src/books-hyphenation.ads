@@ -10,10 +10,24 @@ package Books.Hyphenation is
    --  "" when Books has none for the language.
    function Patterns_For (Language : String) return String;
 
-   --  Where Word, a word of Language, may take a hyphen: none when Books has
-   --  no patterns for the language, the word is too short, longer than
-   --  Max_Word characters, or its patterns cannot be read.
-   Max_Word : constant := 64;
+   --  The fewest characters a word of Language keeps before and after a
+   --  hyphen, as its patterns' authors give them; 2 and 2 for a language
+   --  without patterns.
+   procedure Minima (Language : String; Left, Right : out Positive);
+
+   --  Calls Mark (K) for each K where a hyphen may follow the Kth of the
+   --  Length characters of a word of Language, which Letter (K) gives in
+   --  order. A word of any length is taken, a window of it at a time. None
+   --  is marked when Books has no patterns for the language, the word is
+   --  shorter than its minima allow, or its patterns cannot be read.
+   procedure Hyphenate
+     (Language : String;
+      Length   : Natural;
+      Letter   : not null access function (K : Positive) return Wide_Wide_Character;
+      Mark     : not null access procedure (K : Positive));
+
+   --  Where Word, a word of Language, may take a hyphen, as the procedure
+   --  marks them.
    function Hyphenate (Language : String; Word : Wide_Wide_String) return Breaks
      with Post => Hyphenate'Result'First = 1 and then Hyphenate'Result'Length = Word'Length;
 

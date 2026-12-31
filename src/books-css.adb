@@ -61,7 +61,7 @@ package body Books.CSS is
                      Col_Count, Col_Width, Col_Gap, Rule_Style, Rule_Width, Rule_Ink,
                      Col_Span, Col_Fill, Flow_Into_P, Flow_From_P, Region_Before_P, Region_After_P,
                      Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
-                     Text_Transform, Caps, Hyphens_P, Letters, Words_Apart, Content_P, Quotes_P,
+                     Text_Transform, Caps, Hyphens_P, Hyphen_Lines_P, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L,
                      Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P, Box_Shadow_P);
    subtype Line_Style is Property range Line_T .. Line_L;
@@ -390,6 +390,10 @@ package body Books.CSS is
          return Caps;
       elsif Name in "hyphens" | "-webkit-hyphens" | "-epub-hyphens" | "-moz-hyphens" | "-ms-hyphens" then
          return Hyphens_P;
+      elsif Name in "hyphenate-limit-lines" | "-webkit-hyphenate-limit-lines" | "-epub-hyphenate-limit-lines"
+                  | "-ms-hyphenate-limit-lines"
+      then
+         return Hyphen_Lines_P;
       elsif Name = "letter-spacing" then
          return Letters;
       elsif Name = "opacity" then
@@ -676,7 +680,7 @@ package body Books.CSS is
          declare
             Inherited : constant Boolean :=
               K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style | Text_Transform
-                 | Caps | Hyphens_P | Letters | Words_Apart | Quotes_P;
+                 | Caps | Hyphens_P | Hyphen_Lines_P | Letters | Words_Apart | Quotes_P;
             Source : constant Computed :=
               (if S = "inherit" or else (S = "unset" and then Inherited) then Parent
                else (Size => Base, others => <>));
@@ -754,6 +758,7 @@ package body Books.CSS is
                   C.Counter_Ops (Styles.Reset_Op) := Source.Counter_Ops (Styles.Reset_Op);
                when Text_Transform => C.Transform := Source.Transform;
                when Hyphens_P => C.Hyphens := Source.Hyphens;
+               when Hyphen_Lines_P => C.Hyphen_Lines := Source.Hyphen_Lines;
                when Caps => C.Caps := Source.Caps;
                when Letters => C.Letter_Spacing := Source.Letter_Spacing;
                when Words_Apart => C.Word_Spacing := Source.Word_Spacing;
@@ -1179,6 +1184,17 @@ package body Books.CSS is
             C.Hyphens :=
               (if S = "auto" then Auto_Hyphens elsif S = "manual" then Manual_Hyphens elsif S = "none" then No_Hyphens
                else raise Invalid);
+         when Hyphen_Lines_P =>
+            --  no-limit, or a count of lines; a count that is no integer, or
+            --  below one, is invalid.
+            if S = "no-limit" then
+               C.Hyphen_Lines := 0;
+            elsif S'Length in 1 .. 4 and then (for all Ch of S => Ch in '0' .. '9') and then Natural'Value (S) >= 1
+            then
+               C.Hyphen_Lines := Natural'Value (S);
+            else
+               raise Invalid;
+            end if;
          when Text_Transform =>
             C.Transform :=
               (if S = "none" then No_Transform elsif S = "uppercase" then Uppercase

@@ -24,6 +24,7 @@ package body Books.Hyphenation is
       Patterns : Pattern_Maps.Map;
       Exceptions : Exception_Maps.Map;
       Longest : Natural := 0;  --  The most letters in a pattern.
+      Longest_Exception : Natural := 0;  --  The most letters in an exception.
       Left, Right : Positive := 2;  --  The fewest characters before and after a hyphen.
    end record;
    type Table_Access is access constant Table;
@@ -83,7 +84,9 @@ package body Books.Hyphenation is
       Primary : constant String := (if Dash = 0 then Tag else Tag (Tag'First .. Dash - 1));
       function Has (Part : String) return Boolean is (Ada.Strings.Fixed.Index (Tag, Part) /= 0);
    begin
-      if Primary = "en" then
+      if Has ("-ethi") or else Primary in "am" | "ti" | "gez" | "tig" | "byn" | "wal" | "sgw" | "har" then
+         return "mul-ethi";
+      elsif Primary = "en" then
          return (if Has ("-gb") or else Has ("-au") or else Has ("-nz") or else Has ("-ie") or else Has ("-za")
                    or else Has ("-in")
                  then "en-gb" else "en-us");
@@ -94,14 +97,62 @@ package body Books.Hyphenation is
          return "nb";
       elsif Primary = "mn" then
          return "mn-cyrl";
-      elsif Primary in "nn" | "fr" | "es" | "pt" | "pl" | "it" | "da" | "cy" | "sl" | "la" | "lt" | "et" | "fi"
-                     | "eu" | "bg" | "be" | "oc" | "rm" | "tk" | "fur" | "pms"
+      elsif Primary = "la" then
+         return (if Has ("-x-classic") then "la-x-classic" elsif Has ("-x-liturgic") then "la-x-liturgic"
+                 else "la");
+      elsif Primary = "fi" then
+         return (if Has ("-x-school") then "fi-x-school" else "fi");
+      elsif Primary = "el" then
+         return (if Has ("-polyton") then "el-polyton" else "el-monoton");
+      elsif Primary = "zh" then
+         return (if Has ("-latn") then "zh-latn-pinyin" else "");
+      elsif Primary in "sr" | "sh" | "bs" | "cnr" then
+         --  Serbo-Croatian in either script; Serbian is written in Cyrillic
+         --  unless its tag says Latin.
+         return (if Has ("-latn") or else (Primary /= "sr" and then not Has ("-cyrl")) then "sh-latn"
+                 elsif Primary = "sr" then "sr-cyrl" else "sh-cyrl");
+      elsif Primary in "ku" | "kmr" then
+         return "kmr";
+      elsif Primary in "nn" | "fr" | "es" | "pt" | "pl" | "it" | "da" | "cy" | "sl" | "lt" | "et" | "eu" | "bg"
+                     | "be" | "oc" | "rm" | "tk" | "fur" | "pms"
+                     | "as" | "bn" | "gu" | "hi" | "kn" | "ml" | "mr" | "or" | "pa" | "ta" | "te" | "sa"
+                     | "cop" | "cu" | "pi" | "af" | "ca" | "eo" | "gl" | "grc" | "hr" | "hsb" | "ia" | "is"
+                     | "ka" | "nl" | "ru" | "sv" | "tr" | "uk"
+                     | "cs" | "sk" | "hu" | "lv" | "hy" | "id" | "mk" | "ga"
       then
          return Primary;
       else
          return "";
       end if;
    end Patterns_For;
+
+   --  The minima of a pattern file, from its header in hyph-utf8.
+   procedure File_Minima (File : String; Left, Right : out Positive) is
+   begin
+      if File in "as" | "bn" | "gu" | "hi" | "kn" | "ml" | "mr" | "or" | "pa" | "ta" | "te" | "mul-ethi"
+               | "cop" | "el-monoton" | "el-polyton" | "grc" | "fi-x-school"
+      then
+         Left := 1;
+         Right := 1;
+      elsif File in "cu" | "pi" | "zh-latn-pinyin" | "af" | "ka" | "hy" then
+         Left := 1;
+         Right := 2;
+      elsif File = "sa" then
+         Left := 1;
+         Right := 3;
+      elsif File in "en-us" | "en-gb" | "pt" | "cy" | "et" | "cs" | "sk" | "ga" then
+         Left := 2;
+         Right := 3;
+      else
+         Left := 2;
+         Right := 2;
+      end if;
+   end File_Minima;
+
+   procedure Minima (Language : String; Left, Right : out Positive) is
+   begin
+      File_Minima (Patterns_For (Language), Left, Right);
+   end Minima;
 
    --  A file's bytes; "" when it cannot be read.
    function Contents (Path : String) return String is
@@ -176,6 +227,7 @@ package body Books.Hyphenation is
          if Count > 0 then
             Marks (Count) := False;
             Result.Exceptions.Include (Letters (1 .. Count), Marks (1 .. Count));
+            Result.Longest_Exception := Natural'Max (Result.Longest_Exception, Count);
          end if;
       end Hyphenated;
 
@@ -185,58 +237,100 @@ package body Books.Hyphenation is
          Each_Line (Contents (Folder & "/" & File & ".pat"), Pattern'Access);
          Each_Line (Contents (Folder & "/" & File & ".hyp"), Hyphenated'Access);
       end if;
-      if File in "en-us" | "en-gb" | "pt" | "cy" | "et" then
-         Result.Right := 3;
-      end if;
+      File_Minima (File, Result.Left, Result.Right);
       Stored := Table_Access (Result);
       Cache.Store (File, Stored);
       return Stored;
    end Load;
 
-   function Hyphenate (Language : String; Word : Wide_Wide_String) return Breaks is
+   procedure Hyphenate
+     (Language : String;
+      Length   : Natural;
+      Letter   : not null access function (K : Positive) return Wide_Wide_Character;
+      Mark     : not null access procedure (K : Positive))
+   is
       File : constant String := Patterns_For (Language);
-      None : constant Breaks (1 .. Word'Length) := [others => False];
+      --  The gaps whose weights one window settles: those after its first
+      --  Core characters, the patterns that reach them read from Reach
+      --  characters on either side.
+      Core : constant := 256;
       T : Table_Access;
+
+      function Lower (K : Positive) return Wide_Wide_Character is
+        (Ada.Wide_Wide_Characters.Handling.To_Lower (Letter (K)));
+
+      --  Whether a hyphen may follow character K, by its minima.
+      function Kept (K : Positive) return Boolean is (K >= T.Left and then Length - K >= T.Right);
    begin
-      if File = "" or else Word'Length < 2 or else Word'Length > Max_Word then
-         return None;
+      if File = "" or else Length < 2 then
+         return;
       end if;
       T := Cache.Find (File);
       if T = null then
          T := Load (File);
       end if;
-      if Word'Length < T.Left + T.Right then
-         return None;
+      if Length < T.Left + T.Right or else T.Patterns.Is_Empty then
+         return;
+      end if;
+      if Length <= T.Longest_Exception then
+         declare
+            Word : Wide_Wide_String (1 .. Length);
+         begin
+            for K in Word'Range loop
+               Word (K) := Lower (K);
+            end loop;
+            if T.Exceptions.Contains (Word) then
+               declare
+                  Marks : constant Breaks := T.Exceptions (Word);
+               begin
+                  for K in Marks'Range loop
+                     if Marks (K) and then Kept (K) then
+                        Mark (K);
+                     end if;
+                  end loop;
+                  return;
+               end;
+            end if;
+         end;
       end if;
       declare
-         Lower : Wide_Wide_String (1 .. Word'Length);
-         Result : Breaks (1 .. Word'Length) := None;
+         Reach : constant Positive := T.Longest + 1;
+         Start : Positive := 1;
       begin
-         for K in Word'Range loop
-            Lower (K - Word'First + 1) := Ada.Wide_Wide_Characters.Handling.To_Lower (Word (K));
-         end loop;
-         if T.Exceptions.Contains (Lower) then
-            Result := T.Exceptions (Lower);
-         else
+         while Start < Length loop
             declare
-               --  The word between dots, as patterns mark its ends; Values (P)
-               --  is the most any pattern puts between Marked (P) and the next.
-               Marked : constant Wide_Wide_String := "." & Lower & ".";
+               Stop : constant Positive := Natural'Min (Length - 1, Start + Core - 1);
+               Lo : constant Positive := (if Start > Reach then Start - Reach else 1);
+               Hi : constant Positive := Natural'Min (Length, Stop + Reach);
+               --  Characters Lo .. Hi between dots where they are the word's ends,
+               --  as patterns mark them; Values (P) is the most any pattern puts
+               --  between Marked (P) and the next.
+               Before : constant Natural := Boolean'Pos (Lo = 1);
+               Marked : Wide_Wide_String (1 .. Hi - Lo + 1 + Before + Boolean'Pos (Hi = Length));
                Values : array (Marked'Range) of Character := [others => '0'];
             begin
+               if Lo = 1 then
+                  Marked (1) := '.';
+               end if;
+               for K in Lo .. Hi loop
+                  Marked (K - Lo + 1 + Before) := Lower (K);
+               end loop;
+               if Hi = Length then
+                  Marked (Marked'Last) := '.';
+               end if;
                for I in Marked'Range loop
-                  for Length in 1 .. Natural'Min (T.Longest, Marked'Last - I + 1) loop
+                  for Size in 1 .. Natural'Min (T.Longest, Marked'Last - I + 1) loop
                      declare
-                        Found : constant Pattern_Maps.Cursor := T.Patterns.Find (Marked (I .. I + Length - 1));
+                        Found : constant Pattern_Maps.Cursor := T.Patterns.Find (Marked (I .. I + Size - 1));
                      begin
                         if Pattern_Maps.Has_Element (Found) then
                            declare
                               Weights : constant String := Pattern_Maps.Element (Found);
                            begin
-                              --  Weights (K) stands before the pattern's Kth letter.
-                              for K in 1 .. Length + 1 loop
-                                 if I + K - 2 in Values'Range and then Weights (K) > Values (I + K - 2) then
-                                    Values (I + K - 2) := Weights (K);
+                              --  Weights (W) stands before the pattern's Wth letter.
+                              for W in 1 .. Size + 1 loop
+                                 if I + W - 2 in Values'Range and then Weights (W) > Values (I + W - 2) then
+                                    Values (I + W - 2) := Weights (W);
                                  end if;
                               end loop;
                            end;
@@ -244,19 +338,28 @@ package body Books.Hyphenation is
                      end;
                   end loop;
                end loop;
-               --  The word's Kth character is Marked (K + 1): an odd value
+               --  Character K is Marked (K - Lo + 1 + Before): an odd value
                --  between it and the next allows a hyphen.
-               for K in Result'Range loop
-                  Result (K) := Character'Pos (Values (K + 1)) mod 2 = 1;
+               for K in Start .. Stop loop
+                  if Character'Pos (Values (K - Lo + 1 + Before)) mod 2 = 1 and then Kept (K) then
+                     Mark (K);
+                  end if;
                end loop;
+               Start := Stop + 1;
             end;
-         end if;
-         for K in Result'Range loop
-            if K < T.Left or else Word'Length - K < T.Right then
-               Result (K) := False;
-            end if;
          end loop;
-         return Result;
       end;
+   end Hyphenate;
+
+   function Hyphenate (Language : String; Word : Wide_Wide_String) return Breaks is
+      Result : Breaks (1 .. Word'Length) := [others => False];
+      function Letter (K : Positive) return Wide_Wide_Character is (Word (Word'First + K - 1));
+      procedure Mark (K : Positive) is
+      begin
+         Result (K) := True;
+      end Mark;
+   begin
+      Hyphenate (Language, Word'Length, Letter'Access, Mark'Access);
+      return Result;
    end Hyphenate;
 end Books.Hyphenation;
