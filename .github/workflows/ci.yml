@@ -163,6 +163,14 @@ jobs:
         run: |
           alr --non-interactive build
           ./bin/books_tests
+      - name: Backtrace of a crashed suite
+        if: failure()
+        working-directory: books/tests
+        timeout-minutes: 20
+        env:
+          I18N_DATA_DIR: ${{ github.workspace }}/i18n/share/i18n
+        # The suite prints its results at the end, so a native crash shows nothing.
+        run: lldb --batch -o run -k "thread backtrace all" -k quit -- ./bin/books_tests
       - name: Windowless smokes
         working-directory: books
         # Each runs in seconds; a hang fails here, not at the job's limit.
