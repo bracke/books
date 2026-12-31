@@ -11,7 +11,7 @@ with Books.Printing;
 with Books.Reader;
 with Books.Rendering;
 with Fixtures;
-with GNAT.OS_Lib;
+with Books.Renderer_Probe;
 with Hostkit;
 with Hostkit.Host;
 with Hostkit.Printing;
@@ -107,16 +107,25 @@ procedure Test_Printing is
    begin
       --  Where starting a renderer without a window kills the process, as
       --  on macOS CI's Intel runners, the pages are not drawn.
+      --  The probe: a child that aborts or hangs is unsafe, one that cannot
+      --  be started says nothing, and the suite's own child agrees with Safe.
       declare
-         Args : GNAT.OS_Lib.Argument_List := [1 => new String'("--probe-vulkan")];
-         Lived : constant Boolean := GNAT.OS_Lib.Spawn (Ada.Command_Line.Command_Name, Args) = 0;
+         Self : constant String := Ada.Command_Line.Command_Name;
       begin
-         GNAT.OS_Lib.Free (Args (1));
-         if not Lived then
-            Ada.Text_IO.Put_Line ("SKIP printed pages: starting a renderer without a window ended its process");
-            return;
-         end if;
+         Assert (not Books.Renderer_Probe.Answers (Self, "--probe-abort"), "an aborted child is unsafe");
+         Assert (not Books.Renderer_Probe.Answers (Self, "--probe-hang", Most_Seconds => 1), "a hung child is unsafe");
+         Assert (Books.Renderer_Probe.Answers ("obj/no-such-program", "x"), "no child: as before the probe");
+         Assert (Books.Renderer_Probe.Answers (Self, Books.Renderer_Probe.Probe_Argument) = Books.Renderer_Probe.Safe,
+                 "the child's answer kept");
       end;
+      if not Books.Renderer_Probe.Safe then
+         --  Open refuses here instead of ending the process.
+         Books.Print_Jobs.Open (Work, S, Look, Choice, Result);
+         Assert (Result = Books.Print_Jobs.No_Renderer and then not Books.Print_Jobs.Renderer_Available,
+                 "refused where a renderer would end the process");
+         Ada.Text_IO.Put_Line ("SKIP printed pages: starting a renderer without a window ended its process");
+         return;
+      end if;
       Assert (Books.Rendering.Initialize (Font), "font");
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Long_Chapter));
       Books.Reader.Open (S, File, Font, 400, 320);

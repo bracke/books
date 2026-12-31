@@ -10,6 +10,7 @@ with Books.Containers;
 with Books.Errors; use Books.Errors;
 with Books.Jobs;
 with Books.Publications;
+with Books.Renderer_Probe;
 with Books.Localization; use Books.Localization;
 
 procedure Books_Main is
@@ -31,7 +32,9 @@ procedure Books_Main is
    end Inspect;
    Capped : constant Boolean := Books.Memory.Cap with Unreferenced;
 begin
-   if Argument_Count = 1 and then Argument (1) = "--version" then
+   if Argument_Count = 1 and then Argument (1) = Books.Renderer_Probe.Probe_Argument then
+      Books.Renderer_Probe.Run_Probe;
+   elsif Argument_Count = 1 and then Argument (1) = "--version" then
       Ada.Text_IO.Put_Line (Text ("title") & " " & Books_Config.Crate_Version);
    elsif Argument_Count = 1 and then Argument (1) = "--headless-smoke" then
       if not Complete then

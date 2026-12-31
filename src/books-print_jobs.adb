@@ -4,6 +4,7 @@ with Ada.Strings.Unbounded;
 with Ada.Unchecked_Deallocation;
 with Books.Errors;
 with Books.Locations;
+with Books.Renderer_Probe;
 with Books.Settings;
 with Guikit.Draw;
 with Guikit.Shared_Bytes;
@@ -53,12 +54,18 @@ package body Books.Print_Jobs is
    end Learn_Order;
 
    function Renderer_Available return Boolean is
-      Device : Guikit.Vulkan.Vulkan_Renderer;
-      Made : constant Boolean :=
-        Guikit.Vulkan.Initialize_Headless (Device, 16, 16) = Guikit.Vulkan.Vulkan_Swapchain_Ready;
    begin
-      Guikit.Vulkan.Shutdown (Device);
-      return Made;
+      if not Renderer_Probe.Safe then
+         return False;
+      end if;
+      declare
+         Device : Guikit.Vulkan.Vulkan_Renderer;
+         Made : constant Boolean :=
+           Guikit.Vulkan.Initialize_Headless (Device, 16, 16) = Guikit.Vulkan.Vulkan_Swapchain_Ready;
+      begin
+         Guikit.Vulkan.Shutdown (Device);
+         return Made;
+      end;
    end Renderer_Available;
 
    procedure Open
@@ -84,7 +91,9 @@ package body Books.Print_Jobs is
       --  column, which the page's width bounds.
       Item.View.Margin := 140;
       Item.View.Column := 1_400;
-      if not Rendering.Initialize (Item.Font) then
+      --  Where making the renderer would end the process, as MoltenVK does
+      --  on some Macs, the job is refused instead.
+      if not Renderer_Probe.Safe or else not Rendering.Initialize (Item.Font) then
          return;
       end if;
       if Guikit.Vulkan.Initialize_Headless (Item.Device, W, H) /= Guikit.Vulkan.Vulkan_Swapchain_Ready then

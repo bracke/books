@@ -23,13 +23,14 @@ package Books.Print_Jobs is
    --  @param Look The window's view, whose reading settings the pages keep.
    --  @param Choice What is printed, and on what paper.
    --  @param Result Ready; No_Renderer where no renderer without a window
-   --  can be made; Not_Laid_Out where the book does not open again.
+   --  can be made, or making one would end the process; Not_Laid_Out where the book does not open again.
    procedure Open
      (Item : in out Job; Source : Reader.Session; Look : Rendering.View; Choice : Printing.Options;
       Result : out Outcome);
 
    --  Whether a renderer without a window can be made here, as Open makes
-   --  one: False on a machine with no Vulkan device.
+   --  one: False on a machine with no Vulkan device, or where making one
+   --  would end the process (Books.Renderer_Probe).
    function Renderer_Available return Boolean;
 
    --  Draw the next page.
