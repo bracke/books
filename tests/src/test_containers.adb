@@ -362,6 +362,8 @@ begin
    Open (Fixtures.Basic);
    Assert (not Held (Book) and then ID = Fingerprint (Book), "no copy: read from the file");
    Fixtures.Write (Name, Fixtures.Build (Fixtures.Bad_CRC));
+   --  The same size; a time set apart, as the write may fall in the open's clock tick (Windows).
+   Assert (Hostkit.Metadata.Set_File_Times (Name, 1_600_000_000, 1_600_000_000), "a new time");
    Assert (Read (Book, "one.xhtml", Stop).Status = Source_Changed and then not Ready (Book), "changed");
    Open (Fixtures.Basic);
    Assert (ID = Fingerprint (Book), "identity");
