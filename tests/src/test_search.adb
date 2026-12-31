@@ -95,6 +95,64 @@ begin
       Assert (Status = OK and then Hit = (0, 0), "an empty pattern");
       Scan ([1 .. 40_000 => 'a'], "b", 0, False, Token, Hit, Wrap, Status, Pattern);
       Assert (Status = Too_Large, "a paragraph past the limit");
+      --  A pattern spans line breaks, never Books' NUL bytes; a dot stays
+      --  on its line, and ^ and $ match at every line's start and end.
+      declare
+         LF : constant Character := ASCII.LF;
+         --  Lines of a thousand bytes, line Line changed to Text at its start
+         --  or, with At_End, at its end.
+         function Lines (Count : Positive; Changes : String := ""; Line : Natural := 0; At_End : Boolean := False;
+                         Then_Text : String := "") return String is
+            Result : String (1 .. Count * 1000) := [others => 'x'];
+         begin
+            for I in 1 .. Count loop
+               Result (I * 1000) := LF;
+            end loop;
+            if Line > 0 then
+               if At_End then
+                  Result ((Line - 1) * 1000 + 1000 - Changes'Length .. Line * 1000 - 1) := Changes;
+               else
+                  Result ((Line - 1) * 1000 + 1 .. (Line - 1) * 1000 + Changes'Length) := Changes;
+               end if;
+               if Then_Text /= "" then
+                  Result (Line * 1000 + 1 .. Line * 1000 + Then_Text'Length) := Then_Text;
+               end if;
+            end if;
+            return Result;
+         end Lines;
+         type Line_List is array (Positive range <>) of Positive;
+         Edges : constant Line_List := [1, 15, 16, 17, 31, 32, 33, 97, 112, 113, 128, 129, 130, 250];
+      begin
+         Scan ("Kapitel" & LF & "Eins", "kapitel\seins", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Status = OK and then Hit = (0, 12), "a pattern across a line break" & Hit.First'Image);
+         Scan ("Kapitel" & LF & "Eins", "^eins", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Hit = (8, 12), "^ at a line's start");
+         Scan ("Kapitel" & LF & "Eins", "kapitel$", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Hit = (0, 7), "$ at its end");
+         Scan ("Kapitel" & LF & "Eins", "l.e", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Hit = (0, 0), "a dot stays on its line");
+         Scan ("a" & ASCII.NUL & "b", "a[^x]b", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Hit = (0, 0), "nor does a match cross Books' own text");
+         --  Wherever two lines' match stands, at a window's edge too.
+         for Line of Edges loop
+            Scan (Lines (300, "end", Line, At_End => True, Then_Text => "word"), "end\sword", 0, False, Token, Hit,
+                  Wrap, Status, Pattern);
+            Assert (Status = OK and then Hit = ((Line - 1) * 1000 + 996, (Line - 1) * 1000 + 1004),
+                    "two lines' match at line" & Line'Image & Hit.First'Image);
+         end loop;
+         --  A match forty lines long, found whole.
+         declare
+            Text : String := Lines (200, "start", 10);
+         begin
+            Text (49_996 .. 49_999) := "stop";
+            Scan (Text, "start[^#]*stop", 0, False, Token, Hit, Wrap, Status, Pattern);
+            Assert (Status = OK and then Hit = (9_000, 49_999), "a long match" & Hit.First'Image & Hit.Limit'Image);
+            Scan (Text, "stop", 0, False, Token, Hit, Wrap, Status, Pattern);
+            Assert (Hit = (49_995, 49_999), "and one far on");
+         end;
+         Scan ([1 .. 200_000 => 'a'] & LF & "b", "b", 0, False, Token, Hit, Wrap, Status, Pattern);
+         Assert (Status = Too_Large, "a line past the limit");
+      end;
    end;
    Token.Cancel;
    Scan ("abc", "ab", 0, False, Token, Hit, Wrap, Status, (Regular => True, others => <>));

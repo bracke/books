@@ -169,50 +169,117 @@ package body Books.Search is
          end if;
       end Take;
 
-      --  The query as a regular expression, matched paragraph by paragraph:
-      --  line breaks and the NUL bytes standing for text Books adds itself
-      --  end the text a match may span.
+      --  The query as a regular expression. A match may span line breaks
+      --  (\s or [^x] take them; a dot does not, and ^ and $ match at
+      --  every line's start and end), never the NUL bytes standing for text
+      --  Books adds itself. It is matched over windows of whole lines, each
+      --  begun an eighth of a window past the last: a line may be a quarter
+      --  of a window long (32 KiB), and a match up to three eighths (48 KiB)
+      --  is found whole wherever it begins.
       procedure Match_Pattern is
          Compiled : constant Regexp.Compile_Result :=
            Regexp.Compile (Query, Character_Mode => Regexp.UTF_8_Mode);
          use type Regexp.Compile_Status, Regexp.Match_Status;
          Settings_Of : constant Regexp.Match_Options :=
            (Case_Sensitive => Settings.Match_Case, Whole_Word => Settings.Whole_Word,
-            Character_Mode => Regexp.UTF_8_Mode, Max_Steps => 1_000_000, others => <>);
-         Start : Integer := Content'First;
+            Multiline_Anchors => True, Character_Mode => Regexp.UTF_8_Mode, Max_Steps => 8_000_000,
+            others => <>);
+         Window : constant := 131_072;
+         Step : constant := Window / 8;
+         Longest_Line : constant := Window / 4;
+         --  Where the next match may begin.
+         P : Integer := Content'First;
+         --  Where the line holding Index begins: past the line break or the
+         --  NUL before it.
+         function Line_Start (Index : Integer) return Integer is
+            I : Integer := Index;
+         begin
+            while I > Content'First and then Content (I - 1) not in ASCII.LF | ASCII.NUL loop
+               I := I - 1;
+               if Index - I > Longest_Line then
+                  raise Limit_Error;
+               end if;
+            end loop;
+            return I;
+         end Line_Start;
       begin
          if Compiled.Status /= Regexp.Compile_Ok then
             Status := Invalid_Pattern;
             return;
          end if;
-         for I in Content'Range loop
-            if I - Start > 32_768 then
-               raise Limit_Error;
-            elsif Content (I) in ASCII.LF | ASCII.NUL or else I = Content'Last then
+         while P <= Content'Last loop
+            if Stop.Requested then
+               raise Cancel;
+            end if;
+            if Content (P) = ASCII.NUL then
+               P := P + 1;
+            else
                declare
-                  Last : constant Integer := (if Content (I) in ASCII.LF | ASCII.NUL then I - 1 else I);
-                  Line : constant String (1 .. Integer'Max (0, Last - Start + 1)) := Content (Start .. Last);
-                  From : Positive := 1;
-                  Found : Regexp.Match_Result;
+                  First : constant Integer := Line_Start (P);
+                  Last : Integer := First;
+                  Region_End : Boolean;
+                  Since_Break : Natural := 0;
                begin
-                  while From <= Line'Length loop
-                     if Stop.Requested then
-                        raise Cancel;
-                     end if;
-                     Found := Regexp.Find_From (Compiled.Expression, Line, From, Settings_Of);
-                     exit when Found.Status /= Regexp.Match_Ok;
-                     if Found.Last >= Found.First then
-                        Take ((Start - Content'First + Found.First - 1, Start - Content'First + Found.Last));
-                        From := Found.Last + 1;
-                     else
-                        From := Found.First + 1;
+                  --  The window: to the next NUL or the text's end, at most a
+                  --  window long, and then back to a line's end; no line in
+                  --  it longer than a quarter of a window.
+                  while Last < Content'Last and then Content (Last + 1) /= ASCII.NUL
+                    and then Last + 1 - First < Window
+                  loop
+                     Last := Last + 1;
+                     Since_Break := (if Content (Last) = ASCII.LF then 0 else Since_Break + 1);
+                     if Since_Break > Longest_Line then
+                        raise Limit_Error;
                      end if;
                   end loop;
-                  if Found.Status = Regexp.Match_Limit_Exceeded then
-                     raise Limit_Error;
+                  Region_End := Last = Content'Last or else Content (Last + 1) = ASCII.NUL;
+                  if not Region_End then
+                     while Last >= P and then Content (Last) /= ASCII.LF loop
+                        Last := Last - 1;
+                     end loop;
+                     if Last <= P then
+                        raise Limit_Error;
+                     end if;
+                     Last := Last - 1;
                   end if;
+                  declare
+                     Text : constant String (1 .. Last - First + 1) := Content (First .. Last);
+                     Found : constant Regexp.Match_Result :=
+                       Regexp.Find_From (Compiled.Expression, Text, P - First + 1, Settings_Of);
+                     At_First : constant Integer := First + Found.First - 1;
+                     At_Last : constant Integer := First + Found.Last - 1;
+                  begin
+                     if Found.Status = Regexp.Match_Limit_Exceeded then
+                        raise Limit_Error;
+                     elsif Found.Status /= Regexp.Match_Ok then
+                        if Region_End then
+                           P := Last + 1;
+                        else
+                           --  No match begins before the next window, a
+                           --  line start a quarter of a window on.
+                           P := Integer'Max (P + 1, First + Step);
+                           while P <= Last and then Content (P - 1) /= ASCII.LF loop
+                              P := P + 1;
+                           end loop;
+                           if P > Last then
+                              P := Last + 2;
+                           end if;
+                        end if;
+                     elsif not Region_End and then At_Last > Last - Step and then Line_Start (At_First) > First
+                     then
+                        --  It may go on past the window: taken again from its
+                        --  own line, with the window's room after it.
+                        P := At_First;
+                     else
+                        if At_Last >= At_First then
+                           Take ((At_First - Content'First, At_Last - Content'First + 1));
+                           P := At_Last + 1;
+                        else
+                           P := At_First + 1;
+                        end if;
+                     end if;
+                  end;
                end;
-               Start := I + 1;
             end if;
          end loop;
       end Match_Pattern;
