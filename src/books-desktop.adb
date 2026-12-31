@@ -30,6 +30,10 @@ with Books.Localization; use Books.Localization;
 with Books.Publications;
 with Books.Exchange;
 with Books.Quotes;
+with Books.Quote_Cards;
+with Books.CFI;
+with Books.Vocabulary;
+with Hostkit.Image_Clipboard;
 with Books.Navigation;
 with Books.Budgets;
 with Books.Limits;
@@ -353,6 +357,8 @@ package body Books.Desktop is
       Never : Jobs.Cancellation;
       Stats_Written : Ada.Calendar.Time := Ada.Calendar.Clock;
       Stats_Writable : Boolean := False;
+      --  Whether the words looked up are kept (Books.Vocabulary).
+      Words_Writable : Boolean := False;
       --  Page turns: the page last drawn, and whether the system asks for
       --  less motion (read at start and when the window comes to the front).
       Turns : Rendering.Turn_Watch := (Start => Ada.Calendar.Clock, others => <>);
@@ -1726,6 +1732,9 @@ package body Books.Desktop is
                           Now, Reader.At_Book_End (S.all, (if V.Display = Spread then 2 else 1)));
          if Stats_Writable and then V.Stats.Dirty and then Now - Stats_Written >= 60.0 then
             Stats_Writable := Statistics.Save (Store, V.Stats);
+            if Words_Writable and then V.Vocab.Dirty and then not Vocabulary.Save (Store, V.Vocab) then
+               V.Save_Failed := True;
+            end if;
             Stats_Written := Now;
          end if;
       end Track_Reading;
@@ -2114,6 +2123,9 @@ package body Books.Desktop is
          if Stats_Writable and then not Statistics.Save (Store, V.Stats) then
             V.Save_Failed := True;
          end if;
+         if Words_Writable and then not Vocabulary.Save (Store, V.Vocab) then
+            V.Save_Failed := True;
+         end if;
          for Window in 1 .. Window_Count loop
             Serve (Window);
             while V.Count > 0 loop
@@ -2379,11 +2391,13 @@ package body Books.Desktop is
                Settings.Close_Other_Tabs | Settings.Close_Tabs_Right | Settings.Tab_To_Window => K.Unknown,
                Settings.Reopen_Tab => K.T, Settings.Export_JSON | Settings.Export_MD => K.E,
                Settings.Import_Marks => K.M, Settings.Print => K.P,
-               Settings.Copy_Text | Settings.Copy_Formatted | Settings.Copy_Quote => K.C, Settings.Select_All => K.A,
+               Settings.Copy_Text | Settings.Copy_Formatted | Settings.Copy_Quote => K.C, Settings.Quote_Card => K.K,
+               Settings.Select_All => K.A,
                Settings.Find => K.F,
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
                Settings.Annotations => K.M, Settings.Contents => K.T, Settings.Information => K.I,
+               Settings.Words => K.W,
                Settings.Previous_Chapter => K.Page_Up, Settings.Next_Chapter => K.Page_Down,
                Settings.Go_Page => K.G, Settings.Back => K.Left, Settings.Forward => K.Right,
                Settings.Enlarge => K.Equal,
@@ -2415,18 +2429,28 @@ package body Books.Desktop is
                             | Settings.Copy_Formatted
                             | Settings.Previous_Hit
                             | Settings.Reset_Book | Settings.Reopen_Tab,
-                          Alt => Item in Settings.Back | Settings.Forward | Settings.Copy_Quote, others => <>));
+                          Alt => Item in Settings.Back | Settings.Forward | Settings.Copy_Quote | Settings.Quote_Card,
+                          others => <>));
             end if;
          end Invoke;
          function Safe_Export return Boolean is
             Path : constant String := To_String (V.Buffer);
          begin
-            if Path = "" or else Hostkit.Fs.Is_Link (Path) or else Hostkit.Fs.Is_Same_Or_Inside
-              (Hostkit.Fs.Canonical_Path (Ada.Directories.Containing_Directory (Path)),
-               Hostkit.Fs.Canonical_Path (Files.Directory))
-            then
+            if Path = "" or else Hostkit.Fs.Is_Link (Path) then
                return False;
             end if;
+            declare
+               Folder : constant String := Ada.Directories.Containing_Directory (Path);
+               --  A folder not made yet (KOReader's .sdr) judged by the one it is in.
+               Real : constant String :=
+                 (if Hostkit.Fs.Canonical_Path (Folder) /= "" then Hostkit.Fs.Canonical_Path (Folder)
+                  else Hostkit.Fs.Canonical_Path (Ada.Directories.Containing_Directory (Folder)));
+            begin
+               if Real = "" or else Hostkit.Fs.Is_Same_Or_Inside (Real, Hostkit.Fs.Canonical_Path (Files.Directory))
+               then
+                  return False;
+               end if;
+            end;
             if not Hostkit.Fs.Entry_Is_Absent (Path) then
                for I in 1 .. V.Count loop
                   if Hostkit.Fs.Real_Path (Path) = Hostkit.Fs.Real_Path (To_String (Tabs (I).Path)) then
@@ -3344,11 +3368,60 @@ package body Books.Desktop is
                   end if;
                   Changed (True);
                   V.Input := Reading;
-               elsif V.Input in Save_JSON | Save_MD | Confirm_Replace then
+               elsif V.Input in Save_JSON | Save_MD | Save_Words | Save_Card | Confirm_Replace then
                   if V.Input /= Confirm_Replace and then Length (V.Buffer) > 0
                     and then not Hostkit.Fs.Entry_Is_Absent (To_String (V.Buffer))
                   then
+                     V.Replacing := V.Input;
                      V.Input := Confirm_Replace;
+                  elsif (if V.Input = Confirm_Replace then V.Replacing else V.Input) = Save_Words then
+                     --  The words looked up, for Anki, as CSV or Markdown by the extension.
+                     S.Notice := (if Safe_Export and then Vocabulary.Export
+                                  (V.Vocab, To_String (V.Buffer), V.Input = Confirm_Replace)
+                                  then OK else Save_Error);
+                     V.Input := Reading;
+                  elsif (if V.Input = Confirm_Replace then V.Replacing else V.Input) = Save_Card then
+                     --  The passage as a picture: a PNG, and on the clipboard where
+                     --  the host takes a picture there (Windows).
+                     declare
+                        Card : Imagelib.Image;
+                        Status : Books.Errors.Code;
+                        Language : constant String :=
+                          (if Length (S.Pub.Language) > 0 then To_String (S.Pub.Language) else Locale_Code);
+                     begin
+                        Quote_Cards.Draw (S.all, Font, To_String (V.Card_Text), To_String (S.Pub.Creator),
+                                          To_String (S.Pub.Title), Language, Card, Status);
+                        if Status /= OK then
+                           S.Notice := Status;
+                        elsif Safe_Export and then Files.Write
+                          (To_String (V.Buffer), Quote_Cards.PNG (Card), V.Input = Confirm_Replace)
+                        then
+                           S.Notice := OK;
+                           declare
+                              use type Ada.Streams.Stream_Element_Offset;
+                              Data : constant String := Quote_Cards.PNG (Card);
+                              Png : Ada.Streams.Stream_Element_Array (1 .. Data'Length);
+                              Pixels : Ada.Streams.Stream_Element_Array
+                                (1 .. Ada.Streams.Stream_Element_Offset (Card.Pixels.Length));
+                              K : Ada.Streams.Stream_Element_Offset := 0;
+                              Ignored : Boolean with Unreferenced;
+                           begin
+                              for C of Data loop
+                                 K := K + 1;
+                                 Png (K) := Character'Pos (C);
+                              end loop;
+                              K := 0;
+                              for B of Card.Pixels loop
+                                 K := K + 1;
+                                 Pixels (K) := B;
+                              end loop;
+                              Ignored := Hostkit.Image_Clipboard.Put (Card.Width, Card.Height, Pixels, Png);
+                           end;
+                        else
+                           S.Notice := Save_Error;
+                        end if;
+                     end;
+                     V.Input := Reading;
                   else
                      --  The format the path's extension names: a Calibre,
                      --  KOReader or Readwise file, else JSON or Markdown.
@@ -3719,6 +3792,7 @@ package body Books.Desktop is
                               Index : constant Natural :=
                                 (if V.Notes then Note_At_Row (V, S.all, Row + 1) else First_Row (V) + Row);
                               Last : constant Natural := (if V.Notes then S.Marks.Last_Index
+                                                         elsif V.Words then V.Vocab.Words.Last_Index
                                                          else S.Guide.Lists (V.Section).Last_Index);
                            begin
                               if Index in 1 .. Last then
@@ -3803,6 +3877,17 @@ package body Books.Desktop is
                   V.Lookup := (Word => To_Unbounded_String (Word), Status => Lookups.Looking,
                                Text => To_Unbounded_String (Text ("lookup.looking")), others => <>);
                   Lookups.Ask (Word, Lookup_Language (S.Pub), Lookups.Local);
+                  --  Kept in the words looked up, with its sentence and place.
+                  declare
+                     From : constant Natural := Natural'Min (S.Selection_Start, Length (S.Doc.Visible));
+                     Till : constant Natural := Natural'Min (S.Selection_End, Length (S.Doc.Visible));
+                  begin
+                     Vocabulary.Add
+                       (V.Vocab, Word, Lookup_Language (S.Pub),
+                        (if Till > From then Vocabulary.Context_Of (To_String (S.Doc.Visible), From, Till) else ""),
+                        To_String (S.Pub.Title), To_String (S.Path),
+                        CFI.Point (S.Pub, S.Doc.Occurrence, CFI.Local (S.Doc, From)));
+                  end;
                end if;
                V.Announcement := V.Lookup.Text;
             end;
@@ -3874,6 +3959,15 @@ package body Books.Desktop is
             end if;
          elsif E.Primary and then Key = K.N then
             Prompt (New_Note);
+         elsif E.Primary and then Key = K.E and then V.Panel and then V.Words then
+            --  The words looked up, written for study.
+            Prompt (Save_Words);
+         elsif E.Primary and then E.Alt and then Key = K.K and then
+           (S.Selection_End > S.Selection_Start or else not S.Completed.Is_Empty)
+         then
+            --  The passage as a card to share.
+            V.Card_Text := To_Unbounded_String (Reader.Selected_Text (S.all));
+            Prompt (Save_Card);
          elsif E.Primary and then E.Shift and then Key = K.M then
             --  Marks from a Calibre, KOReader or Books file.
             Prompt (Load_Marks);
@@ -3929,7 +4023,7 @@ package body Books.Desktop is
             end if;
          elsif Key = K.F9 then
             V.Panel_Width := Integer'Max (160, Integer'Min (560, V.Panel_Width + (if E.Shift then -20 else 20)));
-         elsif Key in K.T | K.M | K.I | K.Escape then
+         elsif Key in K.T | K.M | K.I | K.Escape or else (Key = K.W and then not E.Primary) then
             if Key = K.Escape then
                --  The query's matches no longer painted; the video played
                --  in place stopped.
@@ -3939,10 +4033,36 @@ package body Books.Desktop is
                end if;
             end if;
             V.Panel := Key /= K.Escape and then
-              (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I));
+              (not V.Panel or else V.Notes /= (Key = K.M) or else V.Info /= (Key = K.I)
+               or else V.Words /= (Key = K.W));
             V.Notes := Key = K.M;
             V.Info := Key = K.I;
+            V.Words := Key = K.W;
             V.Selected := 1;
+         elsif V.Panel and then V.Words then
+            declare
+               Last : constant Natural := V.Vocab.Words.Last_Index;
+            begin
+               if Key in K.Up | K.Down then
+                  V.Selected := Integer'Max (1, Integer'Min (Last, V.Selected + (if Key = K.Down then 1 else -1)));
+               elsif Key = K.Enter and then V.Selected in 1 .. Last then
+                  --  Its book opened where it was looked up.
+                  declare
+                     W : constant Vocabulary.Word_Entry := V.Vocab.Words (Last - V.Selected + 1);
+                  begin
+                     if Length (W.Path) > 0 and then not Hostkit.Fs.Entry_Is_Absent (To_String (W.Path)) then
+                        Add (To_String (W.Path) & (if Length (W.Spot) > 0 then "#" & To_String (W.Spot) else ""));
+                     end if;
+                  end;
+               elsif Key = K.Delete and then V.Selected in 1 .. Last then
+                  declare
+                     ID : constant String := To_String (V.Vocab.Words (Last - V.Selected + 1).ID);
+                  begin
+                     Vocabulary.Remove (V.Vocab, ID);
+                     V.Selected := Integer'Max (1, Integer'Min (V.Selected, V.Vocab.Words.Last_Index));
+                  end;
+               end if;
+            end;
          elsif V.Panel and then V.Notes then
             if Key in K.Up | K.Down then
                --  To the next note shown, past those the filter hides.
@@ -3974,7 +4094,7 @@ package body Books.Desktop is
                   V.Origin := V.Caret;
                end if;
             end if;
-         elsif V.Panel and then not V.Info and then Key in K.Up | K.Down | K.Enter | K.Tab then
+         elsif V.Panel and then not V.Info and then not V.Words and then Key in K.Up | K.Down | K.Enter | K.Tab then
             declare
                List : Navigation.Links.Vector renames S.Guide.Lists (V.Section);
             begin
@@ -5345,6 +5465,67 @@ package body Books.Desktop is
          Drain;
          if V.Lookup.Status /= Lookups.Idle then
             return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The word looked up kept, with its book and place: the words panel
+         --  (W) lists it, Ctrl+E writes the words for Anki, and Ctrl+Alt+K
+         --  saves the selected passage as a picture.
+         if Reader.Selected_Text (Active.all) /= "" then
+            if V.Vocab.Words.Is_Empty or else Length (V.Vocab.Words.Last_Element.Spot) = 0
+              or else V.Vocab.Words.Last_Element.Path /= Active.Path
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.W);
+            Drain;
+            if not V.Panel or else not V.Words or else V.Notes or else V.Info then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.E, True);
+            Drain;
+            if V.Input /= Save_Words then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            V.Buffer := Scratch & "/words.tsv";
+            Press (K.Enter);
+            Drain;
+            if V.Input /= Reading or else Active.Notice /= OK
+              or else Hostkit.Fs.Entry_Is_Absent (To_String (Scratch) & "/words.tsv")
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  Enter: the word's book shown where it was looked up.
+            Press (K.Enter);
+            Drain;
+            if V.Panel then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.K, True, Alt => True);
+            Drain;
+            if V.Input /= Save_Card or else V.Card_Text = "" then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            V.Buffer := Scratch & "/card.png";
+            Press (K.Enter);
+            Drain;
+            if V.Input /= Reading or else Active.Notice /= OK
+              or else Hostkit.Fs.Entry_Is_Absent (To_String (Scratch) & "/card.png")
+            then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            --  Again: asked first whether to replace it.
+            Press (K.K, True, Alt => True);
+            Drain;
+            V.Buffer := Scratch & "/card.png";
+            Press (K.Enter);
+            Drain;
+            if V.Input /= Confirm_Replace or else V.Replacing /= Save_Card then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
+            Press (K.Enter);
+            Drain;
+            if V.Input /= Reading or else Active.Notice /= OK then
+               return Failed (GNAT.Source_Info.Line);
+            end if;
          end if;
          Reader.Clear_Selection (Active.all);
          --  The settings panel: line spacing a step past 100 %, hyphenation
@@ -6729,6 +6910,7 @@ package body Books.Desktop is
          Persistent := Files.Acquire (Store, Files.Directory);
          V.Save_Failed := not Persistent or else not Settings.Load (Store, V.Preferences);
          Stats_Writable := Persistent and then Statistics.Load (Store, V.Stats);
+         Words_Writable := Persistent and then Vocabulary.Load (Store, V.Vocab);
          Reduced_Motion := not Headless and then Hostkit.Appearance.Reduced_Motion;
          Select_Language (V.Preferences.Locale);
          V.Width := V.Preferences.Width;

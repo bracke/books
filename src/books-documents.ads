@@ -148,9 +148,12 @@ package Books.Documents is
    --  A chapter DRM locks (its manifest item Locked) is built as a paragraph
    --  of Locked_Text, with the scheme's name where it is known, all of it
    --  Generated: drawn, but no text of the book.
+   --  Markup, where it is given, is an XHTML document built in its place, as
+   --  chapter ID of the book, with its own styles and no book's: a passage
+   --  laid out on its own (Books.Quote_Cards).
    procedure Load
      (Book : in out Containers.Source; P : Publications.Publication; ID : Types.Occurrence_ID;
       Stop : Jobs.Cancellation; Result : out Chapter; Status : out Errors.Code;
       Options : Styles.Preferences := (others => <>); Load_Images : Boolean := False;
-      Locked_Text : String := Default_Locked_Text);
+      Locked_Text : String := Default_Locked_Text; Markup : String := "");
 end Books.Documents;

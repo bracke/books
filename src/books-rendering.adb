@@ -258,7 +258,7 @@ package body Books.Rendering is
          when Table_Of_Contents | Find_Text | Mark | Notes_List => Shown (S));
    function Tool_On (V : View; S : access constant Reader.Session; Action : Tool) return Boolean is
      (case Action is
-         when Table_Of_Contents => V.Panel and then not (V.Notes or else V.Info),
+         when Table_Of_Contents => V.Panel and then not (V.Notes or else V.Info or else V.Words),
          when Notes_List => V.Panel and then V.Notes,
          when Mark => Shown (S) and then Reader.Mark_At_Page (S.all) > 0,
          when Fullscreen => V.Full_Screen,
@@ -3471,6 +3471,7 @@ package body Books.Rendering is
             Prompt : constant String := Text (case V.Input is
                          when Opening => "open", when Searching => "find", when New_Note | Edit_Note => "note",
                          when Save_JSON => "json", when Save_MD => "markdown", when Load_Marks => "import",
+                         when Save_Words => "words_export", when Save_Card => "card",
                          when Confirm_Replace => "overwrite",
                          when Results_List => (if S /= null and then S.Truncated then "partial" else "results"),
                          when Unsaved_Close | Unsaved_Quit => "unsaved",
@@ -3916,6 +3917,34 @@ package body Books.Rendering is
                         end loop;
                      end;
                   end;
+               end;
+            elsif V.Panel and then V.Words then
+               --  The words looked up, newest first: the word and its sentence.
+               Box (0, Toolbar_Top (V) + P (58), Sidebar (V), V.Height - P (96) - Toolbar_Top (V), Pane_Color);
+               Label (Text ("words") & " (" & Ada.Strings.Fixed.Trim (V.Vocab.Words.Last_Index'Image, Ada.Strings.Left)
+                      & ")", P (12), Toolbar_Top (V) + P (88), Sidebar (V));
+               declare
+                  Y : Natural := Toolbar_Top (V) + P (122);
+                  Last : constant Natural := V.Vocab.Words.Last_Index;
+               begin
+                  if Last = 0 then
+                     Label (Text ("words.none"), P (12), Y, Sidebar (V) - P (6));
+                  end if;
+                  for I in First_Row (V) .. Last loop
+                     exit when Y > V.Height - P (40);
+                     if I = V.Selected then
+                        Box (0, Y - P (20), Sidebar (V), P (28), Selection_Color);
+                     end if;
+                     declare
+                        W : Vocabulary.Word_Entry renames V.Vocab.Words (Last - I + 1);
+                        Caption : constant String :=
+                          To_String (W.Word) & (if Length (W.Context) > 0 then "  " & To_String (W.Context) else "");
+                     begin
+                        Describe (Role_Button, Caption, 0, Y - P (20), Sidebar (V), P (28), Selected => I = V.Selected);
+                        Label (Caption, P (12), Y, Sidebar (V) - P (6));
+                     end;
+                     Y := Y + P (28);
+                  end loop;
                end;
             elsif V.Panel and then V.Notes then
                Box (0, Toolbar_Top (V) + P (58), Sidebar (V), V.Height - P (96) - Toolbar_Top (V), Pane_Color);

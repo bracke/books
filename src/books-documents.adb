@@ -296,7 +296,7 @@ package body Books.Documents is
      (Book : in out Containers.Source; P : Publications.Publication; ID : Types.Occurrence_ID;
       Stop : Jobs.Cancellation; Result : out Chapter; Status : out Code;
       Options : Preferences := (others => <>); Load_Images : Boolean := False;
-      Locked_Text : String := Default_Locked_Text)
+      Locked_Text : String := Default_Locked_Text; Markup : String := "")
    is
       Locked : Boolean := False;
       Sheet : Styles.Table.Vector;
@@ -2261,9 +2261,11 @@ package body Books.Documents is
       end if;
       Result.Path := P.Manifest (P.Spine (Positive (ID)).Reference).Path;
       Result.Occurrence := ID;
-      Locked := P.Manifest (P.Spine (Positive (ID)).Reference).Locked;
+      Locked := P.Manifest (P.Spine (Positive (ID)).Reference).Locked and then Markup = "";
       Result.Locked := Locked;
-      if Locked then
+      if Markup /= "" then
+         XML.Parse (Markup, Stop, Result.Tree, Status, Mixed => True);
+      elsif Locked then
          declare
             Name : constant String := Publications.Scheme_Name (P.DRM);
             Said : constant String := (if Name = "" then Locked_Text else Locked_Text & " (" & Name & ")");
@@ -2288,12 +2290,12 @@ package body Books.Documents is
          return;
       elsif Locked then
          null;
-      elsif P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type = "image/svg+xml" then
+      elsif Markup = "" and then P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type = "image/svg+xml" then
          Wrap_Drawing;
       elsif Result.Tree (1).Name /= "html" or else Result.Tree (1).URI /= HTML then
          raise Invalid;
       end if;
-      if P.Spine (Positive (ID)).Fixed and then not Locked then
+      if P.Spine (Positive (ID)).Fixed and then not Locked and then Markup = "" then
          Fit_Page;
       end if;
       Result.Scale := Styled.Scale;

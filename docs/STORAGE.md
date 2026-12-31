@@ -56,9 +56,17 @@ rendering leave user settings alone.
   page is shown after a minute of reading it. It is written once a minute while it changes and
   on quitting, the file before it kept as .bak; a damaged file is set aside as .broken- and the
   backup taken. One that cannot be read disables writing it. Books does not send it anywhere.
+- vocabulary.json schema 1 holds the words looked up with K, oldest first: at most 2000, each
+  with an ID, the word (128 bytes at most), the book's language, its sentence (600 bytes at most),
+  the book's title and path, an EPUB CFI of the place, the time of the latest lookup and how many
+  times it was looked up; a word again (the same language, ASCII case aside) moves to the end.
+  It is written as statistics.json is, merged with what another Books wrote meanwhile (a word
+  removed on either side stays removed, lookups counted from both), with the same .bak and
+  .broken- handling. Books does not send it anywhere.
 - dictionaries/ is read, never written: StarDict dictionaries (.ifo with .idx or .idx.gz,
   .dict or .dict.dz, and an optional .syn) put there, in it or one folder down, are used for looking words up, as are
-  those in ~/.stardict/dic and /usr/share/stardict/dic. Books keeps none of what it looks up.
+  those in ~/.stardict/dic and /usr/share/stardict/dic. Of a lookup Books keeps only the word,
+  in vocabulary.json.
   Only Enter in the lookup box sends the word, to en.wiktionary.org and then to the book
   language's wikipedia.org, over HTTPS through httpclient.
 - The lowercase SHA-256 of the entire EPUB names a schema 1 JSON file. Its contents include

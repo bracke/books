@@ -7,6 +7,7 @@ with Test_Damaged;
 with Test_Stress;
 with Test_Storage;
 with Test_Exchange;
+with Test_Vocabulary;
 with Test_Statistics;
 with Test_Turns;
 with Test_Narration;
@@ -485,6 +486,7 @@ procedure Books_Tests is
    begin
       Test_Storage;
       Test_Exchange;
+      Test_Vocabulary;
       Test_Statistics;
    end Storage;
 

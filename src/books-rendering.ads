@@ -18,6 +18,7 @@ with Books.Navigation;
 with Books.Settings;
 with Books.Statistics;
 with Books.Lookups;
+with Books.Vocabulary;
 with Guikit.Draw;
 with Guikit.Fonts;
 with Guikit.Shared_Bytes;
@@ -28,7 +29,8 @@ with Textrender;
 package Books.Rendering is
    package Row_Starts is new Ada.Containers.Vectors (Positive, Positive);
    package Mark_Lists is new Ada.Containers.Vectors (Positive, Natural);
-   type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Load_Marks, Confirm_Replace,
+   type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Load_Marks, Save_Words,
+                 Save_Card, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper);
    type Display_Mode is (Single, Spread, Continuous);
@@ -57,6 +59,8 @@ package Books.Rendering is
       Tab_Out : Boolean := False;
       Panel_Width : Positive range 160 .. 560 := 280;
       Info : Boolean := False;
+      --  The words panel (W): the words looked up, newest first.
+      Words : Boolean := False;
       --  The settings panel (Settings_Form):
       --  the installed text font families, listed when it first opens.
       Families : Guikit.Fonts.Text_Family_Vectors.Vector;
@@ -126,6 +130,13 @@ package Books.Rendering is
       Preferences : Settings.Config;
       --  Reading statistics, shown in the information panel.
       Stats : Statistics.Log;
+      --  The words looked up, in every book (Books.Vocabulary).
+      Vocab : Vocabulary.Log;
+      --  The prompt a Confirm_Replace answers: Save_JSON or Save_MD (the
+      --  marks), Save_Words or Save_Card.
+      Replacing : Mode := Save_JSON;
+      --  The passage a card is drawn of, taken when Save_Card is asked.
+      Card_Text : Ada.Strings.Unbounded.Unbounded_String;
       --  A page turn sliding in: Turn_From the page turned from in the same
       --  chapter (0 for none), Turn_Forward whether to a later page, and
       --  Turn_Progress from 0.0 at the turn to 1.0 when done.
