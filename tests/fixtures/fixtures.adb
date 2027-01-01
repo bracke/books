@@ -198,6 +198,38 @@ package body Fixtures is
       return To_String (Content);
    end Outer;
 
+   function Plain_Zip (Items : Members) return String is
+      Content, Index : Unbounded_String;
+      Count : Number := 0;
+      procedure Add (Entry_Name, Text : String) is
+         Payload : constant String := Compressed (Text);
+         Offset : constant Number := Number (Length (Content));
+         Raw : constant CryptoLib.Checksums.Byte_Array := [for C of Text => Character'Pos (C)];
+         Common : constant String := LE (20) & LE (0) & LE (8) & LE (0) & LE (33);
+         Sizes : constant String :=
+           LE (Number (CryptoLib.Checksums.CRC32 (Raw)), 4) & LE (Payload'Length, 4) & LE (Text'Length, 4);
+         Lengths : constant String := LE (Entry_Name'Length) & LE (0);
+      begin
+         Append (Content, "PK" & LE (16#0403#) & Common & Sizes & Lengths & Entry_Name & Payload);
+         Append (Index, "PK" & LE (16#0201#) & LE (20) & Common & Sizes & Lengths & LE (0, 10) & LE (Offset, 4)
+                 & Entry_Name);
+         Count := Count + 1;
+      end Add;
+   begin
+      for Item of Items loop
+         Add (To_String (Item.Name), To_String (Item.Data));
+      end loop;
+      declare
+         Start : constant Number := Number (Length (Content));
+         Bytes : constant Number := Number (Length (Index));
+      begin
+         Append (Content, Index);
+         Append (Content, "PK" & LE (16#0605#) & LE (0, 4) & LE (Count) & LE (Count) & LE (Bytes, 4) & LE (Start, 4)
+                 & LE (0));
+      end;
+      return To_String (Content);
+   end Plain_Zip;
+
    function Renditions (Selection : String := "rendition:media=""(min-width: 1000px)""";
                         Mapping : Boolean := True) return String is
       function Word (I : Positive; German : Boolean) return String is

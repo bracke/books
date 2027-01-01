@@ -1,3 +1,4 @@
+with Ada.Strings.Unbounded;
 package Fixtures is
    type Variant is (Basic, Descriptor, Zip64, Bad_CRC, Truncated, Duplicate, Unsafe, Encrypted,
                     Bad_Offset, Oversized, Bad_Mime, Bad_Size, DRM, No_Container,
@@ -52,6 +53,14 @@ package Fixtures is
    function Outer (Inner : String; Name : String := "Book.EPUB"; Other_Name, Other : String := "")
      return String;
    procedure Write (Path : String; Data : String);
+
+   --  A plain ZIP of the members, in their order, deflated: a comic (.cbz)
+   --  when they are pictures.
+   type Member is record
+      Name, Data : Ada.Strings.Unbounded.Unbounded_String;
+   end record;
+   type Members is array (Positive range <>) of Member;
+   function Plain_Zip (Items : Members) return String;
 
    --  A book of two renditions: book.opf ("Fixture", one.xhtml, paragraphs
    --  p1 .. p6 beginning "First" .. "Sixth") and two.opf ("Zweite",

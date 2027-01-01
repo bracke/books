@@ -1,4 +1,7 @@
 with Ada.Strings.Fixed;
+with Ada.Strings.Maps;
+with Ada.Directories;
+with Books.Limits;
 with Ada.Characters.Handling;
 with Ada.Streams;
 with Books.CFI;
@@ -681,6 +684,216 @@ package body Books.Publications is
    function Selected (P : Publication; Viewport : Styles.Preferences; Language : String) return Positive is
      (if P.Renditions.Last_Index < 2 then P.Rendition else Select_Rendition (P.Renditions, Viewport, Language));
 
+   function Before (A, B : String) return Boolean is
+      I : Natural := A'First;
+      J : Natural := B'First;
+      function Lower (C : Character) return Character renames Ada.Characters.Handling.To_Lower;
+   begin
+      while I <= A'Last and then J <= B'Last loop
+         if A (I) in '0' .. '9' and then B (J) in '0' .. '9' then
+            declare
+               I_End : Natural := I;
+               J_End : Natural := J;
+            begin
+               while I_End < A'Last and then A (I_End + 1) in '0' .. '9' loop
+                  I_End := I_End + 1;
+               end loop;
+               while J_End < B'Last and then B (J_End + 1) in '0' .. '9' loop
+                  J_End := J_End + 1;
+               end loop;
+               declare
+                  --  Their values, leading zeros left out, compared by length and then digits.
+                  X : constant String := Ada.Strings.Fixed.Trim (A (I .. I_End), Ada.Strings.Maps.To_Set ('0'),
+                                                                 Ada.Strings.Maps.Null_Set);
+                  Y : constant String := Ada.Strings.Fixed.Trim (B (J .. J_End), Ada.Strings.Maps.To_Set ('0'),
+                                                                 Ada.Strings.Maps.Null_Set);
+               begin
+                  if X'Length /= Y'Length then
+                     return X'Length < Y'Length;
+                  elsif X /= Y then
+                     return X < Y;
+                  elsif I_End - I /= J_End - J then
+                     --  Equal values: fewer leading zeros first.
+                     return I_End - I < J_End - J;
+                  end if;
+               end;
+               I := I_End + 1;
+               J := J_End + 1;
+            end;
+         elsif Lower (A (I)) /= Lower (B (J)) then
+            return Lower (A (I)) < Lower (B (J));
+         else
+            I := I + 1;
+            J := J + 1;
+         end if;
+      end loop;
+      if (A'Last - I) /= (B'Last - J) then
+         return A'Last - I < B'Last - J;
+      end if;
+      return A < B;
+   end Before;
+
+   --  A comic (Containers.Is_Comic): its pictures, in the order of their
+   --  names, each a fixed page; its title, series, people, language,
+   --  summary and reading direction from ComicInfo.xml where it has one,
+   --  else the title its file name gives.
+   procedure Load_Comic (Book : in out Containers.Source; Stop : Jobs.Cancellation; Result : out Publication;
+                         Status : out Code) is
+      package Sorting is new Containers.Name_Lists.Generic_Sorting ("<" => Before);
+      Pages : Containers.Name_Lists.Vector;
+      Info_Name : Unbounded_String;
+      function Media_Type (Name : String) return String is
+         Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
+         Dot : constant Natural := Ada.Strings.Fixed.Index (Lower, ".", Ada.Strings.Backward);
+         Extension : constant String := (if Dot = 0 then "" else Lower (Dot + 1 .. Lower'Last));
+      begin
+         return (if Extension in "jpg" | "jpeg" then "image/jpeg"
+                 elsif Extension in "tif" | "tiff" then "image/tiff"
+                 elsif Extension = "jxl" then "image/jxl"
+                 else "image/" & Extension);
+      end Media_Type;
+      function Cut (Value : String) return Text is
+        (To_Unbounded_String (Ada.Strings.Fixed.Trim
+           (Value (Value'First .. Natural'Min (Value'Last, Value'First + Metadata.Max_Value - 1)), Ada.Strings.Both)));
+   begin
+      Result := (others => <>);
+      Status := OK;
+      for Name of Containers.Names (Book) loop
+         declare
+            Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
+         begin
+            if Containers.Is_Page (Name) then
+               if Natural (Pages.Length) >= Limits.Max_Comic_Pages then
+                  Status := Too_Large;
+                  return;
+               end if;
+               Pages.Append (Name);
+            elsif Lower = "comicinfo.xml" or else (Lower'Length > 14
+                                                   and then Lower (Lower'Last - 13 .. Lower'Last) = "/comicinfo.xml"
+                                                   and then Length (Info_Name) = 0)
+            then
+               Info_Name := To_Unbounded_String (Name);
+            end if;
+         end;
+      end loop;
+      if Pages.Is_Empty then
+         Status := Missing;
+         return;
+      end if;
+      Sorting.Sort (Pages);
+      Result.ID := Containers.Fingerprint (Book);
+      Result.Version := To_Unbounded_String ("3.0");
+      Result.Fixed_Default := True;
+      declare
+         Simple : constant String := Ada.Directories.Simple_Name (Containers.File_Path (Book));
+         Dot : constant Natural := Ada.Strings.Fixed.Index (Simple, ".", Ada.Strings.Backward);
+      begin
+         Result.Title := Cut (if Dot > Simple'First then Simple (Simple'First .. Dot - 1) else Simple);
+      end;
+      if Length (Info_Name) > 0 then
+         declare
+            Tree : XML.Elements.Vector;
+            Read : Code;
+            Series, Number, Volume : Unbounded_String;
+         begin
+            XML.Load (Book, To_String (Info_Name), Stop, Tree, Read, Mixed => False);
+            if Read in Stopped | Source_Changed then
+               Status := Read;
+               return;
+            elsif Read = OK and then not Tree.Is_Empty and then Tree (1).Name = "ComicInfo" then
+               for E of Tree loop
+                  if E.Parent = 1 then
+                     declare
+                        Name : constant String := To_String (E.Name);
+                        Value : constant Text := Cut (To_String (E.Content));
+                     begin
+                        if Length (Value) = 0 then
+                           null;
+                        elsif Name = "Title" then
+                           Result.Title := Value;
+                        elsif Name = "Series" then
+                           Series := Value;
+                        elsif Name = "Number" then
+                           Number := Value;
+                        elsif Name = "Volume" then
+                           Volume := Value;
+                        elsif Name in "Writer" | "Penciller" | "Inker" | "Colorist" | "Letterer" | "CoverArtist"
+                          | "Editor" | "Translator"
+                        then
+                           --  A role's people, comma separated: writers the authors.
+                           declare
+                              List : constant String := To_String (Value);
+                              From : Positive := List'First;
+                              Role : constant String :=
+                                (if Name = "Writer" then "aut" elsif Name = "Penciller" then "art"
+                                 elsif Name = "Inker" then "ink" elsif Name = "Colorist" then "clr"
+                                 elsif Name = "Letterer" then "ill" elsif Name = "CoverArtist" then "cov"
+                                 elsif Name = "Editor" then "edt" else "trl");
+                           begin
+                              for I in List'First .. List'Last + 1 loop
+                                 if I > List'Last or else List (I) = ',' then
+                                    declare
+                                       Person : constant Text := Cut (List (From .. I - 1));
+                                    begin
+                                       if Length (Person) > 0 then
+                                          if Role = "aut"
+                                            and then Natural (Result.Info.Creators.Length) < Metadata.Max_Entries
+                                          then
+                                             Result.Info.Creators.Append
+                                               (Metadata.Person'(Name => Person, Role => To_Unbounded_String (Role),
+                                                                 others => <>));
+                                          elsif Role /= "aut"
+                                            and then Natural (Result.Info.Contributors.Length) < Metadata.Max_Entries
+                                          then
+                                             Result.Info.Contributors.Append
+                                               (Metadata.Person'(Name => Person, Role => To_Unbounded_String (Role),
+                                                                 others => <>));
+                                          end if;
+                                       end if;
+                                    end;
+                                    From := I + 1;
+                                 end if;
+                              end loop;
+                           end;
+                        elsif Name = "Publisher" then
+                           Result.Info.Publisher := Value;
+                        elsif Name = "Summary" then
+                           Result.Info.Description := Value;
+                        elsif Name = "LanguageISO" then
+                           Result.Language := Value;
+                           Result.Info.Languages.Append (Value);
+                        elsif Name = "Year" then
+                           Result.Info.Date := Value;
+                        elsif Name = "Manga" and then Value = "YesAndRightToLeft" then
+                           Result.RTL := True;
+                        end if;
+                     end;
+                  end if;
+               end loop;
+               if Length (Series) > 0 then
+                  Result.Info.Series := Series;
+                  Result.Info.Series_Position := (if Length (Number) > 0 then Number else Volume);
+               end if;
+            end if;
+         end;
+      end if;
+      Result.Info.Title := Result.Title;
+      if not Result.Info.Creators.Is_Empty then
+         Result.Creator := Result.Info.Creators.First_Element.Name;
+      end if;
+      for I in Pages.First_Index .. Pages.Last_Index loop
+         declare
+            ID : constant Text := To_Unbounded_String ("page-" & Ada.Strings.Fixed.Trim (I'Image, Ada.Strings.Left));
+         begin
+            Result.Manifest.Insert (ID, (Path => To_Unbounded_String (Pages (I)),
+                                         Media_Type => To_Unbounded_String (Media_Type (Pages (I))),
+                                         others => <>));
+            Result.Spine.Append (Chapter'(ID => Types.Occurrence_ID (I), Reference => ID, Linear => True, Fixed => True,
+                                  Step => 2 * I, Idref => ID, others => <>));
+         end;
+      end loop;
+   end Load_Comic;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Code; Allow_Missing_Images : Boolean := False;
@@ -757,6 +970,10 @@ package body Books.Publications is
       end Read_Package;
    begin
       Result := (others => <>);
+      if Containers.Is_Comic (Book) then
+         Load_Comic (Book, Stop, Result, Status);
+         return;
+      end if;
       Find_DRM (Book, Stop, Scheme, Status);
       if Status /= OK then
          return;

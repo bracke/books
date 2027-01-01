@@ -504,7 +504,7 @@ package body Books.Vocabulary is
 
    function Export (L : Log; Path : String; Replace : Boolean := False) return Boolean is
    begin
-      if Path = "" or else Lower (Ada.Directories.Extension (Path)) in "epub" | "json" then
+      if Path = "" or else Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz" | "json" then
          return False;
       end if;
       return Files.Write (Path, Export_Text (L, Format_Of (Path)), Replace);

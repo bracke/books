@@ -26,6 +26,8 @@ package Books.Limits with Pure, SPARK_Mode is
    --  A book given as the one EPUB inside another ZIP is read into memory
    --  whole: at most this much, and Inner_Cache across all open tabs.
    Max_Inner_Book : constant Size := 128 * MiB;
+   --  A comic's pages: at most this many pictures.
+   Max_Comic_Pages : constant := 10_000;
    --  A book is read into memory whole when it opens, its snapshot: at most
    --  this much, and Snapshot_Cache across all open tabs. A larger book, or
    --  one past the budget, is read from its file, checked at each read.

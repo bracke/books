@@ -646,9 +646,41 @@ package body Books.Containers is
       return Build_Index (Book, Stop);
    end Open_Inner;
 
+   function Is_Picture_Name (Name : String) return Boolean is
+      Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
+      function Ends (Suffix : String) return Boolean is
+        (Lower'Length > Suffix'Length and then Lower (Lower'Last - Suffix'Length + 1 .. Lower'Last) = Suffix);
+   begin
+      return Ends (".jpg") or else Ends (".jpeg") or else Ends (".png") or else Ends (".gif")
+        or else Ends (".webp") or else Ends (".bmp") or else Ends (".tif") or else Ends (".tiff")
+        or else Ends (".avif") or else Ends (".jxl");
+   end Is_Picture_Name;
+
+   function Is_Page (Name : String) return Boolean is
+      Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
+      Slash : constant Natural := Ada.Strings.Fixed.Index (Name, "/", Ada.Strings.Backward);
+   begin
+      return Is_Picture_Name (Name)
+        and then not (Lower'Length >= 9 and then Lower (Lower'First .. Lower'First + 8) = "__macosx/")
+        and then Slash < Name'Last and then Name (Slash + 1) /= '.';
+   end Is_Page;
+
+   function Is_Comic (Book : Source) return Boolean is (Book.Comic);
+   function File_Path (Book : Source) return String is (To_String (Book.Path));
+
+   function Names (Book : Source) return Name_Lists.Vector is
+      Result : Name_Lists.Vector;
+   begin
+      for C in Book.Index.Iterate loop
+         Result.Append (Maps.Key (C));
+      end loop;
+      return Result;
+   end Names;
+
    procedure Open (Book : in out Source; Path : String; Stop : Jobs.Cancellation; Status : out Code) is
    begin
       Book.Valid := False;
+      Book.Comic := False;
       Book.Index.Clear;
       Book.Locked.Clear;
       Budgets.Release (Book.Reservation);
@@ -704,9 +736,17 @@ package body Books.Containers is
          Status := Build_Index (Book, Stop);
          if Status = Invalid_Mimetype and then Inner_Name (Book) /= "" then
             Status := Open_Inner (Book, Inner_Name (Book), Stop);
+         elsif Status = Invalid_Mimetype and then not Book.Index.Contains ("META-INF/container.xml")
+           and then (for some C in Book.Index.Iterate => Is_Page (Maps.Key (C)))
+         then
+            --  No EPUB: a comic, its pictures its pages.
+            Book.Comic := True;
+            Status := OK;
          end if;
       end if;
-      if Status = OK then
+      if Status = OK and then Book.Comic then
+         Book.Valid := True;
+      elsif Status = OK then
          Book.Valid := True;
          declare
             Mime : constant Resource := Read (Book, "mimetype", Stop, 20);

@@ -1,3 +1,4 @@
+with Ada.Containers.Indefinite_Vectors;
 private with Ada.Calendar;
 private with Ada.Directories;
 private with Books.Budgets;
@@ -52,6 +53,21 @@ package Books.Containers is
    procedure Remove_Leftover_Snapshots (Age : Duration := 600.0);
    function Contains (Book : Source; Name : String) return Boolean;
 
+   --  Whether the book is a comic: a ZIP (a .cbz) with no mimetype and no
+   --  EPUB inside, whose entries are pictures, each a page.
+   function Is_Comic (Book : Source) return Boolean;
+   --  The names of its entries, in the index's order.
+   package Name_Lists is new Ada.Containers.Indefinite_Vectors (Positive, String);
+   function Names (Book : Source) return Name_Lists.Vector;
+   --  The full name of the file it was opened from.
+   function File_Path (Book : Source) return String;
+   --  Whether a name's extension is a picture's Books shows as a page:
+   --  JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF or JPEG XL.
+   function Is_Picture_Name (Name : String) return Boolean;
+   --  Whether an entry is a comic's page: a picture, not in a __MACOSX
+   --  folder nor hidden (its name starting with a dot).
+   function Is_Page (Name : String) return Boolean;
+
    --  Mark an entry as encrypted by DRM: a read of it is DRM_Protected from
    --  then on, until the book is opened again.
    procedure Protect (Book : in out Source; Name : String);
@@ -105,5 +121,6 @@ private
       Work : Limits.Size := 0;
       Read_Whole : Name_Sets.Set;
       Valid : Boolean := False;
+      Comic : Boolean := False;
    end record;
 end Books.Containers;

@@ -1,3 +1,5 @@
+with Imagelib;
+with Ada.Streams;
 with Ada.Characters.Handling;
 with Videolib.Formats;
 with Ada.Strings.Fixed;
@@ -2144,6 +2146,53 @@ package body Books.Documents is
       --  An SVG content document: its svg root placed in the body of an
       --  XHTML page of its own, as an inline drawing there is shown (and a
       --  fixed one sized by its viewBox, or its width and height).
+      --  A picture as a page of its own (a comic's): a document holding only
+      --  it, as large as the picture says it is, filling the page.
+      procedure Picture_Page is
+         Path : constant String := To_String (Result.Path);
+         Slash : constant Natural := Ada.Strings.Fixed.Index (Path, "/", Ada.Strings.Backward);
+         Name : constant String := Path (Slash + 1 .. Path'Last);
+         Source : Unbounded_String;
+         Width, Height : Natural := 0;
+         Hex : constant String := "0123456789ABCDEF";
+         Head : constant Containers.Resource := Containers.Read_Head (Book, Path, Stop, 262_144);
+      begin
+         if Head.Status in Stopped | Source_Changed then
+            Status := Head.Status;
+            return;
+         elsif Head.Status = OK then
+            declare
+               Bytes : constant String := To_String (Head.Data);
+               Raw : Imagelib.Byte_Array (1 .. Ada.Streams.Stream_Element_Offset (Bytes'Length));
+            begin
+               for I in Raw'Range loop
+                  Raw (I) := Character'Pos (Bytes (Bytes'First + Integer (I) - 1));
+               end loop;
+               if not Imagelib.Extent (Raw, Width, Height) then
+                  Width := 0;
+                  Height := 0;
+               end if;
+            end;
+         end if;
+         --  Its name as a relative URL: all but unreserved characters escaped.
+         for C of Name loop
+            if C in 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '.' | '_' | '~' then
+               Append (Source, C);
+            else
+               Append (Source, '%' & Hex (Character'Pos (C) / 16 + 1) & Hex (Character'Pos (C) mod 16 + 1));
+            end if;
+         end loop;
+         XML.Parse
+           ("<html xmlns='" & HTML & "'><head>"
+            & (if Width > 0 and then Height > 0
+               then "<meta name='viewport' content='width=" & Ada.Strings.Fixed.Trim (Width'Image, Ada.Strings.Left)
+                    & ", height=" & Ada.Strings.Fixed.Trim (Height'Image, Ada.Strings.Left) & "'/>"
+               else "")
+            & "</head><body style='margin:0'><img src='" & To_String (Source)
+            & "' alt='' style='display:block;width:100%'/></body></html>",
+            Stop, Result.Tree, Status, Mixed => True);
+      end Picture_Page;
+
       procedure Wrap_Drawing is
          Shift : constant := 3;
          Count : constant Natural := Result.Tree.Last_Index;
@@ -2282,6 +2331,10 @@ package body Books.Documents is
             XML.Parse ("<html xmlns='" & HTML & "'><body><p>" & To_String (Escaped) & "</p></body></html>", Stop,
                        Result.Tree, Status, Mixed => True);
          end;
+      elsif Publications.Is_Image (To_String (P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type))
+        and then P.Manifest (P.Spine (Positive (ID)).Reference).Media_Type /= "image/svg+xml"
+      then
+         Picture_Page;
       else
          XML.Load (Book, To_String (Result.Path), Stop, Result.Tree, Status);
       end if;

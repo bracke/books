@@ -10,7 +10,7 @@
 ; themselves alone; the setup asks. books.ico beside this script is drawn
 ; from share\icons\hicolor\scalable\apps\books.svg by package_installers.
 ;
-; The setup offers Books for .epub files: double-clicking one passes its
+; The setup offers Books for .epub and .cbz files: double-clicking one passes its
 ; path to books.exe, which opens it. Books is added to "Open with" and
 ; does not take the default from another reader already chosen.
 ;
@@ -70,6 +70,11 @@ Root: HKA; Subkey: "Software\Classes\Books.epub"; ValueType: string; ValueName: 
 Root: HKA; Subkey: "Software\Classes\Books.epub\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
 Root: HKA; Subkey: "Software\Classes\Books.epub\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".epub"; ValueData: ""; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\.cbz\OpenWithProgids"; ValueType: string; ValueName: "Books.cbz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Books.cbz"; ValueType: string; ValueName: ""; ValueData: "Comic book"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Books.cbz\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
+Root: HKA; Subkey: "Software\Classes\Books.cbz\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cbz"; ValueData: ""; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{autoprograms}\Books"; Filename: "{app}\bin\books.exe"; WorkingDir: "{userdocs}"; IconFilename: "{app}\share\icons\books.ico"

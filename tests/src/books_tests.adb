@@ -9,6 +9,7 @@ with Test_Storage;
 with Test_Exchange;
 with Test_Vocabulary;
 with Test_Vertical;
+with Test_Comics;
 with Test_Statistics;
 with Test_Turns;
 with Test_Narration;
@@ -467,6 +468,7 @@ procedure Books_Tests is
       Test_Turns;
       Test_Narration;
       Test_Vertical;
+      Test_Comics;
    end Reader;
 
    procedure Search (T : in out Context) is

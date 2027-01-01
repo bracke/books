@@ -538,7 +538,7 @@ package body Books.Storage is
       end Plain;
    begin
       if Path = "" or else S.Status /= Errors.OK or else S.Loading
-        or else Ada.Characters.Handling.To_Lower (Ada.Directories.Extension (Path)) = "epub"
+        or else Ada.Characters.Handling.To_Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz"
         or else Ada.Directories.Full_Name (Path) = Ada.Directories.Full_Name (To_String (S.Path))
       then
          return False;

@@ -161,6 +161,10 @@ package Books.Publications is
    --  for no preference) matches it by basic filtering; Books keeps no
    --  layout or access-mode preference, so those are left out, as label is.
    --  A rootfile with none of these to hold is not selected.
+   --  Whether name A comes before B as people number pages: runs of digits
+   --  by their value, other characters without regard to case.
+   function Before (A, B : String) return Boolean;
+
    procedure Load
      (Book : in out Containers.Source; Stop : Jobs.Cancellation;
       Result : out Publication; Status : out Errors.Code; Allow_Missing_Images : Boolean := False;

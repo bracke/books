@@ -349,7 +349,7 @@ package body Books.Exchange is
       if Kind in Books_JSON | Exchange.Markdown then
          return Storage.Export (S, Path, Kind = Exchange.Markdown, Replace);
       elsif Path = "" or else S.Status /= Errors.OK or else S.Loading
-        or else Lower (Ada.Directories.Extension (Path)) = "epub"
+        or else Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz"
         or else Ada.Directories.Full_Name (Path) = Ada.Directories.Full_Name (To_String (S.Path))
       then
          return False;

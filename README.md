@@ -2,7 +2,8 @@
 
 [![ci](https://github.com/bracke/books/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/bracke/books/actions/workflows/ci.yml)
 
-Books is an Ada 2022 EPUB reader in development. It opens local books, reflowable and fixed-layout, in place.
+Books is an Ada 2022 EPUB reader in development. It opens local books, reflowable and fixed-layout, in place,
+and comics (.cbz): each picture a page, in the order of their names.
 The Linux desktop uses Guikit, GLFW and Vulkan. Live presentation still needs verification.
 
 ## Build and run

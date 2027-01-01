@@ -55,7 +55,7 @@ package body Books.Chooser is
             then
                if D.Kind (Item) = D.Directory then
                   Folders.Append (Name & "/");
-               elsif Ada.Characters.Handling.To_Lower (D.Extension (Name)) = "epub" then
+               elsif Ada.Characters.Handling.To_Lower (D.Extension (Name)) in "epub" | "cbz" then
                   Files.Append (Name);
                end if;
             end if;
