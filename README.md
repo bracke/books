@@ -134,7 +134,11 @@ of MathML's styles and pictures (mglyph), in their own colours and sizes, broken
 wider than the page, with their tokens' text searchable and copyable and a spoken form for screen readers. The renderer uses DejaVu Sans with pair kerning,
 and the host's fonts for characters it lacks. Indic scripts, Arabic, Khmer, Myanmar, Tibetan
 and the other complex scripts are shaped and positioned in whichever font draws them, a
-book's own fonts included, Korean among them. A screen reader reads each page as a document
+book's own fonts included, Korean among them. Japanese, Chinese and other books set in
+vertical text (writing-mode vertical-rl or vertical-lr) are read in columns down the page,
+ideographs and kana upright, Latin words on their side, digits set across where the book asks,
+and the vertical forms of punctuation and brackets where the fonts have them; ruby readings
+stand over their base, or beside it in vertical text. A screen reader reads each page as a document
 of headings, paragraphs, links and images, by word, sentence or the lines on the page, is shown
 where each run is drawn, and hears page turns and search results: through AT-SPI on Linux,
 UI Automation's TextPattern on Windows and the NSAccessibility text attributes on macOS.

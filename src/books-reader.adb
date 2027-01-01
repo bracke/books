@@ -203,6 +203,7 @@ package body Books.Reader is
       Target.Rows.Move (Source.Rows);
       Target.Decorations.Move (Source.Decorations);
       Target.Pages := Source.Pages;
+      Target.Vertical := Source.Vertical;
       Target.Reservation := Source.Reservation;
       Source := (others => <>);
    end Move;
@@ -317,6 +318,7 @@ package body Books.Reader is
          S.Flow.Rows.Move (Flow.Rows);
          S.Flow.Decorations.Move (Flow.Decorations);
          S.Flow.Pages := Flow.Pages;
+         S.Flow.Vertical := Flow.Vertical;
          S.Flow.Reservation := Flow.Reservation;
       end if;
       if Remember then
@@ -2731,6 +2733,7 @@ package body Books.Reader is
             S.Flow.Rows.Move (Candidate.Flow.Rows);
             S.Flow.Decorations.Move (Candidate.Flow.Decorations);
             S.Flow.Pages := Candidate.Flow.Pages;
+            S.Flow.Vertical := Candidate.Flow.Vertical;
             S.Flow.Reservation := Candidate.Flow.Reservation;
             S.Options := Candidate.Options;
             S.Height := Candidate.Height;

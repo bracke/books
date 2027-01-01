@@ -17,6 +17,8 @@ package Books.Layout is
       Scale : Float := 1.0;  --  Its size relative to its node's: below 1 for a small capital.
       --  On a block's first line, its node as ::first-line styles it, in Line_Nodes.
       Line_Style : Natural := 0;
+      --  In vertical text, lying on its side (Flow.Vertical).
+      Turned : Boolean := False;
    end record;
    package Glyphs is new Ada.Containers.Vectors (Positive, Glyph);
    type Line is record
@@ -70,6 +72,18 @@ package Books.Layout is
       Fragments : Areas.Vector;
       Line_Nodes : Documents.Nodes.Vector;
       Pages : Positive := 1;
+      --  Vertical text (writing-mode vertical-rl or -lr on the chapter's
+      --  body, else its root): the chapter laid out in lines across a page
+      --  as high as this one is wide, then turned, a line a column down the
+      --  page, right to left or left to right. Each row is then one cell
+      --  of a column: a character (with the marks on it), a run set across
+      --  (text-combine-upright) or a picture, Width the column's width.
+      --  A glyph of it stands upright at X across the cell, its baseline at
+      --  the row's Baseline; one Turned lies on its side, a quarter turn
+      --  clockwise, its origin X across the cell and at the row's Baseline
+      --  down the page. Block backgrounds, borders and column rules are
+      --  not drawn in vertical text.
+      Vertical : Boolean := False;
    end record;
    Raster_Size : constant := 32;
    --  Font must have been loaded at Raster_Size. Caller owns the font atlas.

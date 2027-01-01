@@ -29,6 +29,7 @@ with Books.Media;
 with Books.Embedded;
 with Books.Hyphenation;
 with Books.Math;
+with Books.Vertical;
 with Ada.Wide_Wide_Characters.Handling;
 
 package body Books.Layout is
@@ -216,6 +217,17 @@ package body Books.Layout is
          return Result;
    end Indic_Font;
 
+   --  The chapter's writing mode: its body's, else its root's.
+   function Writing_Of (Doc : Documents.Chapter) return Writing_Mode is
+   begin
+      for N in 1 .. Natural'Min (Doc.Info.Last_Index, Doc.Tree.Last_Index) loop
+         if not Doc.Tree (N).Is_Text and then To_String (Doc.Tree (N).Name) = "body" then
+            return Doc.Info (N).Style.Writing;
+         end if;
+      end loop;
+      return (if Doc.Info.Is_Empty then Horizontal_TB else Doc.Info (1).Style.Writing);
+   end Writing_Of;
+
    function Page_At (Model : Flow; Offset : Natural) return Positive is
    begin
       for Row of Model.Rows loop
@@ -238,6 +250,17 @@ package body Books.Layout is
 
    function Hit (Model : Flow; Page : Positive; X, Y : Float) return Natural is
    begin
+      --  A cell of vertical text holds its character across its width.
+      if Model.Vertical then
+         for Row of Model.Rows loop
+            if Row.Page = Page and then Row.Start_Glyph <= Row.End_Glyph and then Y >= Row.Y
+              and then Y < Row.Y + Row.Height and then X >= Row.X and then X < Row.X + Row.Width
+            then
+               return Row.Start_Glyph;
+            end if;
+         end loop;
+         return 0;
+      end if;
       for Row of Model.Rows loop
          if Row.Page = Page and then Y >= Row.Y and then Y < Row.Y + Row.Height then
             for I in Row.Start_Glyph .. Row.End_Glyph loop
@@ -294,14 +317,21 @@ package body Books.Layout is
       Node : Positive := 1;
       Top : Float := 0.0;
       New_Page : Boolean := False;
-      Page_W : constant Float := Float (Width);
+      --  Vertical text is laid out in lines across a page as high as this
+      --  one is wide, then turned (Turn).
+      Writing : constant Writing_Mode := Writing_Of (Doc);
+      Vertical : constant Boolean := Writing /= Horizontal_TB;
+      Page_W : constant Float := Float (if Vertical then Height else Width);
       --  The width text is laid out in, and where it starts: the page's,
       --  or a float's while one is laid out.
       W : Float := Page_W;
       Column_X : Float := 0.0;
       --  How far floats push the line being laid out in from either side.
       Line_Left, Line_Right : Float := 0.0;
-      H : constant Float := Float (Height);
+      H : constant Float := Float (if Vertical then Width else Height);
+      --  While set, Advance gives a character's width across, upright
+      --  characters of vertical text included.
+      Across : Boolean := False;
       Metric : Textrender.Glyph_Metric;
       Up, Down : Float;
 
@@ -2082,6 +2112,62 @@ package body Books.Layout is
       Math_Font : constant Natural := Find_Math_Font;
       Formula_Face : constant Math.Face_Access := (if Math_Font = 0 then null else Math.Bundled);
 
+      --  Ruby: whether node N is in a ruby element's base or in its
+      --  annotation (rt or rtc), and that ruby element; Outside and 0
+      --  elsewhere.
+      type Ruby_Role is (Outside, Base_Text, Note_Text);
+      --  Whether the chapter has ruby at all: most have none.
+      Has_Ruby : constant Boolean :=
+        (for some E of Doc.Tree => not E.Is_Text and then To_String (E.Name) = "ruby");
+      function Ruby_Of (N : Positive; Ruby : out Natural) return Ruby_Role is
+         P : Natural := N;
+         Note : Boolean := False;
+      begin
+         Ruby := 0;
+         if not Has_Ruby then
+            return Outside;
+         end if;
+         for Depth in 1 .. 16 loop
+            exit when P = 0 or else P > Doc.Tree.Last_Index;
+            if not Doc.Tree (P).Is_Text then
+               declare
+                  Name : constant String := To_String (Doc.Tree (P).Name);
+               begin
+                  if Name in "rt" | "rtc" then
+                     Note := True;
+                  elsif Name = "ruby" then
+                     Ruby := P;
+                     return (if Note then Note_Text else Base_Text);
+                  end if;
+                  exit when Doc.Info (P).Style.Display = Block_Box;
+               end;
+            end if;
+            P := Doc.Tree (P).Parent;
+         end loop;
+         return Outside;
+      end Ruby_Of;
+
+      --  Whether node N's text is set across in vertical text
+      --  (text-combine-upright, which its element has).
+      function Combined (N : Positive) return Boolean is
+        (Doc.Info (N).Style.Combine
+         or else (N <= Doc.Tree.Last_Index and then Doc.Tree (N).Is_Text and then Doc.Tree (N).Parent in 1 .. N - 1
+                  and then Doc.Info (Doc.Tree (N).Parent).Style.Combine));
+
+      --  Node N's font size and baseline shift as laid out.
+      function Size_Of (N : Positive) return Float is (Node_Of (N).Style.Size);
+      function Shift_Of (N : Positive) return Float is (Node_Of (N).Style.Baseline);
+
+      --  Whether codepoint C of node N stands upright in vertical text.
+      function Stands (C : Natural; N : Positive) return Boolean is
+        (Vertical and then C > 32 and then not Combined (N)
+         and then (case Node_Of (N).Style.Orientation is
+                      when Upright_Orientation => True,
+                      when Sideways_Orientation => False,
+                      when Mixed_Orientation => Books.Vertical.Upright (C)));
+
+      --  How far codepoint C of node N moves the pen along its line: an
+      --  upright character of vertical text a whole em, unless Across.
       function Advance (Point : Natural; N : Positive; Index : Natural := 0; Font_Index : Natural := 0)
                         return Float is
          Style : Computed renames Node_Of (N).Style;
@@ -2122,6 +2208,9 @@ package body Books.Layout is
          then
             raise Missing_Font;
          end if;
+         if not Across and then Metric.Advance_X > 0.0 and then Stands (C, N) then
+            return Style.Size;
+         end if;
          return Metric.Advance_X * Style.Size / Float (Raster_Size) * (if Point = 9 then 4.0 else 1.0);
       end Advance;
 
@@ -2157,7 +2246,10 @@ package body Books.Layout is
          Scale : constant Float := Node_Of (N).Style.Size / Float (Raster_Size);
          Found : Boolean;
       begin
-         if Doc.Info (N).Face /= 0 then
+         --  Upright characters of vertical text are not kerned across.
+         if Stands (Left, N) or else Stands (Right, N) then
+            return 0.0;
+         elsif Doc.Info (N).Face /= 0 then
             return Recorded (Embedded.Kerned, Left, Right, N, Found).DX;
          elsif Left_Index = 0 and then Right_Index = 0 then
             return Font.Kerning (Left, Right) * Scale;
@@ -2229,7 +2321,17 @@ package body Books.Layout is
          --  Each drawn codepoint's advance.
          Steps : Advances;
       end record;
-      function Displayed (C : Natural; N : Positive; Pos : Positive; Index : Natural := 0) return Display_Of is
+      --  In vertical text, the presentation form drawn for Code, where the
+      --  fonts have it and Code does not lie on its side; otherwise Code.
+      function Vertical_Form (Code : Natural; N : Positive) return Natural is
+        (if Vertical and then Books.Vertical.Form (Code) /= 0 and then not Combined (N)
+           and then Node_Of (N).Style.Orientation /= Sideways_Orientation and then Supports (Books.Vertical.Form (Code))
+         then Books.Vertical.Form (Code) else Code);
+
+      function Displayed (Code : Natural; N : Positive; Pos : Positive; Shaped_Index : Natural := 0)
+                          return Display_Of is
+         C : constant Natural := Vertical_Form (Code, N);
+         Index : constant Natural := (if C /= Code then 0 else Shaped_Index);
          Style : Computed renames Node_Of (N).Style;
          Result : Display_Of := ([C, 0, 0], 1, 0.0, 1.0, [others => 0.0]);
          Word_Start : constant Boolean :=
@@ -2954,6 +3056,51 @@ package body Books.Layout is
          --  the language's patterns allow one in a word. A word is a run of
          --  letters of one language, across elements; an Indic syllable is
          --  one of its letters, so a hyphen falls only between syllables.
+         --  Ruby: each base and the annotation after it measured as one
+         --  piece as wide as the wider of them, which no line breaks inside.
+         procedure Fit_Ruby is
+            I : Positive := 1;
+         begin
+            while I <= Points.Last_Index loop
+               declare
+                  Ruby, Other : Natural;
+                  Role : constant Ruby_Role := Ruby_Of (Points (I).Node, Ruby);
+                  Base_Last, Note_Last : Natural := I;
+                  Base_Width, Note_Width : Float := 0.0;
+               begin
+                  if Role /= Base_Text then
+                     I := I + 1;
+                  else
+                     while Base_Last < Points.Last_Index
+                       and then Ruby_Of (Points (Base_Last + 1).Node, Other) = Base_Text and then Other = Ruby
+                     loop
+                        Base_Last := Base_Last + 1;
+                     end loop;
+                     Note_Last := Base_Last;
+                     while Note_Last < Points.Last_Index
+                       and then Ruby_Of (Points (Note_Last + 1).Node, Other) = Note_Text and then Other = Ruby
+                     loop
+                        Note_Last := Note_Last + 1;
+                     end loop;
+                     if Note_Last > Base_Last then
+                        for K in I .. Base_Last loop
+                           Base_Width := Base_Width + Points (K).Advance;
+                        end loop;
+                        for K in Base_Last + 1 .. Note_Last loop
+                           Note_Width := Note_Width + Points (K).Advance;
+                           Points.Reference (K).Advance := 0.0;
+                        end loop;
+                        Points.Reference (Base_Last + 1).Advance := Float'Max (0.0, Note_Width - Base_Width);
+                        for K in I .. Note_Last - 1 loop
+                           Points.Reference (K).Allowed := False;
+                        end loop;
+                     end if;
+                     I := Note_Last + 1;
+                  end if;
+               end;
+            end loop;
+         end Fit_Ruby;
+
          procedure Hyphenate_Words is
             function Lead (J : Positive) return Natural is
                Pos : Integer := Points (J).First + 1;
@@ -3312,7 +3459,7 @@ package body Books.Layout is
                         Spacing := Result.Items.Last_Index + 1;
                      end if;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor + G.DX, G.Advance, G.ID,
-                                                 G.DY, Part.Font_Index, 1.0, 0));
+                                                 G.DY, Part.Font_Index, 1.0, 0, False));
                      Cursor := Cursor + G.Advance;
                   end;
                end loop;
@@ -3331,7 +3478,7 @@ package body Books.Layout is
                Shown : constant Display_Of := Displayed (Character'Pos ('-'), Points (B).Node, Points (B).Limit + 1);
             begin
                Result.Items.Append (Glyph'(Shown.Drawn (1), Points (B).Node, Points (B).Limit, Points (B).Limit,
-                                           Cursor, Shown.Step, 0, 0.0, 0, Shown.Scale, 0));
+                                           Cursor, Shown.Step, 0, 0.0, 0, Shown.Scale, 0, False));
                Cursor := Cursor + Shown.Step;
             end Add_Hyphen;
 
@@ -3348,11 +3495,12 @@ package body Books.Layout is
                end if;
                for P of Set.Pieces loop
                   Result.Items.Append (Glyph'(P.Codepoint, P.Node, P.First, P.Limit, Cursor + P.X, P.Advance, P.Glyph,
-                                              P.Rise, (if P.Glyph = 0 then 0 else Math_Font), P.Scale, 0));
+                                              P.Rise, (if P.Glyph = 0 then 0 else Math_Font), P.Scale, 0, False));
                end loop;
                --  What it sets covers its text, even where it draws nothing.
                if Set.Pieces.Is_Empty then
-                  Result.Items.Append (Glyph'(32, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0));
+                  Result.Items.Append
+                    (Glyph'(32, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0, False));
                end if;
                Cursor := Cursor + Set.Width;
                Ascent := Float'Max (Ascent, Set.Height - Style.Baseline);
@@ -3374,7 +3522,8 @@ package body Books.Layout is
             begin
                --  A soft hyphen is not drawn; the line's end draws its hyphen.
                if C = Soft_Hyphen then
-                  Result.Items.Append (Glyph'(32, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0));
+                  Result.Items.Append
+                    (Glyph'(32, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0, False));
                   return;
                end if;
                if J = Previous and then Base /= 0 then
@@ -3384,7 +3533,7 @@ package body Books.Layout is
                   if Found then
                      Last_At := At_Point;
                      Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Base_X + At_Point.DX, 0.0,
-                                                 0, At_Point.DY, 0, 1.0, 0));
+                                                 0, At_Point.DY, 0, 1.0, 0, False));
                      return;
                   end if;
                end if;
@@ -3393,7 +3542,8 @@ package body Books.Layout is
                   Cursor := Starts (Column);
                   Previous := 0;
                   if C = 32 then
-                     Result.Items.Append (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0));
+                     Result.Items.Append
+                       (Glyph'(C, Part.Node, Part.First, Part.Limit, Cursor, 0.0, 0, 0.0, 0, 1.0, 0, False));
                      return;
                   end if;
                end if;
@@ -3421,12 +3571,84 @@ package body Books.Layout is
                      Result.Items.Append (Glyph'(Shown_As.Drawn (K), Part.Node, Part.First, Part.Limit, At_X,
                                                  Shown_As.Steps (K),
                                                  (if Shown_As.Count = 1 then Part.Glyph_Index else 0), 0.0, 0,
-                                                 Shown_As.Scale, 0));
+                                                 Shown_As.Scale, 0, False));
                      At_X := At_X + Shown_As.Steps (K);
                   end loop;
                end;
                Cursor := Cursor + Step;
             end Add;
+
+            --  Ruby: each annotation set over its base, centred on it, the
+            --  narrower of them centred in the width of the wider; what
+            --  follows moved up to its end. The line grows to hold it.
+            procedure Place_Ruby is
+               K : Positive := Row.Start_Glyph;
+               Ruby, Other : Natural;
+            begin
+               while K <= Result.Items.Last_Index loop
+                  if Ruby_Of (Result.Items (K).Node, Ruby) /= Base_Text then
+                     K := K + 1;
+                  else
+                     declare
+                        Base_Last, Note_Last : Natural := K;
+                        Base_Left, Base_Right, Note_Left, Note_Right : Float;
+                     begin
+                        while Base_Last < Result.Items.Last_Index
+                          and then Ruby_Of (Result.Items (Base_Last + 1).Node, Other) = Base_Text and then Other = Ruby
+                        loop
+                           Base_Last := Base_Last + 1;
+                        end loop;
+                        Note_Last := Base_Last;
+                        while Note_Last < Result.Items.Last_Index
+                          and then Ruby_Of (Result.Items (Note_Last + 1).Node, Other) = Note_Text and then Other = Ruby
+                        loop
+                           Note_Last := Note_Last + 1;
+                        end loop;
+                        if Note_Last > Base_Last then
+                           Base_Left := Result.Items (K).X;
+                           Base_Right := Base_Left;
+                           for J in K .. Base_Last loop
+                              Base_Left := Float'Min (Base_Left, Result.Items (J).X);
+                              Base_Right := Float'Max (Base_Right, Result.Items (J).X + Result.Items (J).Advance);
+                           end loop;
+                           Note_Left := Result.Items (Base_Last + 1).X;
+                           Note_Right := Note_Left;
+                           for J in Base_Last + 1 .. Note_Last loop
+                              Note_Left := Float'Min (Note_Left, Result.Items (J).X);
+                              Note_Right := Float'Max (Note_Right, Result.Items (J).X + Result.Items (J).Advance);
+                           end loop;
+                           declare
+                              Base_Width : constant Float := Base_Right - Base_Left;
+                              Note_Width : constant Float := Note_Right - Note_Left;
+                              Wide : constant Float := Float'Max (Base_Width, Note_Width);
+                              Base_Size : constant Float := Size_Of (Result.Items (K).Node);
+                              Note_Size : constant Float := Size_Of (Result.Items (Base_Last + 1).Node);
+                              --  The annotation's baseline above the base's: past
+                              --  the base's ascent and its own descent.
+                              Lift : constant Float := 0.9 * Base_Size + 0.2 * Note_Size;
+                              Moved : constant Float := Base_Left + Wide - Note_Right;
+                           begin
+                              for J in K .. Base_Last loop
+                                 Result.Items.Reference (J).X := Result.Items (J).X + (Wide - Base_Width) / 2.0;
+                              end loop;
+                              for J in Base_Last + 1 .. Note_Last loop
+                                 Result.Items.Reference (J).X :=
+                                   Result.Items (J).X - Note_Left + Base_Left + (Wide - Note_Width) / 2.0;
+                                 Result.Items.Reference (J).Rise := Result.Items (J).Rise + Lift;
+                              end loop;
+                              for J in Note_Last + 1 .. Result.Items.Last_Index loop
+                                 Result.Items.Reference (J).X := Result.Items (J).X + Moved;
+                              end loop;
+                              Cursor := Cursor + Moved;
+                              Ascent := Float'Max
+                                (Ascent, Lift + 0.9 * Note_Size - Shift_Of (Result.Items (K).Node));
+                           end;
+                        end if;
+                        K := Note_Last + 1;
+                     end;
+                  end if;
+               end loop;
+            end Place_Ruby;
          begin
             if Guikit.Bidi.Needs_Layout (Content) then
                if Content'Length > 8_192 then
@@ -3545,6 +3767,7 @@ package body Books.Layout is
             if not Final and then Points (B).Hyphen and then not Guikit.Bidi.Needs_Layout (Content) then
                Add_Hyphen;
             end if;
+            Place_Ruby;
             Row.End_Glyph := Result.Items.Last_Index;
             Shift_Inline (Row.Start_Glyph, Row.End_Glyph);
             Row.Height := Float'Max (1.0, Float'Max (Leading, Ascent + Descent));
@@ -3611,6 +3834,7 @@ package body Books.Layout is
          Join_Formulas;
          Kern_Clusters;
          Hyphenate_Words;
+         Fit_Ruby;
          Block := Points (1).Node;
          while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
             Block := Doc.Tree (Block).Parent;
@@ -3687,6 +3911,7 @@ package body Books.Layout is
                end if;
             end loop;
             Kern_Clusters;
+            Fit_Ruby;
          end if;
          while First <= Points.Last_Index loop
             --  Beside floats a line is shorter; one with no room for its first
@@ -3796,12 +4021,18 @@ package body Books.Layout is
          Previous_First := 0;
          Enter (Block, Start);
          declare
+            --  In vertical text a picture's height is along the line, its
+            --  width across: laid out so, it is upright once turned.
+            Along : constant Positive := (if Vertical then P.Height else P.Width);
+            Over : constant Positive := (if Vertical then P.Width else P.Height);
+            Wanted_Along : constant Float := (if Vertical then Style.Height else Style.Width);
+            Wanted_Over : constant Float := (if Vertical then Style.Width else Style.Height);
             Scale : constant Float := Float'Min
-              (Float'Min (W, (if Style.Width > 0.0 then Style.Width else Float (P.Width) * Doc.Scale))
-                 / Float (P.Width),
-               Float'Min (H, (if Style.Height > 0.0 then Style.Height else H)) / Float (P.Height));
-            DX : constant Float := Float'Max (1.0, Float (P.Width) * Scale);
-            DY : constant Float := Float'Max (1.0, Float (P.Height) * Scale);
+              (Float'Min (W, (if Wanted_Along > 0.0 then Wanted_Along else Float (Along) * Doc.Scale))
+                 / Float (Along),
+               Float'Min (H, (if Wanted_Over > 0.0 then Wanted_Over else H)) / Float (Over));
+            DX : constant Float := Float'Max (1.0, Float (Along) * Scale);
+            DY : constant Float := Float'Max (1.0, Float (Over) * Scale);
             N : constant Positive := Result.Items.Last_Index + 1;
             X : Float;
          begin
@@ -3817,7 +4048,7 @@ package body Books.Layout is
             --  the float shrinks to; elsewhere it is centered.
             X := Column_X +
               (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
-            Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0));
+            Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0, False));
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages, X, Top, Top, DY,
                                       DX, Current_Fragment));
             Top := Top + DY;
@@ -3836,6 +4067,116 @@ package body Books.Layout is
          return (if R /= 0 and then Doc.Info (Box_Node).Generated and then Doc.Info (R).Region /= 0
                    and then not Doc.Info (R).Holds_Flow then R else 0);
       end Placeholder_Of;
+
+      --  Vertical text: the lines laid out across a page as high as this one
+      --  is wide, turned into columns down it (Flow.Vertical): each line a
+      --  column, right to left (vertical-rl) or left to right, its top at
+      --  the column's right; each character a cell of it, the marks on it
+      --  with it, a run set across (text-combine-upright) one cell, a
+      --  picture one. An upright character's em is centred in its cell;
+      --  one on its side has its origin where the line's baseline turned
+      --  is. Block backgrounds, borders and rules are not drawn.
+      procedure Turn is
+         Cells : Lines.Vector;
+         function Style_Of (G : Glyph) return Computed is
+           (if G.Line_Style /= 0 and then G.Line_Style <= Result.Line_Nodes.Last_Index
+            then Result.Line_Nodes (G.Line_Style).Style else Doc.Info (G.Node).Style);
+      begin
+         Across := True;
+         for R of Result.Rows loop
+            declare
+               Column : constant Float := (if Writing = Vertical_RL then H - (R.Y + R.Height) else R.Y);
+               Over : constant Float := R.Baseline - R.Y;  --  The baseline below the line's top.
+               K : Natural := R.Start_Glyph;
+            begin
+               if R.Start_Glyph > R.End_Glyph then
+                  Cells.Append ((R with delta X => Column, Y => R.X, Baseline => R.X,
+                                              Height => Float'Max (1.0, R.Width), Width => R.Height));
+               end if;
+               while K in R.Start_Glyph .. R.End_Glyph loop
+                  declare
+                     Lead : constant Glyph := Result.Items (K);
+                     Lead_Style : constant Computed := Style_Of (Lead);
+                     Size : constant Float := Lead_Style.Size * Lead.Scale;
+                     Picture : constant Boolean := Doc.Pictures.Contains (Lead.Node);
+                     Set_Across : constant Boolean := Combined (Lead.Node) and then not Picture;
+                     Last : Positive := K;
+                     Top : constant Float := R.X + Lead.X;
+                     Long : Float;
+                     Cell : Line;
+                  begin
+                     while not Picture and then Last < R.End_Glyph
+                       and then (Result.Items (Last + 1).Advance = 0.0
+                                 or else (Set_Across and then Result.Items (Last + 1).Node = Lead.Node))
+                       and then not Doc.Pictures.Contains (Result.Items (Last + 1).Node)
+                     loop
+                        Last := Last + 1;
+                     end loop;
+                     Long := Float'Max (0.0, Result.Items (Last).X + Result.Items (Last).Advance - Lead.X);
+                     Cell := (First => Lead.First, Limit => (if Last = R.End_Glyph then R.Limit
+                                                              else Result.Items (Last).Limit),
+                              Start_Glyph => K, End_Glyph => Last, Page => R.Page, X => Column, Y => Top,
+                              Baseline => Top, Height => Float'Max (1.0, Long), Width => R.Height,
+                              Fragment => R.Fragment);
+                     if Picture then
+                        --  Laid out with its height along the line: upright now.
+                        Cell.Height := Float'Max (1.0, R.Width);
+                        Cell.Y := R.X;
+                        Result.Items.Reference (K).X := 0.0;
+                     elsif Set_Across or else Stands (Lead.Codepoint, Lead.Node) then
+                        declare
+                           --  Across the cell, where the em's middle is; along it, the
+                           --  baseline below the cell's middle, of the run set across
+                           --  shrunk to an em if it is longer.
+                           Middle : constant Float := R.Height - (Over + Lead_Style.Baseline - Lead.Rise) + 0.38 * Size;
+                           Shrink : constant Float := (if Set_Across and then Long > Size then Size / Long else 1.0);
+                           Wide : constant Float :=
+                             (if Set_Across then Long
+                              elsif Lead.Glyph_Index /= 0 or else Lead.Font_Index /= 0
+                              then Advance (0, Lead.Node, Lead.Glyph_Index, Lead.Font_Index) * Lead.Scale
+                              else Advance (Lead.Codepoint, Lead.Node) * Lead.Scale);
+                           Line_At : constant Float := Top + Long / 2.0 + 0.38 * Size * Shrink;
+                        begin
+                           Cell.Baseline := Line_At - Lead_Style.Baseline;
+                           for J in K .. Last loop
+                              declare
+                                 G : Glyph renames Result.Items.Reference (J);
+                              begin
+                                 G.X := Middle - Wide * Shrink / 2.0 + (G.X - Lead.X) * Shrink;
+                                 G.Rise := (if J = K then 0.0 else G.Rise - Lead.Rise);
+                                 G.Scale := G.Scale * Shrink;
+                              end;
+                           end loop;
+                        end;
+                     else
+                        Cell.Baseline := Top - Lead_Style.Baseline;
+                        for J in K .. Last loop
+                           declare
+                              G : Glyph renames Result.Items.Reference (J);
+                              Shift : constant Float := Style_Of (Result.Items (J)).Baseline;
+                              Pen : constant Float := R.X + G.X;
+                              Raised : constant Float := G.Rise;
+                           begin
+                              G.Turned := True;
+                              --  Its baseline turned, moved right by its rise; its pen
+                              --  down the page (Rise, which the renderer takes off).
+                              G.X := R.Height - (Over + Shift - Raised);
+                              G.Rise := Cell.Baseline + Shift - Pen;
+                           end;
+                        end loop;
+                     end if;
+                     Cells.Append (Cell);
+                     K := Last + 1;
+                  end;
+               end loop;
+            end;
+         end loop;
+         Across := False;
+         Result.Rows := Cells;
+         Result.Decorations.Clear;
+         Result.Rules.Clear;
+         Result.Vertical := True;
+      end Turn;
 
       Start : Positive := 1;
    begin
@@ -3879,6 +4220,9 @@ package body Books.Layout is
       while Open_Count > 0 loop
          Leave;
       end loop;
+      if Vertical and then not Measuring then
+         Turn;
+      end if;
       --  The first pass: each region where its row ended up.
       if Measuring then
          for F of Places loop

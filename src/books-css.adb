@@ -63,7 +63,8 @@ package body Books.CSS is
                      Widows, Orphans, List_Style, Vertical, Count_Reset, Count_Increment, Count_Set,
                      Text_Transform, Caps, Hyphens_P, Hyphen_Lines_P, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L,
-                     Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P, Box_Shadow_P);
+                     Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P, Box_Shadow_P,
+                     Writing_P, Orient_P, Combine_P);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
    subtype Line_Ink is Property range Ink_T .. Ink_L;
@@ -398,6 +399,14 @@ package body Books.CSS is
          return Letters;
       elsif Name = "opacity" then
          return Opacity_P;
+      elsif Name in "writing-mode" | "-epub-writing-mode" | "-webkit-writing-mode" | "-ms-writing-mode" then
+         return Writing_P;
+      elsif Name in "text-orientation" | "-epub-text-orientation" | "-webkit-text-orientation" then
+         return Orient_P;
+      elsif Name in "text-combine-upright" | "-epub-text-combine" | "-webkit-text-combine"
+                  | "-ms-text-combine-horizontal" | "text-combine-horizontal"
+      then
+         return Combine_P;
       elsif Name = "outline" then
          return Outline_P;
       elsif Name = "outline-style" then
@@ -680,7 +689,7 @@ package body Books.CSS is
          declare
             Inherited : constant Boolean :=
               K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style | Text_Transform
-                 | Caps | Hyphens_P | Hyphen_Lines_P | Letters | Words_Apart | Quotes_P;
+                 | Caps | Hyphens_P | Hyphen_Lines_P | Letters | Words_Apart | Quotes_P | Writing_P | Orient_P;
             Source : constant Computed :=
               (if S = "inherit" or else (S = "unset" and then Inherited) then Parent
                else (Size => Base, others => <>));
@@ -796,6 +805,9 @@ package body Books.CSS is
                   C.Underline := Source.Underline;
                   C.Strike := Source.Strike;
                when Opacity_P => C.Opacity := Source.Opacity;
+               when Writing_P => C.Writing := Source.Writing;
+               when Orient_P => C.Orientation := Source.Orientation;
+               when Combine_P => C.Combine := Source.Combine;
                when Outline_P =>
                   C.Outlined := Source.Outlined;
                   C.Outline_Width := Source.Outline_Width;
@@ -847,6 +859,29 @@ package body Books.CSS is
                C.Weight := Integer'Max (100, Integer'Min (900, Integer'Value (S)));
             end if;
          when Slant => C.Italic := S in "italic" | "oblique";
+         when Writing_P =>
+            --  With the old SVG and Internet Explorer names.
+            C.Writing :=
+              (if S in "horizontal-tb" | "lr" | "lr-tb" | "rl" | "rl-tb" then Horizontal_TB
+               elsif S in "vertical-rl" | "tb" | "tb-rl" | "sideways-rl" then Vertical_RL
+               elsif S in "vertical-lr" | "tb-lr" | "sideways-lr" then Vertical_LR
+               else raise Invalid);
+            --  sideways-rl and -lr set every letter on its side.
+            if S in "sideways-rl" | "sideways-lr" then
+               C.Orientation := Sideways_Orientation;
+            end if;
+         when Orient_P =>
+            C.Orientation :=
+              (if S in "mixed" | "vertical-right" | "use-glyph-orientation" then Mixed_Orientation
+               elsif S = "upright" then Upright_Orientation
+               elsif S in "sideways" | "sideways-right" then Sideways_Orientation
+               else raise Invalid);
+         when Combine_P =>
+            --  digits (some digits alone set across) is taken as none.
+            C.Combine :=
+              (if S in "all" | "horizontal" then True
+               elsif S = "none" or else (S'Length >= 6 and then S (S'First .. S'First + 5) = "digits") then False
+               else raise Invalid);
          when Opacity_P =>
             declare
                Value : constant Float :=

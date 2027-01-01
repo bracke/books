@@ -33,6 +33,11 @@ package Books.Styles is
    type Side_Kinds is array (Side) of Line_Kind;
    type Side_Inks is array (Side) of Ada.Strings.Unbounded.Unbounded_String;
    type Counter_Op is (Reset_Op, Increment_Op, Set_Op);
+   --  writing-mode: lines across the page, top to bottom; or down it, the
+   --  lines right to left or left to right. text-orientation: how the
+   --  letters of vertical text stand (Books.Vertical says for mixed).
+   type Writing_Mode is (Horizontal_TB, Vertical_RL, Vertical_LR);
+   type Orientation_Kind is (Mixed_Orientation, Upright_Orientation, Sideways_Orientation);
    type Counter_Texts is array (Counter_Op) of Ada.Strings.Unbounded.Unbounded_String;
    type Computed is record
       Display : Display_Mode := Inline_Box;
@@ -84,6 +89,12 @@ package Books.Styles is
       Box_Blur : Float range 0.0 .. 64.0 := 0.0;
       Box_Ink : Ada.Strings.Unbounded.Unbounded_String;
       Italic, Underline, Strike, Break_Before, Break_After, Avoid_Split : Boolean := False;
+      --  writing-mode and text-orientation, inherited, and
+      --  text-combine-upright: all, which is not: its text set across in
+      --  one upright cell of vertical text.
+      Writing : Writing_Mode := Horizontal_TB;
+      Orientation : Orientation_Kind := Mixed_Orientation;
+      Combine : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;
       --  box-decoration-break: clone, each page's part of the box drawn

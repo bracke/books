@@ -273,6 +273,7 @@ package body Books.Styles is
       Result.Avoid_After := False;
       Result.Avoid_Split := False;
       Result.Clone := False;
+      Result.Combine := False;
       Result.Floating := No_Float;
       Result.Clearing := No_Clear;
       Result.Position := Static_Position;
@@ -355,6 +356,12 @@ package body Books.Styles is
          if Tag = "pre" then
             Result.Spaces := Preserve;
          end if;
+      elsif Tag in "rt" | "rtc" then
+         --  A ruby annotation, set over its base at half its size.
+         Result.Size := Float'Max (4.0, Parent.Size * 0.5);
+      elsif Tag = "rp" then
+         --  A ruby parenthesis, for readers that show no ruby.
+         Result.Display := Hidden;
       elsif Tag in "sub" | "sup" then
          Result.Baseline := Parent.Baseline + (if Tag = "sup" then -Parent.Size * 0.35 else Parent.Size * 0.2);
          Result.Size := Float'Max (4.0, Parent.Size * 0.8);

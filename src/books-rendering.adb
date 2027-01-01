@@ -1728,6 +1728,9 @@ package body Books.Rendering is
       --  the slant its glyphs take (an italic a book's own face cannot draw).
       Fade : Float range 0.0 .. 1.0 := 1.0;
       Lean : Float := 0.0;
+      --  Glyphs of vertical text that lie on their side: turned a quarter
+      --  turn clockwise about their origin, their top to the right.
+      Turning : Boolean := False;
 
       procedure Box (X, Y, W, H : Integer; Color : Render_Color) is
       begin
@@ -1763,6 +1766,28 @@ package body Books.Rendering is
          function Trim (Distance : Float) return Natural is
            (Natural (Float'Ceiling (Float'Max (0.0, Distance) / Scale)));
       begin
+         if Turning then
+            --  Turned: what was right of the origin is below it, what was
+            --  above it right of it. Not clipped to a column.
+            if M.W > 0 and then M.H > 0 then
+               declare
+                  Item : constant Glyph_Command :=
+                    (X + (M.Bearing_Y - Float (M.H)) * Scale, Y + M.Bearing_X * Scale, Float (M.H) * Scale,
+                     Float (M.W) * Scale, M.U0, M.V0, M.U1, M.V1, Color, C, M.X, M.Y, M.W, M.H);
+                  Look : constant Command_Look := (Index => 1, Alpha => Fade, Turned => True, others => <>);
+               begin
+                  if Over then
+                     Run.Overlay_Glyphs.Append (Item);
+                     Run.Overlay_Glyph_Looks.Append
+                       (Command_Look'(Look with delta Index => Run.Overlay_Glyphs.Last_Index));
+                  else
+                     Run.Glyphs.Append (Item);
+                     Run.Glyph_Looks.Append (Command_Look'(Look with delta Index => Run.Glyphs.Last_Index));
+                  end if;
+               end;
+            end if;
+            return;
+         end if;
          if Column >= 0 then
             A := Trim (Float (Column) - X0);
             B := Trim (Float (Top (V)) - Y0);
@@ -1775,7 +1800,8 @@ package body Books.Rendering is
                  (X0 + Float (A) * Scale, Y0 + Float (B) * Scale, Float (M.W - A - D) * Scale,
                   Float (M.H - B - E) * Scale, M.U0, M.V0, M.U1, M.V1, Color, C,
                   M.X + A, M.Y + B, M.W - A - D, M.H - B - E);
-               Look : constant Command_Look := (Index => 1, Skew => Lean, Pivot_Y => Y, Alpha => Fade);
+               Look : constant Command_Look :=
+                 (Index => 1, Skew => Lean, Pivot_Y => Y, Alpha => Fade, Turned => False);
             begin
                if Over then
                   Run.Overlay_Glyphs.Append (Item);
@@ -2538,8 +2564,19 @@ package body Books.Rendering is
                      if Row.Limit > Row.First then
                         if Block /= 0 and then Block = Group_Block and then Row.First >= Group_Limit then
                            Group_Limit := Row.Limit;
-                           Group_Rows.Append (Accessibility_Line'(Row.First, X0, Y0, X1 - X0,
-                                                                     Y1 - Y0));
+                           --  In vertical text a column of cells is one line.
+                           if Flow.Vertical and then not Group_Rows.Is_Empty
+                             and then Group_Rows.Last_Element.X = X0
+                           then
+                              declare
+                                 Column : Accessibility_Line renames Group_Rows.Reference (Group_Rows.Last_Index);
+                              begin
+                                 Column.Height := Integer'Max (Column.Height, Y1 - Column.Y);
+                              end;
+                           else
+                              Group_Rows.Append (Accessibility_Line'(Row.First, X0, Y0, X1 - X0,
+                                                                        Y1 - Y0));
+                           end if;
                            GX0 := Integer'Min (GX0, X0);
                            GY0 := Integer'Min (GY0, Y0);
                            GX1 := Integer'Max (GX1, X1);
@@ -2581,6 +2618,10 @@ package body Books.Rendering is
                         Drawn_Bolder : constant Boolean := Face_Of = 0 or else Embolden;
                         X : constant Float := Float (L) + Row.X + G.X;
                         Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
+                        --  What marks, matches and selection cover: the glyph's
+                        --  advance, or in vertical text its whole cell.
+                        Box_X : constant Integer := (if Flow.Vertical then L + Integer (Row.X) else Integer (X));
+                        Box_W : constant Integer := Integer (if Flow.Vertical then Row.Width else G.Advance);
                         Link : constant Natural := Doc.Info (G.Node).Link_Node;
                         --  The book's narration plays here: how its classes paint it.
                         Narrating_Here : constant Boolean :=
@@ -2722,12 +2763,12 @@ package body Books.Rendering is
                            then
                               Describe (Role_Link,
                                         Slice (Doc.Visible, Doc.Info (Link).First + 1, Doc.Info (Link).Limit),
-                                        Integer'Max (L, Integer (X)), Integer'Max (Top (V), Base + Integer (Row.Y)),
-                                        Integer'Max (1, Integer (G.Advance)), Natural (Row.Height));
+                                        Integer'Max (L, Box_X), Integer'Max (Top (V), Base + Integer (Row.Y)),
+                                        Integer'Max (1, Box_W), Natural (Row.Height));
                            end if;
                            for M of S.Marks loop
                               if Markable and then Reader.Covers (S.all, M, G.First, G.Limit) then
-                                 Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                                 Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer (Row.Height),
                                       (case M.Color is
                                           when Reader.Gold => Accent_Gold_Color,
                                           when Reader.Green => Accent_Green_Color,
@@ -2740,7 +2781,7 @@ package body Books.Rendering is
                            if Own and then Markable and then S.Show_Hits
                              and then Reader.Hit_Over (S.all, G.First, G.Limit)
                            then
-                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                              Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer (Row.Height),
                                     Match_Color);
                            end if;
                            --  The shadow its class gives its box, under all else:
@@ -2824,20 +2865,20 @@ package body Books.Rendering is
                            if Markable and then ((G.First < S.Match_End and then G.Limit > S.Match)
                              or else (G.First < S.Selection_End and then G.Limit > S.Selection_Start))
                            then
-                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                              Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer (Row.Height),
                                    Selection_Color);
                            elsif Painted and then not (Narrated and then Doc.Active_Paints.Is_Empty) then
                               --  The book's own look for it, where its classes give one;
                               --  the element read keeps Books' mark unless its class has one.
                               if Length (Book_Paint.Paper) > 0 then
                                  Fade := Own_Fade;
-                                 Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance),
+                                 Fill (Box_X, Base + Integer (Row.Y), Box_W,
                                        Integer (Row.Height), Colors.Resolve (Book_Paint.Paper, V.Theme, Selection_Color,
                                                                               True));
                                  Fade := 1.0;
                               end if;
                            elsif Markable and then Reader.Speaking_Over (S.all, G.First, G.Limit) then
-                              Fill (Integer (X), Base + Integer (Row.Y), Integer (G.Advance), Integer (Row.Height),
+                              Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer (Row.Height),
                                    Selection_Color);
                            end if;
                            --  What its class draws from here on takes its opacity.
@@ -2891,11 +2932,20 @@ package body Books.Rendering is
                            --  The reading caret, before its character.
                            if Own and then Reader.Caret_At (S.all) = G.First then
                               Fade := 1.0;
-                              Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
-                                    Integer (Row.Height), Text_Color);
+                              if Flow.Vertical then
+                                 Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer'Max (1, P (2)), Text_Color);
+                              else
+                                 Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
+                                       Integer (Row.Height), Text_Color);
+                              end if;
                               Fade := Own_Fade;
                            end if;
-                           if Underline or else Strike then
+                           if (Underline or else Strike) and then Flow.Vertical then
+                              --  Down the cell: an underline on the right of the
+                              --  characters, a line through them in their middle.
+                              Fill (Box_X + Box_W / 2 + (if Strike then 0 else Integer (Style.Size * 0.55)),
+                                    Base + Integer (Row.Y), 1, Integer'Max (1, Integer (Row.Height)), Color);
+                           elsif Underline or else Strike then
                               Fill (Integer (X), Integer (Y + (if Strike then -Style.Size * 0.3 else 2.0)),
                                    Integer (G.Advance), 1, Color);
                            end if;
@@ -3018,12 +3068,16 @@ package body Books.Rendering is
                                     Fade := Own_Fade;
                                  end;
                               end if;
+                              Turning := G.Turned;
                               Paint (G.Codepoint, X, Y, Style.Size * G.Scale / Float (Layout.Raster_Size), Color,
                                      L, Slot);
                               if Bolder then
-                                 Paint (G.Codepoint, X + Style.Size / 28.0, Y,
+                                 --  Along its baseline, which a turned glyph has down the page.
+                                 Paint (G.Codepoint, X + (if G.Turned then 0.0 else Style.Size / 28.0),
+                                        Y + (if G.Turned then Style.Size / 28.0 else 0.0),
                                         Style.Size * G.Scale / Float (Layout.Raster_Size), Color, L, Slot);
                               end if;
+                              Turning := False;
                               Lean := 0.0;
                            end if;
                            Fade := 1.0;
