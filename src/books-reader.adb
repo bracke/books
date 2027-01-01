@@ -121,6 +121,11 @@ package body Books.Reader is
       then
          S.Notice := Too_Large;
          return;
+      elsif Is_Bookmark and then S.Playing_Node in 1 .. S.Doc.Info.Last_Index then
+         --  At the audio or video playing, and how far in.
+         M.First := Locations.Capture (S.Doc, S.Doc.Info (S.Playing_Node).First);
+         M.First.Local_CFI := To_Unbounded_String (CFI.Media_Point (S.Doc, S.Playing_Node, S.Playing_Ms));
+         M.Limit := M.First;
       elsif Is_Bookmark then
          M.First := Locations.Capture (S.Doc, Here (S).Offset);
          M.Limit := M.First;
@@ -213,8 +218,29 @@ package body Books.Reader is
       Offset : Natural := At_Point.Offset;
       Changed : constant Boolean := Reload or else At_Point.Spine /= Before.Spine;
       Anchor : Natural;
+      --  Where Value, the CFI gone to, names a time in audio or video at
+      --  Place of D, that media to be played from there.
+      procedure Note_Time (D : Documents.Chapter; Value : String; Place : Natural) is
+         Time : constant Integer := CFI.Time_Of (Value);
+      begin
+         if Time >= 0 then
+            for C in D.Videos.Iterate loop
+               declare
+                  Node : constant Positive := Documents.Video_Maps.Key (C);
+               begin
+                  if Place in D.Info (Node).First .. D.Info (Node).Limit then
+                     S.Media_Start_Node := Node;
+                     S.Media_Start_Ms := Time;
+                     S.Media_Start_Spine := At_Point.Spine;
+                     return;
+                  end if;
+               end;
+            end loop;
+         end if;
+      end Note_Time;
    begin
       S.Notice := OK;
+      S.Media_Start_Node := 0;
       if Changed then
          Documents.Load (S.Book, S.Pub, At_Point.Spine, S.Stop, Doc, S.Notice, S.Options, True,
                          Locked_Text => To_String (S.Locked_Text));
@@ -232,6 +258,7 @@ package body Books.Reader is
                return;
             end if;
             Offset := Resolved;
+            Note_Time ((if Changed then Doc else S.Doc), "epubcfi(" & To_String (Logical.Local_CFI) & ")", Resolved);
          end;
       elsif CFI.Is_CFI (Fragment) then
          declare
@@ -242,6 +269,7 @@ package body Books.Reader is
                S.Notice := Invalid_URI;
                return;
             end if;
+            Note_Time ((if Changed then Doc else S.Doc), Fragment, Resolved);
             Offset := Past_Breaks ((if Changed then Doc.Visible else S.Doc.Visible), Resolved);
          end;
       elsif Fragment /= "" then

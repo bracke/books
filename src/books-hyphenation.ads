@@ -14,6 +14,10 @@ package Books.Hyphenation is
    --  hyphen, as its patterns' authors give them; 2 and 2 for a language
    --  without patterns.
    procedure Minima (Language : String; Left, Right : out Positive);
+   --  Whether Language's patterns mark where a line may break between words
+   --  written without spaces, drawn with no hyphen and taken whatever the
+   --  hyphens property says: Thai.
+   function Breaks_Words (Language : String) return Boolean;
 
    --  Calls Mark (K) for each K where a hyphen may follow the Kth of the
    --  Length characters of a word of Language, which Letter (K) gives in

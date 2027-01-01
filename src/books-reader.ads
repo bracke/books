@@ -141,6 +141,16 @@ package Books.Reader is
       Bytes : Long_Long_Integer := -1;
       --  An EPUB CFI to go to once the book is open (given with its path).
       Open_At : Ada.Strings.Unbounded.Unbounded_String;
+      --  Audio or video a place gone to names a time in (a CFI's temporal
+      --  offset, "~23.5"): its node in chapter occurrence Media_Start_Spine,
+      --  to be played from Media_Start_Ms; the caller plays it and clears
+      --  the node. 0 for none.
+      Media_Start_Node, Media_Start_Ms : Natural := 0;
+      Media_Start_Spine : Types.Occurrence_ID := 1;
+      --  What the caller plays in this book now, a bookmark made meanwhile
+      --  naming its time: the node in the chapter shown and how far in; 0
+      --  when nothing plays.
+      Playing_Node, Playing_Ms : Natural := 0;
       --  The reader's language (a BCP 47 tag, "" for none), which chooses
       --  among a book's renditions; set by the caller before Open, or with
       --  Set_Language.

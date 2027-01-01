@@ -3238,6 +3238,17 @@ begin
                  "Russian " & Marked ("ru", [16#43F#, 16#435#, 16#440#, 16#435#, 16#43D#, 16#43E#, 16#441#]));
          Assert (Marked ("hi", [16#939#, 16#93F#, 16#928#, 16#94D#, 16#926#, 16#940#, 16#92D#, 16#93E#, 16#937#,
                                 16#93E#]) = " 2 6 8", "Hindi, between syllables");
+         --  Thai "phasa thai pen phasa ratchakan", its words run together:
+         --  its patterns mark the breaks between its words and syllables.
+         Assert (Marked ("th", [16#E20#, 16#E32#, 16#E29#, 16#E32#, 16#E44#, 16#E17#, 16#E22#, 16#E40#, 16#E1B#,
+                                16#E47#, 16#E19#, 16#E20#, 16#E32#, 16#E29#, 16#E32#, 16#E23#, 16#E32#, 16#E0A#,
+                                16#E01#, 16#E32#, 16#E23#]) = " 2 4 7 11 13 15 18", "Thai");
+         --  Romanian, from LibreOffice's file in the hyphen library's format:
+         --  its character set line and comments are not patterns.
+         Assert (Shown ("ro", "calculator") = "cal-cu-la-tor" and then Shown ("ro-RO", "silabisire") = "si-la-bi-si-re"
+                 and then Shown ("ro", "carte") = "car-te", "Romanian " & Shown ("ro", "calculator"));
+         Assert (H.Breaks_Words ("th") and then H.Breaks_Words ("th-TH") and then not H.Breaks_Words ("en")
+                 and then not H.Breaks_Words ("lo"), "Thai breaks words");
          Assert (H.Patterns_For ("ru-RU") = "ru" and then H.Patterns_For ("hi-IN") = "hi"
                  and then H.Patterns_For ("sr") = "sr-cyrl" and then H.Patterns_For ("sr-Latn") = "sh-latn"
                  and then H.Patterns_For ("bs-Cyrl") = "sh-cyrl" and then H.Patterns_For ("cs-CZ") = "cs"
@@ -3245,8 +3256,8 @@ begin
                  and then H.Patterns_For ("el-polyton") = "el-polyton" and then H.Patterns_For ("am") = "mul-ethi"
                  and then H.Patterns_For ("la-x-classic") = "la-x-classic" and then H.Patterns_For ("zh") = ""
                  and then H.Patterns_For ("zh-Latn-pinyin") = "zh-latn-pinyin" and then H.Patterns_For ("ku") = "kmr"
-                 and then H.Patterns_For ("fi-x-school") = "fi-x-school" and then H.Patterns_For ("th") = ""
-                 and then H.Patterns_For ("ro") = "",
+                 and then H.Patterns_For ("fi-x-school") = "fi-x-school" and then H.Patterns_For ("th") = "th"
+                 and then H.Patterns_For ("ro") = "ro",
                  "the languages added, and those left out");
          H.Minima ("hi", Left, Right);
          Assert (Left = 1 and then Right = 1, "Hindi's minima");
@@ -3529,6 +3540,71 @@ begin
             Assert (Cuts > 0, "the word cut without hyphenation");
          end;
       end loop;
+      --  Thai runs its words together: a line breaks between them where its
+      --  patterns allow, drawn without a hyphen and whatever hyphens says.
+      --  Each row ends on the last letter of one of the phrase's words.
+      declare
+         type Codes is array (Positive range <>) of Natural;
+         Phrase : constant Wide_Wide_String :=
+           [for C of Codes'[16#E20#, 16#E32#, 16#E29#, 16#E32#, 16#E44#, 16#E17#, 16#E22#, 16#E40#,
+                                    16#E1B#, 16#E47#, 16#E19#, 16#E20#, 16#E32#, 16#E29#, 16#E32#, 16#E23#,
+                                    16#E32#, 16#E0A#, 16#E01#, 16#E32#, 16#E23#] => Wide_Wide_Character'Val (C)];
+         Thai : constant String := Ada.Strings.UTF_Encoding.Wide_Wide_Strings.Encode (Phrase & Phrase & Phrase);
+         Rows_Seen : Natural := 0;
+      begin
+         for Style in 1 .. 2 loop
+            for Width in 60 .. 160 loop
+               Lay ("<p lang='th' style='margin:0" & (if Style = 2 then ";hyphens:none" else "") & "'>" & Thai
+                    & "</p>", Width);
+               Assert (Ada.Strings.Fixed.Index (Drawn, "~") = 0, "no hyphen drawn in Thai " & Drawn);
+               for R of S.Flow.Rows loop
+                  declare
+                     Last : constant Natural := S.Flow.Items (R.End_Glyph).Codepoint;
+                  begin
+                     Assert (Last in 16#E32# | 16#E22# | 16#E19# | 16#E0A# | 16#E23#,
+                             "Thai row ends a word" & Width'Image & Last'Image);
+                  end;
+               end loop;
+               Rows_Seen := Natural'Max (Rows_Seen, S.Flow.Rows.Last_Index);
+            end loop;
+         end loop;
+         Assert (Rows_Seen > 3, "Thai broken over rows");
+      end;
+      --  A word split across elements, "<b>un</b>breakable", sizes its
+      --  column as the whole word does. The longer row above gives both
+      --  columns room to share; the word's row is drawn as a grid only where
+      --  its column holds the word, at the same widths as with the plain word.
+      declare
+         function Table (Word : String) return String is
+           ("<table style='margin:0'><tr><td>" & Ada.Strings.Fixed."*" (20, "a ") & "</td><td>"
+            & Ada.Strings.Fixed."*" (30, "a ") & "</td></tr><tr><td>" & Word & "</td><td>Z</td></tr></table>");
+         --  Where the Z starts.
+         function Z return Float is
+         begin
+            for G of S.Flow.Items loop
+               if G.Codepoint = Character'Pos ('Z') then
+                  return G.X;
+               end if;
+            end loop;
+            return -1.0;
+         end Z;
+         Plain : Unbounded_String;
+         Plain_Z : Float;
+         Grid : Natural := 0;
+      begin
+         for Width in 100 .. 300 loop
+            Lay ("<div lang='en'>" & Table ("unbreakable") & "</div>", Width);
+            Plain := To_Unbounded_String (Drawn);
+            Plain_Z := Z;
+            Lay ("<div lang='en'>" & Table ("<b>un</b>breakable") & "</div>", Width);
+            Assert (Drawn = To_String (Plain) and then abs (Z - Plain_Z) < 0.5,
+                    "split word sized as the whole " & Drawn & Width'Image & Z'Image & Plain_Z'Image);
+            if Plain_Z > 125.0 then
+               Grid := Grid + 1;
+            end if;
+         end loop;
+         Assert (Grid > 10, "the word's row drawn as a grid");
+      end;
       --  A break the patterns allow inside a cluster, between a letter and
       --  its accent, is not taken: "characteriza" with a combining acute on
       --  its last a.

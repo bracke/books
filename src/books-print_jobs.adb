@@ -8,6 +8,7 @@ with Books.Renderer_Probe;
 with Books.Settings;
 with Guikit.Draw;
 with Guikit.Shared_Bytes;
+with Guikit.Vulkan.Software;
 with Interfaces;
 
 package body Books.Print_Jobs is
@@ -68,9 +69,11 @@ package body Books.Print_Jobs is
       end;
    end Renderer_Available;
 
+   function On_CPU (Item : Job) return Boolean is (Item.Open and then Item.Software);
+
    procedure Open
      (Item : in out Job; Source : Reader.Session; Look : Rendering.View; Choice : Printing.Options;
-      Result : out Outcome)
+      Result : out Outcome; Using : Painter := Automatic)
    is
       W, H : Positive;
    begin
@@ -91,20 +94,30 @@ package body Books.Print_Jobs is
       --  column, which the page's width bounds.
       Item.View.Margin := 140;
       Item.View.Column := 1_400;
+      if not Rendering.Initialize (Item.Font) then
+         return;
+      end if;
       --  Where making the renderer would end the process, as MoltenVK does
-      --  on some Macs, the job is refused instead.
-      if not Renderer_Probe.Safe or else not Rendering.Initialize (Item.Font) then
-         return;
-      end if;
-      if Guikit.Vulkan.Initialize_Headless (Item.Device, W, H) /= Guikit.Vulkan.Vulkan_Swapchain_Ready then
-         Guikit.Vulkan.Shutdown (Item.Device);
-         return;
-      end if;
-      Item.Live_Device := True;
-      Guikit.Vulkan.Set_Readback_Enabled (Item.Device, True);
-      if not Learn_Order (Item) then
-         Close (Item);
-         return;
+      --  on some Macs, none is made: the pages are painted on the CPU, as
+      --  where none can be made.
+      Item.Software := Using = CPU_Only or else (Using = Automatic and then not Renderer_Probe.Safe);
+      if not Item.Software then
+         if not Renderer_Probe.Safe then
+            return;
+         end if;
+         if Guikit.Vulkan.Initialize_Headless (Item.Device, W, H) = Guikit.Vulkan.Vulkan_Swapchain_Ready then
+            Item.Live_Device := True;
+            Guikit.Vulkan.Set_Readback_Enabled (Item.Device, True);
+         else
+            Guikit.Vulkan.Shutdown (Item.Device);
+         end if;
+         if not Item.Live_Device or else not Learn_Order (Item) then
+            Close (Item);
+            if Using = GPU_Only then
+               return;
+            end if;
+            Item.Software := True;
+         end if;
       end if;
       Result := Not_Laid_Out;
       Item.Book := new Reader.Session;
@@ -181,6 +194,37 @@ package body Books.Print_Jobs is
       Free (Data);
    end Read_Back;
 
+   --  The frame painted on the CPU, as a picture: the page's own colour, in
+   --  its corner, printed as white paper, as Read_Back prints it.
+   procedure Paint (Item : Job; Picture : out Imagelib.Image) is
+      use type Interfaces.Unsigned_8;
+      W : constant Positive := Item.View.Width;
+      H : constant Positive := Item.View.Height;
+      type Buffer_Access is access Guikit.Vulkan.Software.Pixel_Buffer;
+      procedure Free is new Ada.Unchecked_Deallocation (Guikit.Vulkan.Software.Pixel_Buffer, Buffer_Access);
+      Data : Buffer_Access := new Guikit.Vulkan.Software.Pixel_Buffer (0 .. W * H * 4 - 1);
+   begin
+      Guikit.Vulkan.Software.Paint (Item.Batch, W, H, Data.all);
+      Picture := (Width => W, Height => H, Pixels => <>);
+      Picture.Pixels.Reserve_Capacity (Ada.Containers.Count_Type (W * H * 4));
+      for I in 0 .. W * H - 1 loop
+         if Data (4 * I) = Data (0) and then Data (4 * I + 1) = Data (1) and then Data (4 * I + 2) = Data (2) then
+            for K in 1 .. 4 loop
+               Picture.Pixels.Append (255);
+            end loop;
+         else
+            for K in 0 .. 3 loop
+               Picture.Pixels.Append (Ada.Streams.Stream_Element (Data (4 * I + K)));
+            end loop;
+         end if;
+      end loop;
+      Free (Data);
+   exception
+      when others =>
+         Free (Data);
+         raise;
+   end Paint;
+
    function Next (Item : in out Job; Picture : out Imagelib.Image) return Boolean is
       W : constant Positive := Item.View.Width;
       H : constant Positive := Item.View.Height;
@@ -190,12 +234,15 @@ package body Books.Print_Jobs is
          return False;
       end if;
       Rendering.Draw (Item.Book, Item.View, Item.Font, Item.Batch);
-      if Guikit.Vulkan.Present_Frame (Item.Device, Item.Batch, W, H) /= Guikit.Vulkan.Vulkan_Presented then
+      if Item.Software then
+         Paint (Item, Picture);
+      elsif Guikit.Vulkan.Present_Frame (Item.Device, Item.Batch, W, H) /= Guikit.Vulkan.Vulkan_Presented then
          Item.Finished := True;
          return False;
+      else
+         Guikit.Vulkan.Settle_Readback (Item.Device);
+         Read_Back (Item, Picture);
       end if;
-      Guikit.Vulkan.Settle_Readback (Item.Device);
-      Read_Back (Item, Picture);
       Item.Count := Item.Count + 1;
       --  Then on to the next page, or the end.
       declare
@@ -237,6 +284,7 @@ package body Books.Print_Jobs is
          Item.Live_Device := False;
       end if;
       Item.Open := False;
+      Item.Software := False;
       Item.Finished := False;
       Item.Complete := False;
       Item.Count := 0;

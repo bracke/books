@@ -350,6 +350,9 @@ package body Books.Desktop is
       Describe_On : Boolean := False;
       Movie_Hidden : Boolean := False;
       Movie_Duration : Natural := 0;
+      --  Where to start what plays once it is read, in milliseconds: the
+      --  time a CFI gone to names (Reader.Session.Media_Start_Ms).
+      Movie_Start_Ms : Natural := 0;
       Movie_Script : Videolib.Subtitles.Scripts.Script;
       Autoplayed_Tab : Tab;
       Autoplayed_Occurrence, Autoplayed_Node : Natural := 0;
@@ -852,6 +855,10 @@ package body Books.Desktop is
       --  Stop the video played in place, and show its still again.
       procedure Stop_Video is
       begin
+         if Movie_Tab /= null then
+            Movie_Tab.Playing_Node := 0;
+         end if;
+         Movie_Start_Ms := 0;
          Movie.Stop;
          Listener.Stop;
          Containers.Remove_Media (To_String (Movie_File));
@@ -1318,6 +1325,30 @@ package body Books.Desktop is
       procedure Follow_Video is
          S : constant Tab := Active;
       begin
+         --  A place gone to that names a time in audio or video plays it
+         --  from there.
+         if S /= null and then not S.Loading and then S.Status = OK and then S.Pending = Reader.Idle
+           and then S.Media_Start_Node /= 0
+         then
+            declare
+               Node : constant Positive := S.Media_Start_Node;
+               Ms : constant Natural := S.Media_Start_Ms;
+            begin
+               S.Media_Start_Node := 0;
+               if Types."=" (S.Media_Start_Spine, S.Doc.Occurrence) and then S.Doc.Videos.Contains (Node) then
+                  if Movie_Tab = S and then Movie_Node = Node and then Movie_Occurrence = Natural (S.Doc.Occurrence)
+                    and then not Movie_Waiting
+                  then
+                     Seek_Movie (Ms);
+                  else
+                     Play_Video (S, Node);
+                     if Movie_Tab = S then
+                        Movie_Start_Ms := Ms;
+                     end if;
+                  end if;
+               end if;
+            end;
+         end if;
          if Movie_Tab = null and then S /= null and then not S.Loading and then S.Status = OK
            and then S.Pending = Reader.Idle and then V.Input = Reading and then not Headless
          then
@@ -1362,6 +1393,9 @@ package body Books.Desktop is
          end if;
          V.Video_Node := Movie_Node;
          V.Video_Occurrence := Movie_Occurrence;
+         --  A bookmark made now names the time it plays at.
+         S.Playing_Node := (if Movie_Hidden then 0 else Movie_Node);
+         S.Playing_Ms := (if Movie_Waiting then Movie_Start_Ms else Movie_Position);
          if Movie_Waiting then
             if not Movie_Asked then
                Movie_Asked := Reader.Ask_Media (S.all, To_String (Movie_Path), To_String (Movie_Track),
@@ -1387,6 +1421,10 @@ package body Books.Desktop is
                      S.Notice := No_Video;
                      Stop_Video;
                      return;
+                  end if;
+                  if Movie_Start_Ms > 0 then
+                     Seek_Movie (Movie_Start_Ms);
+                     Movie_Start_Ms := 0;
                   end if;
                end;
             end if;
@@ -3397,26 +3435,35 @@ package body Books.Desktop is
                           (To_String (V.Buffer), Quote_Cards.PNG (Card), V.Input = Confirm_Replace)
                         then
                            S.Notice := OK;
-                           declare
-                              use type Ada.Streams.Stream_Element_Offset;
-                              Data : constant String := Quote_Cards.PNG (Card);
-                              Png : Ada.Streams.Stream_Element_Array (1 .. Data'Length);
-                              Pixels : Ada.Streams.Stream_Element_Array
-                                (1 .. Ada.Streams.Stream_Element_Offset (Card.Pixels.Length));
-                              K : Ada.Streams.Stream_Element_Offset := 0;
-                              Ignored : Boolean with Unreferenced;
-                           begin
-                              for C of Data loop
-                                 K := K + 1;
-                                 Png (K) := Character'Pos (C);
-                              end loop;
-                              K := 0;
-                              for B of Card.Pixels loop
-                                 K := K + 1;
-                                 Pixels (K) := B;
-                              end loop;
-                              Ignored := Hostkit.Image_Clipboard.Put (Card.Width, Card.Height, Pixels, Png);
-                           end;
+                           --  On the clipboard too, but never from a smoke run,
+                           --  which would replace what the person copied.
+                           if not Headless and then not Smoke then
+                              declare
+                                 use type Ada.Streams.Stream_Element_Offset;
+                                 type Bytes_Access is access Ada.Streams.Stream_Element_Array;
+                                 procedure Free is new Ada.Unchecked_Deallocation
+                                   (Ada.Streams.Stream_Element_Array, Bytes_Access);
+                                 Data : constant String := Quote_Cards.PNG (Card);
+                                 Png : Bytes_Access := new Ada.Streams.Stream_Element_Array (1 .. Data'Length);
+                                 Pixels : Bytes_Access := new Ada.Streams.Stream_Element_Array
+                                   (1 .. Ada.Streams.Stream_Element_Offset (Card.Pixels.Length));
+                                 K : Ada.Streams.Stream_Element_Offset := 0;
+                                 Ignored : Boolean with Unreferenced;
+                              begin
+                                 for C of Data loop
+                                    K := K + 1;
+                                    Png (K) := Character'Pos (C);
+                                 end loop;
+                                 K := 0;
+                                 for B of Card.Pixels loop
+                                    K := K + 1;
+                                    Pixels (K) := B;
+                                 end loop;
+                                 Ignored := Hostkit.Image_Clipboard.Put (Card.Width, Card.Height, Pixels.all, Png.all);
+                                 Free (Png);
+                                 Free (Pixels);
+                              end;
+                           end if;
                         else
                            S.Notice := Save_Error;
                         end if;
@@ -5605,24 +5652,17 @@ package body Books.Desktop is
          end if;
          Press (K.Enter);
          Drain;
-         if not Print_Jobs.Renderer_Available then
-            --  No Vulkan device here (a windowless build machine): the
-            --  pages cannot be drawn, and the job is refused as it should be.
-            if V.Input /= Reading or else Printing_Now or else Active.Notice /= Print_Error then
-               return Failed (GNAT.Source_Info.Line);
-            end if;
-            Active.Notice := OK;
-         else
-            if V.Input /= Reading or else not Printing_Now then
-               return Failed (GNAT.Source_Info.Line);
-            end if;
-            for Step in 1 .. 4 loop
-               exit when not Printing_Now;
-               Print_Step;
-            end loop;
-            if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
-               return Failed (GNAT.Source_Info.Line);
-            end if;
+         --  Printed with or without a Vulkan device: where none can be made
+         --  without a window, the pages are painted on the CPU.
+         if V.Input /= Reading or else not Printing_Now then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         for Step in 1 .. 4 loop
+            exit when not Printing_Now;
+            Print_Step;
+         end loop;
+         if Printing_Now or else not V.Print_Sent or else Active.Notice /= OK then
+            return Failed (GNAT.Source_Info.Line);
          end if;
          --  The panel's buttons answer the keyboard: Down to the row of
          --  Print and Cancel, Right to Cancel, Enter presses it, closing

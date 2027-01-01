@@ -120,20 +120,76 @@ procedure Test_Printing is
          Assert ((if Books.Renderer_Probe.Safe then Books.Renderer_Probe.Window_Safe),
                  "a window where the renderer is safe");
       end;
-      if not Books.Renderer_Probe.Safe then
-         --  Open refuses here instead of ending the process.
-         Books.Print_Jobs.Open (Work, S, Look, Choice, Result);
-         Assert (Result = Books.Print_Jobs.No_Renderer and then not Books.Print_Jobs.Renderer_Available,
-                 "refused where a renderer would end the process");
-         Ada.Text_IO.Put_Line ("SKIP printed pages: starting a renderer without a window ended its process");
-         return;
-      end if;
       Assert (Books.Rendering.Initialize (Font), "font");
       Fixtures.Write (File, Fixtures.Build (Chapter_XML => Long_Chapter));
       Books.Reader.Open (S, File, Font, 400, 320);
       Assert (S.Status = OK, "the book opens");
+      --  Painted on the CPU, the pages come as the GPU draws them: white
+      --  paper, dark text, the same pixels near enough.
+      declare
+         Choice : constant P.Options := (Pages => P.This_Page, others => <>);
+         CPU, GPU : Imagelib.Image;
+         Far, Off : Natural := 0;
+         Total : Long_Long_Integer := 0;
+      begin
+         Books.Print_Jobs.Open (Work, S, Look, Choice, Result, Books.Print_Jobs.CPU_Only);
+         Assert (Result = Books.Print_Jobs.Ready and then Books.Print_Jobs.On_CPU (Work)
+                 and then Books.Print_Jobs.Next (Work, CPU) and then Books.Print_Jobs.Complete (Work),
+                 "a page painted on the CPU");
+         P.Page_Pixels (Choice, W, H);
+         Assert (CPU.Width = W and then CPU.Height = H and then Natural (CPU.Pixels.Length) = W * H * 4,
+                 "the paper's size, on the CPU");
+         Paper := CPU.Pixels (0) = 255 and then CPU.Pixels (1) = 255 and then CPU.Pixels (2) = 255;
+         for I in 0 .. W * H - 1 loop
+            if CPU.Pixels (4 * I) < 96 and then CPU.Pixels (4 * I + 1) < 96 and then CPU.Pixels (4 * I + 2) < 96 then
+               Off := Off + 1;
+            end if;
+         end loop;
+         Assert (Paper and then Off > 2_000, "white paper, dark text, on the CPU" & Off'Image);
+         Books.Print_Jobs.Close (Work);
+         if Books.Renderer_Probe.Safe then
+            Books.Print_Jobs.Open (Work, S, Look, Choice, Result, Books.Print_Jobs.GPU_Only);
+            if Result = Books.Print_Jobs.Ready and then Books.Print_Jobs.Next (Work, GPU) then
+               Assert (not Books.Print_Jobs.On_CPU (Work) and then GPU.Width = W and then GPU.Height = H,
+                       "the GPU's page");
+               Off := 0;
+               for I in 0 .. Natural (GPU.Pixels.Length) - 1 loop
+                  declare
+                     D : constant Natural :=
+                       abs (Integer (CPU.Pixels.Element (I))
+                            - Integer (GPU.Pixels.Element (I)));
+                  begin
+                     Total := Total + Long_Long_Integer (D);
+                     if D > 48 then
+                        Far := Far + 1;
+                     end if;
+                     if D > 0 then
+                        Off := Off + 1;
+                     end if;
+                  end;
+               end loop;
+               Ada.Text_IO.Put_Line ("CPU against GPU:" & Off'Image & " bytes differ," & Far'Image & " by more than 48,"
+                                     & " mean" & Long_Long_Integer'Image (Total * 1000 / Long_Long_Integer (W * H * 4))
+                                     & "/1000");
+               --  They differ only where a glyph's edge falls on a texel's:
+               --  under half a percent of the bytes, under half a level on
+               --  average.
+               Assert (Far * 200 <= W * H * 4 and then Total * 2 <= Long_Long_Integer (W * H * 4),
+                       "the CPU paints the GPU's page");
+            end if;
+            Books.Print_Jobs.Close (Work);
+         end if;
+      end;
+      if not Books.Renderer_Probe.Safe then
+         Ada.Text_IO.Put_Line ("Pages painted on the CPU: starting a renderer without a window ends the process here");
+         Books.Print_Jobs.Open (Work, S, Look, Choice, Result);
+         Assert (Result = Books.Print_Jobs.Ready and then Books.Print_Jobs.On_CPU (Work),
+                 "on the CPU where a renderer would end the process");
+         Books.Print_Jobs.Close (Work);
+         return;
+      end if;
       Choice.Pages := P.Whole_Book;
-      Books.Print_Jobs.Open (Work, S, Look, Choice, Result);
+      Books.Print_Jobs.Open (Work, S, Look, Choice, Result, Books.Print_Jobs.GPU_Only);
       if Result = Books.Print_Jobs.No_Renderer then
          --  No Vulkan renderer without a window here.
          --  Why, for a host where it is a surprise: the renderer's own

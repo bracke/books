@@ -1,8 +1,13 @@
 Hyphenation patterns from the hyph-utf8 collection (TeX Live 2024),
-https://ctan.org/pkg/hyph-utf8, unmodified. Each file's notice follows.
+https://ctan.org/pkg/hyph-utf8, unmodified, and ro.pat, LibreOffice's
+hyph_ro_RO.dic from https://github.com/LibreOffice/dictionaries (ro),
+unmodified. Each file's notice follows.
 Where a file is available under several licences, Books uses it under
 the MIT licence or the free-copying notice it carries, else under the
 LaTeX Project Public License (LPPL), else under the LGPL or the GPL.
+The GNU General Public License version 2 and the GNU Lesser General
+Public License version 2.1 are in COPYING.GPL and COPYING.LGPL beside
+this file.
 
 ======== en-us.pat and en-us.hyp
 title: Hyphenation patterns for American English
@@ -1811,6 +1816,45 @@ licence:
     name: LPPL
     version: 1.2
     or_later: true
+
+======== ro.pat
+title: Romanian hyphenation patterns (hyph_ro_RO.dic, version 3.3.6)
+copyright: Copyright (C) 2005-2013 Rospell Team, http://rospell.sourceforge.net
+authors:
+  - Adrian Stoica (office@cuvinte.ro)
+  - Lucian Constantin (http://rospell.sourceforge.net)
+licence:
+    The file says: GNU General Public License Version 2 or later
+    (see COPYING.GPL). Its package, Romanian hunspell 3.3.10, offers it
+    under the GPL 2.0, the LGPL 2.1 or the MPL 1.1 (tri-licence):
+    "The contents of this software may be used under the terms of the
+    GNU General Public License Version 2 or later (see COPYING.GPL), or
+    the GNU Lesser General Public License Version 2.1 or later (the
+    "LGPL", see COPYING.LGPL) or ... the Mozilla Public License Version
+    1.1 or later (the "MPL"). Software distributed under these licenses
+    is distributed on an "AS IS" basis, WITHOUT WARRANTY OF ANY KIND,
+    either express or implied."
+    Books uses it under the LGPL 2.1 or later.
+
+======== th.pat
+title: Hyphenation patterns for Thai
+copyright: Copyright (C) 2012-2013 Theppitak Karoonboonyanan
+notice: This file is part of the hyph-utf8 package.
+    See http://www.hyphenation.org/tex for more information.
+language:
+    name: Thai
+    tag: th
+authors:
+  -
+    name: Theppitak Karoonboonyanan
+    contact: theppitak (at) gmail.com
+licence:
+    name: LPPL
+    version: 1.3
+    or_later: true
+    status: maintained
+    maintainer: Theppitak Karoonboonyanan
+    url: https://latex-project.org/lppl/
 
 ======== tr.pat
 title: Hyphenation patterns for Turkish

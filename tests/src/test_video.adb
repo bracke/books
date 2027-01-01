@@ -4,6 +4,7 @@ with Books.Containers;
 with Ada.Strings.Fixed;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with AUnit.Assertions; use AUnit.Assertions;
+with Books.CFI;
 with Books.Documents;
 with Books.XML;
 with Books.Errors; use Books.Errors;
@@ -287,6 +288,42 @@ begin
                  "the video's box:" & BW'Image & BH'Image);
          Box_Of (S, V, BX, BY, BW, BH, Found, 9);
          Assert (not Found, "not on another page");
+      end;
+      --  A CFI's temporal offset: read in milliseconds, written for a
+      --  video, and a place gone to that names one plays that video from
+      --  there; a bookmark made while it plays names the time.
+      declare
+         use Books.CFI;
+      begin
+         Assert (Time_Of ("epubcfi(/6/2!/4/2~23.5)") = 23_500 and then Time_Of ("epubcfi(/6/2!/4/2~3)") = 3_000
+                 and then Time_Of ("epubcfi(/6/2!/4/2~0.25)") = 250
+                 and then Time_Of ("epubcfi(/6/2!/4/2~23.5@10:20)") = 23_500
+                 and then Time_Of ("epubcfi(/6/2!/4/2)") = -1 and then Time_Of ("epubcfi(/6/2!/4/2~)") = -1
+                 and then Time_Of ("epubcfi(/6/2!/4/2[a^~1])") = -1
+                 and then Time_Of ("epubcfi(/6/2!/4,/2~1,/2~5)") = 1_000
+                 and then Time_Of ("epubcfi(/6/2!/4,/2,/2~5)") = -1
+                 and then Time_Of ("epubcfi(/6/2!/4/2~99999999999)") = -1, "temporal offsets read");
+         Assert (Ada.Strings.Fixed.Tail (Media_Point (S.Doc, V, 23_500), 5) = "~23.5"
+                 and then Ada.Strings.Fixed.Tail (Media_Point (S.Doc, V, 3_000), 2) = "~3"
+                 and then Ada.Strings.Fixed.Tail (Media_Point (S.Doc, V, 1), 6) = "~0.001"
+                 and then Ada.Strings.Fixed.Tail (Media_Point (S.Doc, V, 61_050), 6) = "~61.05"
+                 and then Resolve (S.Doc, "epubcfi(" & Media_Point (S.Doc, V, 2_500) & ")")
+                   in S.Doc.Info (V).First .. S.Doc.Info (V).Limit,
+                 "temporal offsets written: " & Media_Point (S.Doc, V, 23_500));
+         Go_To_CFI (S, Font, Point (S.Pub, S.Doc.Occurrence, Media_Point (S.Doc, V, 2_500)));
+         Assert (S.Notice = OK and then S.Media_Start_Node = V and then S.Media_Start_Ms = 2_500,
+                 "the video to play from the time gone to:" & S.Media_Start_Node'Image & S.Media_Start_Ms'Image);
+         Go_To_CFI (S, Font, Point (S.Pub, S.Doc.Occurrence, Local (S.Doc, 0)));
+         Assert (S.Notice = OK and then S.Media_Start_Node = 0, "no time named, none to play");
+         S.Playing_Node := V;
+         S.Playing_Ms := 1_500;
+         Annotate (S, "", Gold, Is_Bookmark => True);
+         S.Playing_Node := 0;
+         Assert (S.Notice = OK and then Ada.Strings.Fixed.Tail (To_String (S.Marks.Last_Element.First.Local_CFI), 4)
+                   = "~1.5", "a bookmark names the time played to");
+         Jump_To (S, Font, S.Marks.Last_Element.First);
+         Assert (S.Media_Start_Node = V and then S.Media_Start_Ms = 1_500, "and plays from it when followed");
+         Remove (S, S.Marks.Last_Index);
       end;
    end;
 end Test_Video;

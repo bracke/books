@@ -2366,6 +2366,15 @@ package body Books.Layout is
          end record;
          package Extents is new Ada.Containers.Ordered_Maps (Positive, Extent);
          Cells : Extents.Map;
+         --  The width of the last unbroken piece of the word a cell's text
+         --  ended in, and the byte that text ended at: a text node starting
+         --  right there continues that word, as <b>un</b>like does.
+         type Carry is record
+            Tail : Float := 0.0;
+            Limit : Natural := 0;
+         end record;
+         package Carries is new Ada.Containers.Ordered_Maps (Positive, Carry);
+         Carried : Carries.Map;
          procedure Widen (Into : in out Widths; First, Span : Positive; Need : Float) is
             Have : Float := 0.0;
             Last : constant Positive := Positive'Min (Count, First + Span - 1);
@@ -2389,6 +2398,8 @@ package body Books.Layout is
             exit when Doc.Tree (K).Parent < Table;
             declare
                N : Documents.Node renames Doc.Info (K);
+               --  Thai: its words break where its patterns allow, with no hyphen.
+               Silent : constant Boolean := Hyphenation.Breaks_Words (To_String (N.Language));
             begin
                if N.Kind = Documents.Text_Node and then N.Table_Node = Table and then N.Column in 1 .. Count
                  and then N.Limit > N.First
@@ -2404,11 +2415,15 @@ package body Books.Layout is
                      --  breaks after a soft hyphen and, under hyphens: auto,
                      --  where its language's patterns allow, each piece but the
                      --  last with the hyphen it ends with.
-                     function Narrowest (From, To : Positive) return Float is
+                     --  Head is the width of its first piece, with the hyphen
+                     --  after it when the word breaks, and Last that of its
+                     --  last piece; Cut tells whether it breaks at all.
+                     procedure Narrowest (From, To : Positive; Widest, Head, Last : out Float; Cut : out Boolean)
+                     is
                         Letters : Letter_Lists.Vector;
                         Ends : Owner_Lists.Vector;  --  Where each letter's bytes end.
                         Cuts : Owner_Lists.Vector;  --  The bytes after which the word breaks.
-                        Widest, Width, Hyphen : Float := 0.0;
+                        Width, Hyphen : Float := 0.0;
                         Start : Positive := From;
                         Pos : Integer := From;
                         C : Natural;
@@ -2418,47 +2433,80 @@ package body Books.Layout is
                            Cuts.Append (Ends (L));
                         end Mark;
                      begin
-                        if N.Style.Hyphens = No_Hyphens then
+                        Widest := 0.0;
+                        Cut := False;
+                        if N.Style.Hyphens = No_Hyphens and then not Silent then
                            Measure (From, To, K, Widest, Tail);
-                           return Widest;
+                           Head := Widest;
+                           Last := Widest;
+                           return;
                         end if;
                         while Pos < To loop
                            Guikit.Utf8.Decode_Next_Codepoint (Text, Pos, C);
                            Letters.Append (Wide_Wide_Character'Val (Natural'Min (C, 16#10FFFF#)));
                            Ends.Append (Pos - 1);
-                           if C = Soft_Hyphen then
+                           if C = Soft_Hyphen and then N.Style.Hyphens /= No_Hyphens then
                               Cuts.Append (Pos - 1);
                            end if;
                         end loop;
-                        if N.Style.Hyphens = Auto_Hyphens then
+                        if N.Style.Hyphens = Auto_Hyphens or else Silent then
                            Hyphenation.Hyphenate (To_String (N.Language), Letters.Last_Index, Letter_At'Access,
                                                   Mark'Access);
                         end if;
-                        Hyphen := Displayed (Character'Pos ('-'), K, From).Step;
+                        Hyphen := (if Silent then 0.0 else Displayed (Character'Pos ('-'), K, From).Step);
                         Owner_Sorting.Sort (Cuts);
                         for Cut of Cuts loop
                            if Cut >= Start and then Cut < To - 1 then
                               Measure (Start, Cut + 1, K, Width, Tail);
+                              if not Narrowest.Cut then
+                                 Head := Width + Hyphen;
+                              end if;
+                              Narrowest.Cut := True;
                               Widest := Float'Max (Widest, Width + Hyphen);
                               Start := Cut + 1;
                            end if;
                         end loop;
                         Measure (Start, To, K, Width, Tail);
-                        return Float'Max (Widest, Width);
+                        Last := Width;
+                        if not Narrowest.Cut then
+                           Head := Width;
+                        end if;
+                        Widest := Float'Max (Widest, Width);
                      end Narrowest;
+                     Before : constant Carry :=
+                       (if Cell /= 0 and then Carried.Contains (Cell) then Carried (Cell) else (0.0, 0));
+                     Joined : Boolean := Before.Limit = N.First and then Before.Tail > 0.0;
+                     Running : Float := 0.0;  --  The trailing word's last piece so far.
                   begin
                      Measure (N.First + 1, N.Limit + 1, K, Line_Width, Tail);
                      for P in N.First + 1 .. N.Limit + 1 loop
                         if P > N.Limit or else Text (P) = ' ' then
                            if P > Word_Start then
-                              Word_Width := Float'Max (Word_Width, Narrowest (Word_Start, P));
+                              declare
+                                 Widest, Head, Last : Float;
+                                 Cut : Boolean;
+                              begin
+                                 Narrowest (Word_Start, P, Widest, Head, Last, Cut);
+                                 if Joined then
+                                    Head := Head + Before.Tail;
+                                    if not Cut then
+                                       Last := Last + Before.Tail;
+                                    end if;
+                                 end if;
+                                 Word_Width := Float'Max (Word_Width, Float'Max (Widest, Head));
+                                 Running := Last;
+                              end;
+                           else
+                              Running := 0.0;
                            end if;
+                           Joined := False;
                            Word_Start := P + 1;
                         end if;
                      end loop;
                      E := (E.Line + Line_Width, Float'Max (E.Word, Word_Width));
                      if Cell /= 0 then
                         Cells.Include (Cell, E);
+                        Carried.Include (Cell, (Tail => Running, Limit => N.Limit));
                      end if;
                   end;
                end if;
@@ -2924,16 +2972,22 @@ package body Books.Layout is
             function Language_Of (J : Positive) return Unbounded_String is (Doc.Info (Points (J).Node).Language);
             Letters : Letter_Lists.Vector;
             Owners : Owner_Lists.Vector;
+            --  Whether the word's patterns mark breaks between words written
+            --  without spaces (Thai): a line may end there with no hyphen.
+            Silent : Boolean := False;
             function Letter_At (K : Positive) return Wide_Wide_Character is (Letters (K));
             --  A hyphen after a word's Kth character, where it ends a cluster
-            --  and hyphens: auto holds on both sides.
+            --  and hyphens: auto holds on both sides; a plain break there in
+            --  a language that runs its words together.
             procedure Mark (K : Positive) is
             begin
                if K < Letters.Last_Index and then Owners (K) /= Owners (K + 1) then
                   declare
                      C : constant Positive := Owners (K);
                   begin
-                     if Auto (C) and then Auto (C + 1) and then not Points (C).Allowed then
+                     if Silent then
+                        Points.Reference (C).Allowed := True;
+                     elsif Auto (C) and then Auto (C + 1) and then not Points (C).Allowed then
                         Points.Reference (C).Hyphen := True;
                      end if;
                   end;
@@ -2965,7 +3019,8 @@ package body Books.Layout is
                         Same := Same and then Language_Of (K) = Language_Of (J);
                         Any := Any or else Auto (K);
                      end loop;
-                     if Same and then Any and then Last > J then
+                     Silent := Same and then Hyphenation.Breaks_Words (To_String (Language_Of (J)));
+                     if Same and then (Any or else Silent) and then Last > J then
                         Letters.Clear;
                         Owners.Clear;
                         for K in J .. Last loop

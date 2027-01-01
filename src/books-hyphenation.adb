@@ -118,7 +118,7 @@ package body Books.Hyphenation is
                      | "as" | "bn" | "gu" | "hi" | "kn" | "ml" | "mr" | "or" | "pa" | "ta" | "te" | "sa"
                      | "cop" | "cu" | "pi" | "af" | "ca" | "eo" | "gl" | "grc" | "hr" | "hsb" | "ia" | "is"
                      | "ka" | "nl" | "ru" | "sv" | "tr" | "uk"
-                     | "cs" | "sk" | "hu" | "lv" | "hy" | "id" | "mk" | "ga"
+                     | "cs" | "sk" | "hu" | "lv" | "hy" | "id" | "mk" | "ga" | "th" | "ro"
       then
          return Primary;
       else
@@ -140,7 +140,7 @@ package body Books.Hyphenation is
       elsif File = "sa" then
          Left := 1;
          Right := 3;
-      elsif File in "en-us" | "en-gb" | "pt" | "cy" | "et" | "cs" | "sk" | "ga" then
+      elsif File in "en-us" | "en-gb" | "pt" | "cy" | "et" | "cs" | "sk" | "ga" | "th" then
          Left := 2;
          Right := 3;
       else
@@ -153,6 +153,8 @@ package body Books.Hyphenation is
    begin
       File_Minima (Patterns_For (Language), Left, Right);
    end Minima;
+
+   function Breaks_Words (Language : String) return Boolean is (Patterns_For (Language) = "th");
 
    --  A file's bytes; "" when it cannot be read.
    function Contents (Path : String) return String is
@@ -190,11 +192,17 @@ package body Books.Hyphenation is
          end loop;
       end Each_Line;
 
+      --  A line of patterns. A file in the hyphen library's format, as
+      --  LibreOffice's are, opens with its character set ("UTF-8") and
+      --  has comments after "%": neither is a pattern.
       procedure Pattern (Line : Wide_Wide_String) is
          Letters : Wide_Wide_String (1 .. Line'Length);
          Values : String (1 .. Line'Length + 1) := [others => '0'];
          Count : Natural := 0;
       begin
+         if Line (Line'First) = '%' or else Line = "UTF-8" then
+            return;
+         end if;
          for C of Line loop
             if C in '0' .. '9' then
                Values (Count + 1) := Character'Val (Wide_Wide_Character'Pos (C));

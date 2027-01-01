@@ -211,6 +211,61 @@ package body Books.CFI is
       return (if Found = 0 then Before else Found);
    end Node_At;
 
+   function Media_Point (Doc : Documents.Chapter; Node : Positive; Ms : Natural) return String is
+      Whole : constant String := Natural'Image (Ms / 1_000);
+      Part : String := Natural'Image (1_000 + Ms mod 1_000);
+      Last : Natural := Part'Last;
+   begin
+      while Last > Part'Last - 2 and then Part (Last) = '0' loop
+         Last := Last - 1;
+      end loop;
+      Part (Part'First + 1) := '.';
+      return Element_Path (Doc, Node) & "~" & Whole (Whole'First + 1 .. Whole'Last)
+        & (if Ms mod 1_000 = 0 then "" else Part (Part'First + 1 .. Last));
+   end Media_Point;
+
+   function Time_Of (Fragment : String) return Integer is
+      I : Natural := Fragment'First;
+   begin
+      while I <= Fragment'Last loop
+         if Fragment (I) = '^' then
+            I := I + 1;
+         elsif Fragment (I) = ',' and then I > Fragment'First
+           and then (for some C of Fragment (Fragment'First .. I - 1) => C = ',')
+         then
+            return -1;  --  Past a range's start.
+         elsif Fragment (I) = '~' then
+            declare
+               Seconds, Fraction : Long_Long_Integer := 0;
+               Scale : Long_Long_Integer := 1_000;
+               J : Positive := I + 1;
+               Digits_Seen : Boolean := False;
+            begin
+               while J <= Fragment'Last and then Fragment (J) in '0' .. '9' loop
+                  Seconds := Seconds * 10 + Long_Long_Integer (Character'Pos (Fragment (J)) - Character'Pos ('0'));
+                  Digits_Seen := True;
+                  if Seconds > Long_Long_Integer (Integer'Last / 1_000) then
+                     return -1;
+                  end if;
+                  J := J + 1;
+               end loop;
+               if J <= Fragment'Last and then Fragment (J) = '.' then
+                  J := J + 1;
+                  while J <= Fragment'Last and then Fragment (J) in '0' .. '9' loop
+                     Scale := Scale / 10;
+                     Fraction := Fraction
+                       + Scale * Long_Long_Integer (Character'Pos (Fragment (J)) - Character'Pos ('0'));
+                     J := J + 1;
+                  end loop;
+               end if;
+               return (if Digits_Seen then Integer (Seconds * 1_000 + Fraction) else -1);
+            end;
+         end if;
+         I := I + 1;
+      end loop;
+      return -1;
+   end Time_Of;
+
    function Local (Doc : Documents.Chapter; Offset : Natural; Side : Types.Affinity := Types.After) return String is
       use type Documents.Role;
       At_Offset : constant Natural := Own_Place (Doc, Offset, Side);

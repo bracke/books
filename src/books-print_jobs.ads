@@ -10,10 +10,16 @@ private with Textrender;
 --  copy of the book open in a tab, at the paper's size and Print_DPI, in
 --  the tab's reading settings but light colours, and draws each page as
 --  the window draws a page in focus mode, into a renderer of its own
---  without a window, from which the pixels are read back. The tab is only
---  read, and goes on as it was.
+--  without a window, from which the pixels are read back; where no such
+--  renderer can be made, or making one would end the process (MoltenVK on
+--  some Intel Macs), the same frame is painted on the CPU
+--  (Guikit.Vulkan.Software). The tab is only read, and goes on as it was.
 package Books.Print_Jobs is
    type Outcome is (Ready, No_Renderer, Not_Laid_Out);
+
+   --  How the pages are drawn: by the GPU where it can, else the CPU
+   --  (Automatic); or by either alone.
+   type Painter is (Automatic, GPU_Only, CPU_Only);
 
    type Job is limited private;
 
@@ -22,16 +28,23 @@ package Books.Print_Jobs is
    --  @param Source The tab printed: its book, language, reading settings and place.
    --  @param Look The window's view, whose reading settings the pages keep.
    --  @param Choice What is printed, and on what paper.
-   --  @param Result Ready; No_Renderer where no renderer without a window
-   --  can be made, or making one would end the process; Not_Laid_Out where the book does not open again.
+   --  @param Result Ready; No_Renderer where the pages are to be drawn by
+   --  the GPU alone and no renderer without a window can be made, or making
+   --  one would end the process, or where the fonts cannot be read;
+   --  Not_Laid_Out where the book does not open again.
+   --  @param Using Who draws the pages.
    procedure Open
      (Item : in out Job; Source : Reader.Session; Look : Rendering.View; Choice : Printing.Options;
-      Result : out Outcome);
+      Result : out Outcome; Using : Painter := Automatic);
 
    --  Whether a renderer without a window can be made here, as Open makes
    --  one: False on a machine with no Vulkan device, or where making one
-   --  would end the process (Books.Renderer_Probe).
+   --  would end the process (Books.Renderer_Probe). Pages are drawn on the
+   --  CPU then.
    function Renderer_Available return Boolean;
+
+   --  Whether an open job's pages are painted on the CPU.
+   function On_CPU (Item : Job) return Boolean;
 
    --  Draw the next page.
    --  @param Item An open job.
@@ -67,6 +80,8 @@ private
       Font : Textrender.Renderer;
       Device : Guikit.Vulkan.Vulkan_Renderer;
       Live_Device : Boolean := False;
+      --  Pages painted on the CPU, not drawn by a device.
+      Software : Boolean := False;
       Batch : Guikit.Vulkan.Submission_Batch;
       View : Rendering.View;
       Choice : Printing.Options;

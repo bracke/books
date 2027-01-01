@@ -41,6 +41,14 @@ package Books.CFI is
    --  they name nothing in Doc.
    function Resolve (Doc : Documents.Chapter; Fragment : String) return Integer;
 
+   --  A temporal offset into audio or video element Node of Doc: its path
+   --  and the time Ms milliseconds in, in seconds ("/4/2/6~23.5").
+   function Media_Point (Doc : Documents.Chapter; Node : Positive; Ms : Natural) return String;
+
+   --  The time a CFI's temporal offset names, in milliseconds ("~23.5" gives
+   --  23_500), its start's for a range; -1 where it has none.
+   function Time_Of (Fragment : String) return Integer;
+
    --  KOReader's XPointers (crengine's toStringV2), as its sidecar files keep
    --  marks: "/body/DocFragment[3]/body/div/p[2]/text().15". DocFragment's
    --  index is the chapter's place in the spine, from 1; the html element is
