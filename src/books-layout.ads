@@ -28,6 +28,8 @@ package Books.Layout is
       X, Y, Baseline, Height, Width : Float;
       --  The column or region it is laid out in (Flow.Fragments), 0 for the page.
       Fragment : Natural := 0;
+      --  A cell of vertical text (see Flow.Vertical), not a line across.
+      Vertical : Boolean := False;
    end record;
    package Lines is new Ada.Containers.Vectors (Positive, Line);
    --  A column of a multi-column box, or a region a named flow is laid out
@@ -57,18 +59,33 @@ package Books.Layout is
    package Boxes is new Ada.Containers.Vectors (Positive, Box);
    --  A column rule: the line between two columns of a multi-column box
    --  (Node) on a page, from Top to Bottom, centered on X.
+   --  Turned, in vertical text, it runs across the page: X is where it is
+   --  down the page and Top .. Bottom across it.
    type Rule is record
       Node : Positive;
       Page : Positive := 1;
       X, Width, Top, Bottom : Float := 0.0;
+      Turned : Boolean := False;
    end record;
    package Rule_Vectors is new Ada.Containers.Vectors (Positive, Rule);
+   --  A block box's background and border where it is set in vertical text,
+   --  or in a flow of another writing mode than its chapter's: a slice of it
+   --  on a page, where it is, and whether its block-start and block-end
+   --  edges (those across its lines) are in the slice.
+   type Panel is record
+      Node : Positive;
+      Page : Positive := 1;
+      X, Y, Width, Height : Float := 0.0;
+      Starts, Ends : Boolean := True;
+   end record;
+   package Panel_Vectors is new Ada.Containers.Vectors (Positive, Panel);
    type Flow is record
       Reservation : Budgets.Lease;
       Items : Glyphs.Vector;
       Rows : Lines.Vector;
       Decorations : Boxes.Vector;
       Rules : Rule_Vectors.Vector;
+      Panels : Panel_Vectors.Vector;
       Fragments : Areas.Vector;
       Line_Nodes : Documents.Nodes.Vector;
       Pages : Positive := 1;
@@ -81,12 +98,16 @@ package Books.Layout is
       --  A glyph of it stands upright at X across the cell, its baseline at
       --  the row's Baseline; one Turned lies on its side, a quarter turn
       --  clockwise, its origin X across the cell and at the row's Baseline
-      --  down the page. Block backgrounds, borders and column rules are
-      --  not drawn in vertical text.
+      --  down the page. Its block boxes' backgrounds and borders are Panels,
+      --  its column rules Turned.
       Vertical : Boolean := False;
    end record;
    Raster_Size : constant := 32;
    --  Font must have been loaded at Raster_Size. Caller owns the font atlas.
+   --  The glyph the font at Path draws codepoint C with in vertical text
+   --  (its vert feature), 0 where it has no vertical form or cannot be read.
+   function Vertical_Form_Of (Path : String; C : Natural) return Natural;
+
    procedure Reflow
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Errors.Code);

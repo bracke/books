@@ -64,7 +64,7 @@ package body Books.CSS is
                      Text_Transform, Caps, Hyphens_P, Hyphen_Lines_P, Letters, Words_Apart, Content_P, Quotes_P,
                      Line_T, Line_R, Line_B, Line_L, Width_T, Width_R, Width_B, Width_L, Ink_T, Ink_R, Ink_B, Ink_L,
                      Opacity_P, Outline_P, Outline_Style_P, Outline_Width_P, Outline_Ink_P, Shadow_P, Box_Shadow_P,
-                     Writing_P, Orient_P, Combine_P);
+                     Writing_P, Orient_P, Combine_P, Ruby_Side_P, Ruby_Align_P, Ruby_Merge_P);
    subtype Line_Style is Property range Line_T .. Line_L;
    subtype Line_Width is Property range Width_T .. Width_L;
    subtype Line_Ink is Property range Ink_T .. Ink_L;
@@ -407,6 +407,12 @@ package body Books.CSS is
                   | "-ms-text-combine-horizontal" | "text-combine-horizontal"
       then
          return Combine_P;
+      elsif Name in "ruby-position" | "-webkit-ruby-position" | "-epub-ruby-position" then
+         return Ruby_Side_P;
+      elsif Name in "ruby-align" | "-webkit-ruby-align" then
+         return Ruby_Align_P;
+      elsif Name = "ruby-merge" then
+         return Ruby_Merge_P;
       elsif Name = "outline" then
          return Outline_P;
       elsif Name = "outline-style" then
@@ -689,9 +695,10 @@ package body Books.CSS is
          declare
             Inherited : constant Boolean :=
               K in Font_Size .. Spaces | Ink | Indent | Flow | Widows | Orphans | List_Style | Text_Transform
-                 | Caps | Hyphens_P | Hyphen_Lines_P | Letters | Words_Apart | Quotes_P | Writing_P | Orient_P;
+                 | Caps | Hyphens_P | Hyphen_Lines_P | Letters | Words_Apart | Quotes_P | Writing_P | Orient_P
+                 | Ruby_Side_P | Ruby_Align_P | Ruby_Merge_P;
             Source : constant Computed :=
-              (if S = "inherit" or else (S = "unset" and then Inherited) then Parent
+              (if S = "inherit" or else (S = "unset" and then Inherited) then Styles.Physical (Parent)
                else (Size => Base, others => <>));
          begin
             case K is
@@ -808,6 +815,9 @@ package body Books.CSS is
                when Writing_P => C.Writing := Source.Writing;
                when Orient_P => C.Orientation := Source.Orientation;
                when Combine_P => C.Combine := Source.Combine;
+               when Ruby_Side_P => C.Ruby_Side := Source.Ruby_Side;
+               when Ruby_Align_P => C.Ruby_Align := Source.Ruby_Align;
+               when Ruby_Merge_P => C.Ruby_Collapse := Source.Ruby_Collapse;
                when Outline_P =>
                   C.Outlined := Source.Outlined;
                   C.Outline_Width := Source.Outline_Width;
@@ -882,6 +892,26 @@ package body Books.CSS is
               (if S in "all" | "horizontal" then True
                elsif S = "none" or else (S'Length >= 6 and then S (S'First .. S'First + 5) = "digits") then False
                else raise Invalid);
+         when Ruby_Side_P =>
+            --  With WebKit's before and after.
+            C.Ruby_Side :=
+              (if S in "over" | "before" | "alternate over" | "over alternate" then
+                 (if S'Length > 9 then Alternate_Side else Over_Side)
+               elsif S in "under" | "after" then Under_Side
+               elsif S in "alternate" | "alternate under" | "under alternate" then Alternate_Side
+               elsif S = "inter-character" then Inter_Character
+               else raise Invalid);
+         when Ruby_Align_P =>
+            C.Ruby_Align :=
+              (if S in "space-around" | "distribute-space" then Space_Around
+               elsif S in "start" | "left" then Align_Start
+               elsif S = "center" then Align_Center
+               elsif S in "space-between" | "distribute-letter" then Space_Between
+               else raise Invalid);
+         when Ruby_Merge_P =>
+            --  auto is taken as separate.
+            C.Ruby_Collapse :=
+              (if S = "collapse" then True elsif S in "separate" | "auto" then False else raise Invalid);
          when Opacity_P =>
             declare
                Value : constant Float :=
@@ -3232,6 +3262,7 @@ package body Books.CSS is
          end if;
          Styles.Override (C, E, Options);
          Styles.Settle_Border (C);
+         Styles.Make_Logical (C);
          Sheet.Append (C);
          if E.Is_Text then
             return;
@@ -3266,6 +3297,7 @@ package body Books.CSS is
                         end if;
                      end loop;
                      Styles.Settle_Border (P);
+                     Styles.Make_Logical (P);
                      case Part is
                         when Before_Part => Add_Box (I, Styles.Before, P);
                         when After_Part =>

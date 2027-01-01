@@ -223,6 +223,73 @@ package body Books.Styles is
       end;
    end Counter_Text;
 
+   --  Where each logical edge of a vertical element comes from.
+   function From (Mode : Writing_Mode; S : Side) return Side is
+     (case S is
+         when Top => (if Mode = Vertical_LR then Left else Right),
+         when Bottom => (if Mode = Vertical_LR then Right else Left),
+         when Left => Top,
+         when Right => Bottom);
+
+   function Get (E : Edges; S : Side) return Pixels is
+     (case S is when Top => E.Top, when Right => E.Right, when Bottom => E.Bottom, when Left => E.Left);
+
+   procedure Make_Logical (C : in out Computed) is
+      Old : constant Computed := C;
+      function Turn (E : Edges) return Edges is
+        (Get (E, From (C.Writing, Top)), Get (E, From (C.Writing, Right)), Get (E, From (C.Writing, Bottom)),
+         Get (E, From (C.Writing, Left)));
+   begin
+      if C.Writing = Horizontal_TB then
+         return;
+      end if;
+      C.Margin := Turn (Old.Margin);
+      C.Padding := Turn (Old.Padding);
+      C.Border := Turn (Old.Border);
+      C.Line_Width := Turn (Old.Line_Width);
+      for S in Side loop
+         C.Lines (S) := Old.Lines (From (C.Writing, S));
+         C.Kinds (S) := Old.Kinds (From (C.Writing, S));
+         C.Inks (S) := Old.Inks (From (C.Writing, S));
+      end loop;
+      C.Auto_Left := False;
+      C.Auto_Right := False;
+      C.Width := Old.Height;
+      C.Height := Old.Width;
+      C.Width_Share := 0.0;
+      C.Min_Width := 0.0;
+      C.Max_Width := 0.0;
+      C.Min_Share := 0.0;
+      C.Max_Share := 0.0;
+   end Make_Logical;
+
+   function Physical (C : Computed) return Computed is
+      Result : Computed := C;
+      procedure Put (E : in out Edges; S : Side; Value : Pixels) is
+      begin
+         case S is
+            when Top => E.Top := Value;
+            when Right => E.Right := Value;
+            when Bottom => E.Bottom := Value;
+            when Left => E.Left := Value;
+         end case;
+      end Put;
+   begin
+      if C.Writing = Horizontal_TB then
+         return C;
+      end if;
+      for S in Side loop
+         Put (Result.Margin, From (C.Writing, S), Get (C.Margin, S));
+         Put (Result.Padding, From (C.Writing, S), Get (C.Padding, S));
+         Put (Result.Border, From (C.Writing, S), Get (C.Border, S));
+         Put (Result.Line_Width, From (C.Writing, S), Get (C.Line_Width, S));
+         Result.Lines (From (C.Writing, S)) := C.Lines (S);
+         Result.Kinds (From (C.Writing, S)) := C.Kinds (S);
+         Result.Inks (From (C.Writing, S)) := C.Inks (S);
+      end loop;
+      return Result;
+   end Physical;
+
    procedure Settle_Border (C : in out Computed) is
       function Width (S : Side; W : Pixels) return Pixels is
         (if C.Lines (S) then Float'Max (0.0, Float'Min (64.0, W)) else 0.0);
@@ -357,8 +424,12 @@ package body Books.Styles is
             Result.Spaces := Preserve;
          end if;
       elsif Tag in "rt" | "rtc" then
-         --  A ruby annotation, set over its base at half its size.
-         Result.Size := Float'Max (4.0, Parent.Size * 0.5);
+         --  A ruby annotation, set over its base at half its size: an rt
+         --  in an rtc at the rtc's.
+         if not Parent.Annotation then
+            Result.Size := Float'Max (4.0, Parent.Size * 0.5);
+         end if;
+         Result.Annotation := True;
       elsif Tag = "rp" then
          --  A ruby parenthesis, for readers that show no ruby.
          Result.Display := Hidden;

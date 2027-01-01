@@ -2522,16 +2522,88 @@ package body Books.Rendering is
             Group_Block := 0;
          end Flush;
 
+         --  Block boxes set in vertical text, or in a flow of another writing
+         --  mode than the chapter's, as their panels give them: background,
+         --  the edges along their lines on every slice and those across them
+         --  where the box starts and ends there (or on each slice cloned).
+         --  A vertical box's edges are kept in logical order: its block start
+         --  is its right in vertical-rl, its left in vertical-lr.
+         procedure Panels (Layer : Integer) is
+            use type Styles.Writing_Mode;
+         begin
+            for P of Flow.Panels loop
+               if P.Page = Number and then Stack (P.Node) = Layer then
+                  declare
+                     Style : Styles.Computed renames Doc.Info (P.Node).Style;
+                     Drawn : constant Styles.Computed := Styles.Physical (Style);
+                     X : constant Integer := L + Integer (P.X);
+                     Y : constant Integer := Base + Integer (P.Y);
+                     W : constant Integer := Integer'Min (L + Slot - X, Integer (P.Width));
+                     H : constant Integer := Integer (P.Height);
+                     A : constant Integer := Integer'Max (Y, Top (V));
+                     B : constant Integer := Integer'Min (Y + H, Top (V) + Height (V));
+                     Across : constant Boolean := Style.Writing = Styles.Horizontal_TB;
+                     Left_Starts : constant Boolean := Style.Writing = Styles.Vertical_LR;
+                     function Shown (S : Styles.Side) return Boolean is
+                       (case S is
+                           when Styles.Top => (not Across or else P.Starts or else Style.Clone) and then A = Y,
+                           when Styles.Bottom => (not Across or else P.Ends or else Style.Clone) and then B = Y + H,
+                           when Styles.Left =>
+                             Across or else Style.Clone or else (if Left_Starts then P.Starts else P.Ends),
+                           when Styles.Right =>
+                             Across or else Style.Clone or else (if Left_Starts then P.Ends else P.Starts));
+                     Edge_Top : constant Natural := Natural (Drawn.Border.Top);
+                     Edge_Right : constant Natural := Natural (Drawn.Border.Right);
+                     Edge_Bottom : constant Natural := Natural (Drawn.Border.Bottom);
+                     Edge_Left : constant Natural := Natural (Drawn.Border.Left);
+                  begin
+                     if B > A and then W > 0 then
+                        if Length (Style.Background) > 0 then
+                           declare
+                              Paper : constant Render_Color :=
+                                Colors.Resolve (Style.Background, V.Theme, Main_Color, True);
+                           begin
+                              if Paper /= Main_Color then
+                                 Fill (X, A, W, B - A, Paper);
+                              end if;
+                           end;
+                        end if;
+                        if Edge_Left > 0 and then Shown (Styles.Left) then
+                           Stroke (X, A, Edge_Left, B - A, Drawn, Styles.Left);
+                        end if;
+                        if Edge_Right > 0 and then Shown (Styles.Right) then
+                           Stroke (X + W - Edge_Right, A, Edge_Right, B - A, Drawn, Styles.Right);
+                        end if;
+                        if Edge_Top > 0 and then Shown (Styles.Top) then
+                           Stroke (X, A, W, Edge_Top, Drawn, Styles.Top);
+                        end if;
+                        if Edge_Bottom > 0 and then Shown (Styles.Bottom) then
+                           Stroke (X, B - Edge_Bottom, W, Edge_Bottom, Drawn, Styles.Bottom);
+                        end if;
+                     end if;
+                  end;
+               end if;
+            end loop;
+         end Panels;
+
          procedure Paint_Layer (Layer : Integer) is
          begin
             Over := Leveled;
             Boxes (Layer);
-            --  Column rules, in the rule's color or the border color.
+            Panels (Layer);
+            --  Column rules, in the rule's color or the border color; across
+            --  the page in vertical text.
             for R of Flow.Rules loop
                if R.Page = Number and then Stack (R.Node) = Layer then
-                  Fill (L + Integer (R.X - R.Width / 2.0), Base + Integer (R.Top), Integer'Max (1, Integer (R.Width)),
-                        Integer (R.Bottom - R.Top),
-                        Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+                  if R.Turned then
+                     Fill (L + Integer (R.Top), Base + Integer (R.X - R.Width / 2.0), Integer (R.Bottom - R.Top),
+                           Integer'Max (1, Integer (R.Width)),
+                           Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+                  else
+                     Fill (L + Integer (R.X - R.Width / 2.0), Base + Integer (R.Top),
+                           Integer'Max (1, Integer (R.Width)), Integer (R.Bottom - R.Top),
+                           Colors.Resolve (Doc.Info (R.Node).Style.Rule_Ink, V.Theme, Border_Color));
+                  end if;
                end if;
             end loop;
             for Row of Flow.Rows loop
@@ -2565,7 +2637,7 @@ package body Books.Rendering is
                         if Block /= 0 and then Block = Group_Block and then Row.First >= Group_Limit then
                            Group_Limit := Row.Limit;
                            --  In vertical text a column of cells is one line.
-                           if Flow.Vertical and then not Group_Rows.Is_Empty
+                           if Row.Vertical and then not Group_Rows.Is_Empty
                              and then Group_Rows.Last_Element.X = X0
                            then
                               declare
@@ -2620,8 +2692,8 @@ package body Books.Rendering is
                         Y : constant Float := Float (Base) + Row.Baseline + Style.Baseline - G.Rise;
                         --  What marks, matches and selection cover: the glyph's
                         --  advance, or in vertical text its whole cell.
-                        Box_X : constant Integer := (if Flow.Vertical then L + Integer (Row.X) else Integer (X));
-                        Box_W : constant Integer := Integer (if Flow.Vertical then Row.Width else G.Advance);
+                        Box_X : constant Integer := (if Row.Vertical then L + Integer (Row.X) else Integer (X));
+                        Box_W : constant Integer := Integer (if Row.Vertical then Row.Width else G.Advance);
                         Link : constant Natural := Doc.Info (G.Node).Link_Node;
                         --  The book's narration plays here: how its classes paint it.
                         Narrating_Here : constant Boolean :=
@@ -2932,7 +3004,7 @@ package body Books.Rendering is
                            --  The reading caret, before its character.
                            if Own and then Reader.Caret_At (S.all) = G.First then
                               Fade := 1.0;
-                              if Flow.Vertical then
+                              if Row.Vertical then
                                  Fill (Box_X, Base + Integer (Row.Y), Box_W, Integer'Max (1, P (2)), Text_Color);
                               else
                                  Fill (Integer (X), Base + Integer (Row.Y), Integer'Max (1, P (2)),
@@ -2940,7 +3012,7 @@ package body Books.Rendering is
                               end if;
                               Fade := Own_Fade;
                            end if;
-                           if (Underline or else Strike) and then Flow.Vertical then
+                           if (Underline or else Strike) and then Row.Vertical then
                               --  Down the cell: an underline on the right of the
                               --  characters, a line through them in their middle.
                               Fill (Box_X + Box_W / 2 + (if Strike then 0 else Integer (Style.Size * 0.55)),
@@ -3111,6 +3183,11 @@ package body Books.Rendering is
               and then Flow.Rows (D.Last_Row).Page >= Number
             then
                Add (Stack (D.Node));
+            end if;
+         end loop;
+         for P of Flow.Panels loop
+            if P.Page = Number then
+               Add (Stack (P.Node));
             end if;
          end loop;
          for Row of Flow.Rows loop

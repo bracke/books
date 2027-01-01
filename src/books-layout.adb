@@ -92,6 +92,16 @@ package body Books.Layout is
      (Shaping.Faces.From_Borrowed_Bytes (Bytes'Access, Default_Face)) and then Shaping.Results.Is_Success
      (Shaping.Features.Include (Shaping.Features.Empty,
        Shaping.Tags.Feature_Tag (Shaping.Tags.Make ('l', 'i', 'g', 'a')), 1, Settings));
+   --  The fonts' vertical forms (vert and vrt2), for characters that stand
+   --  upright in vertical text: punctuation, brackets and small kana placed
+   --  in the em as the font draws them for vertical text.
+   Vert_Only, Vert_Settings : Shaping.Features.Feature_Set;
+   Can_Vert : constant Boolean := Shaping.Results.Is_Success
+     (Shaping.Features.Include (Shaping.Features.Empty,
+       Shaping.Tags.Feature_Tag (Shaping.Tags.Make ('v', 'e', 'r', 't')), 1, Vert_Only))
+     and then Shaping.Results.Is_Success
+       (Shaping.Features.Include (Vert_Only,
+         Shaping.Tags.Feature_Tag (Shaping.Tags.Make ('v', 'r', 't', '2')), 1, Vert_Settings));
 
    --  Shaping asks its font service for every component of each candidate.
    --  The bundled face never changes, so resolve the letters it shapes once:
@@ -217,6 +227,39 @@ package body Books.Layout is
          return Result;
    end Indic_Font;
 
+   function Vertical_Form_Of (Path : String; C : Natural) return Natural is
+      Face : constant Indic_Face := Indic_Font (Path);
+      Bytes : constant String := Guikit.Utf8.Encode (C);
+      Run : aliased Shaping.Byte_Array := [1 .. Bytes'Length => 0];
+      Workspace : Shaping.Buffers.Shape_Workspace;
+      Glyphs : Shaping.Shape_Results.Glyph_Array (1 .. 4);
+      Count : Natural;
+      Turned : Natural;
+   begin
+      if not Face.Valid or else not Can_Vert then
+         return 0;
+      end if;
+      for K in Run'Range loop
+         Run (K) := Character'Pos (Bytes (Bytes'First + K - 1));
+      end loop;
+      if not Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
+        (Face.Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
+         (Text_Direction => Shaping.Top_To_Bottom, others => <>), Vert_Settings, Shaping.Shaping.Defaults,
+         Workspace, Glyphs, Count, Compute_Advances => False)) or else Count /= 1
+      then
+         return 0;
+      end if;
+      Turned := Natural (Glyphs (1).ID);
+      if not Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
+        (Face.Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
+         (Text_Direction => Shaping.Left_To_Right, others => <>), Shaping.Features.Empty, Shaping.Shaping.Defaults,
+         Workspace, Glyphs, Count, Compute_Advances => False)) or else Count /= 1
+      then
+         return 0;
+      end if;
+      return (if Turned = Natural (Glyphs (1).ID) then 0 else Turned);
+   end Vertical_Form_Of;
+
    --  The chapter's writing mode: its body's, else its root's.
    function Writing_Of (Doc : Documents.Chapter) return Writing_Mode is
    begin
@@ -250,19 +293,15 @@ package body Books.Layout is
 
    function Hit (Model : Flow; Page : Positive; X, Y : Float) return Natural is
    begin
-      --  A cell of vertical text holds its character across its width.
-      if Model.Vertical then
-         for Row of Model.Rows loop
+      for Row of Model.Rows loop
+         --  A cell of vertical text holds its character across its width.
+         if Row.Vertical then
             if Row.Page = Page and then Row.Start_Glyph <= Row.End_Glyph and then Y >= Row.Y
               and then Y < Row.Y + Row.Height and then X >= Row.X and then X < Row.X + Row.Width
             then
                return Row.Start_Glyph;
             end if;
-         end loop;
-         return 0;
-      end if;
-      for Row of Model.Rows loop
-         if Row.Page = Page and then Y >= Row.Y and then Y < Row.Y + Row.Height then
+         elsif Row.Page = Page and then Y >= Row.Y and then Y < Row.Y + Row.Height then
             for I in Row.Start_Glyph .. Row.End_Glyph loop
                declare
                   G : Glyph renames Model.Items (I);
@@ -303,13 +342,77 @@ package body Books.Layout is
    end record;
    package Limit_Maps is new Ada.Containers.Ordered_Maps (Positive, Column_Limit);
 
+   --  Model's block boxes with a background or border as panels: each slice
+   --  of one on a page or in a column, from its rows, laid out across pages
+   --  Page_Height high; turned for vertical text (Mode), moved by DX and DY.
+   --  Only those on page Only (all for 0), put on page On (theirs for 0).
+   procedure Slice_Boxes
+     (Model : Flow; Page_Height : Float; Mode : Writing_Mode; Into : in out Panel_Vectors.Vector;
+      DX, DY : Float := 0.0; Only, On : Natural := 0)
+   is
+      function Area_Of (F : Natural) return Area is
+        (if F in 1 .. Model.Fragments.Last_Index then Model.Fragments (F) else (others => <>));
+   begin
+      for D of Model.Decorations loop
+         if D.First_Row >= 1 and then D.Last_Row >= D.First_Row and then D.Last_Row <= Model.Rows.Last_Index then
+            declare
+               Lo, Hi : Natural := 0;
+               procedure Emit is
+                  Rows : Lines.Vector renames Model.Rows;
+                  Starts : constant Boolean := Lo = D.First_Row;
+                  Ends : constant Boolean := Hi = D.Last_Row;
+                  First_Here : constant Boolean := Starts or else Rows (Lo - 1).Page /= Rows (Lo).Page;
+                  Last_Here : constant Boolean := Ends or else Rows (Hi + 1).Page /= Rows (Hi).Page;
+                  Y0 : constant Float :=
+                    (if Starts then Float'Max (0.0, Rows (Lo).Y - D.Above)
+                     elsif First_Here then Float'Min (D.Edge_Top, Rows (Lo).Y) else Rows (Lo).Y);
+                  Y1 : constant Float :=
+                    (if Ends then Float'Min (Page_Height, Rows (Hi).Y + Rows (Hi).Height + D.Below)
+                     elsif Last_Here then Float'Max (Page_Height - D.Edge_Bottom, Rows (Hi).Y + Rows (Hi).Height)
+                     else Rows (Hi).Y + Rows (Hi).Height);
+                  F : constant Natural := Rows (Lo).Fragment;
+                  Own : constant Area := Area_Of (D.Fragment);
+                  X : constant Float := (if F = D.Fragment then D.X else Area_Of (F).X + (D.X - Own.X));
+                  W : constant Float :=
+                    (if F = D.Fragment then D.Width else Float'Max (0.0, D.Width - (Own.Width - Area_Of (F).Width)));
+                  Page : constant Positive := (if On /= 0 then On else Rows (Lo).Page);
+               begin
+                  if Y1 > Y0 and then W > 0.0 and then (Only = 0 or else Rows (Lo).Page = Only) then
+                     Into.Append
+                       (Panel'(case Mode is
+                           when Horizontal_TB => (D.Node, Page, X + DX, Y0 + DY, W, Y1 - Y0, Starts, Ends),
+                           when Vertical_RL => (D.Node, Page, Page_Height - Y1 + DX, X + DY, Y1 - Y0, W, Starts, Ends),
+                           when Vertical_LR => (D.Node, Page, Y0 + DX, X + DY, Y1 - Y0, W, Starts, Ends)));
+                  end if;
+               end Emit;
+            begin
+               for I in D.First_Row .. D.Last_Row loop
+                  if Lo /= 0 and then (Model.Rows (I).Page /= Model.Rows (Lo).Page
+                                       or else Model.Rows (I).Fragment /= Model.Rows (Lo).Fragment)
+                  then
+                     Emit;
+                     Lo := 0;
+                  end if;
+                  if Lo = 0 then
+                     Lo := I;
+                  end if;
+                  Hi := I;
+               end loop;
+               Emit;
+            end;
+         end if;
+      end loop;
+   end Slice_Boxes;
+
    --  Lay Doc out in pages of Width by Height. Measuring, the first pass for
    --  regions, records in Places where each region the flows go on in is;
    --  otherwise Places tells.
+   --  Root, when not 0, is an element set in another writing mode than the
+   --  flow it is in: only it is laid out, in its own (Depth such flows deep).
    procedure Reflow_Page
      (Doc : Documents.Chapter; Font : in out Textrender.Renderer; Width, Height : Positive;
       Stop : Jobs.Cancellation; Result : out Flow; Status : out Code; Places : in out Frame_Maps.Map;
-      Measuring : Boolean; Column_Limits : in out Limit_Maps.Map)
+      Measuring : Boolean; Column_Limits : in out Limit_Maps.Map; Root : Natural := 0; Depth : Natural := 0)
    is
       Text : constant String := To_String (Doc.Visible);
       Work : Budgets.Lease;
@@ -319,7 +422,17 @@ package body Books.Layout is
       New_Page : Boolean := False;
       --  Vertical text is laid out in lines across a page as high as this
       --  one is wide, then turned (Turn).
-      Writing : constant Writing_Mode := Writing_Of (Doc);
+      Writing : constant Writing_Mode :=
+        (if Root in 1 .. Doc.Info.Last_Index then Doc.Info (Root).Style.Writing else Writing_Of (Doc));
+      --  The text laid out: the chapter's, or Root's.
+      Lo : constant Positive := (if Root in 1 .. Doc.Info.Last_Index then Doc.Info (Root).First + 1 else 1);
+      Hi : constant Natural := (if Root in 1 .. Doc.Info.Last_Index then Natural'Min (Text'Last, Doc.Info (Root).Limit)
+                                else Text'Last);
+      --  Elements of another writing mode than this flow's: whether it has
+      --  any, and the text past the one laid out last (-1 for none).
+      Mixed : constant Boolean := Depth < 4 and then
+        (for some I in 1 .. Doc.Info.Last_Index => Doc.Info (I).Style.Writing /= Writing);
+      Skip_Until : Integer := -1;
       Vertical : constant Boolean := Writing /= Horizontal_TB;
       Page_W : constant Float := Float (if Vertical then Height else Width);
       --  The width text is laid out in, and where it starts: the page's,
@@ -1035,7 +1148,7 @@ package body Books.Layout is
          for C in 1 .. Natural'Min (Used, Multi_Count) - 1 loop
             Result.Rules.Append
               (Rule'(Multi_Root, Result.Pages, Multi_X + Float (C) * Multi_Step - Multi_Gap / 2.0,
-                     Float'Min (S.Rule_Width, Float'Max (1.0, Multi_Gap)), Multi_Top, Bottom));
+                     Float'Min (S.Rule_Width, Float'Max (1.0, Multi_Gap)), Multi_Top, Bottom, False));
          end loop;
       end Add_Rules;
 
@@ -1914,7 +2027,7 @@ package body Books.Layout is
                Count := Count + 1;
                Chain (Count) := N;
             end if;
-            N := Doc.Tree (N).Parent;
+            N := (if N = Root then 0 else Doc.Tree (N).Parent);
          end loop;
          while Open_Count > 0 and then not In_Chain (Open (Open_Count).Node) loop
             Leave;
@@ -1985,7 +2098,7 @@ package body Books.Layout is
          procedure Space (Height_Here : Float) is
          begin
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), 1, 0, Result.Pages, Column_X + Left,
-                                      Top, Top, Float'Max (0.0, Height_Here), Width_Of, Current_Fragment));
+                                      Top, Top, Float'Max (0.0, Height_Here), Width_Of, Current_Fragment, False));
          end Space;
       begin
          Previous_First := 0;
@@ -2112,20 +2225,25 @@ package body Books.Layout is
       Math_Font : constant Natural := Find_Math_Font;
       Formula_Face : constant Math.Face_Access := (if Math_Font = 0 then null else Math.Bundled);
 
-      --  Ruby: whether node N is in a ruby element's base or in its
-      --  annotation (rt or rtc), and that ruby element; Outside and 0
-      --  elsewhere.
-      type Ruby_Role is (Outside, Base_Text, Note_Text);
+      --  Ruby: the part of a ruby element node N's text is in: its base, or
+      --  an annotation (rt, rtc) over, under or beside it, as ruby-position
+      --  places the first annotation and a second (a later rtc); the ruby
+      --  element (Ruby) and the rb, rt or rtc that makes its segment, else N.
+      --  No_Part and 0 outside ruby. Beside (inter-character) is over in
+      --  vertical text.
+      type Ruby_Part is (No_Part, Base_Part, Over_Part, Under_Part, Beside_Part);
       --  Whether the chapter has ruby at all: most have none.
       Has_Ruby : constant Boolean :=
         (for some E of Doc.Tree => not E.Is_Text and then To_String (E.Name) = "ruby");
-      function Ruby_Of (N : Positive; Ruby : out Natural) return Ruby_Role is
+      procedure Classify (N : Positive; Ruby : out Natural; Part : out Ruby_Part; Segment : out Natural) is
          P : Natural := N;
-         Note : Boolean := False;
+         Note, Container, Seg : Natural := 0;
       begin
          Ruby := 0;
+         Part := No_Part;
+         Segment := N;
          if not Has_Ruby then
-            return Outside;
+            return;
          end if;
          for Depth in 1 .. 16 loop
             exit when P = 0 or else P > Doc.Tree.Last_Index;
@@ -2133,19 +2251,147 @@ package body Books.Layout is
                declare
                   Name : constant String := To_String (Doc.Tree (P).Name);
                begin
-                  if Name in "rt" | "rtc" then
-                     Note := True;
+                  if Name = "rt" then
+                     Note := P;
+                     Seg := (if Seg = 0 then P else Seg);
+                  elsif Name = "rtc" then
+                     Container := P;
+                     Seg := (if Seg = 0 then P else Seg);
+                  elsif Name = "rb" then
+                     Seg := (if Seg = 0 then P else Seg);
                   elsif Name = "ruby" then
                      Ruby := P;
-                     return (if Note then Note_Text else Base_Text);
+                     exit;
                   end if;
                   exit when Doc.Info (P).Style.Display = Block_Box;
                end;
             end if;
             P := Doc.Tree (P).Parent;
          end loop;
-         return Outside;
-      end Ruby_Of;
+         if Ruby = 0 then
+            return;
+         end if;
+         Segment := (if Seg /= 0 then Seg else N);
+         if Note = 0 and then Container = 0 then
+            Part := Base_Part;
+            return;
+         end if;
+         declare
+            Second : constant Boolean := Container /= 0 and then
+              (for some K in Ruby + 1 .. Container - 1 =>
+                 Doc.Tree (K).Parent = Ruby and then not Doc.Tree (K).Is_Text
+                 and then To_String (Doc.Tree (K).Name) = "rtc");
+         begin
+            Part := (case Doc.Info (N).Style.Ruby_Side is
+                        when Over_Side => Over_Part,
+                        when Under_Side => Under_Part,
+                        when Inter_Character => (if Vertical then Over_Part else Beside_Part),
+                        when Alternate_Side => (if Second then Under_Part else Over_Part));
+         end;
+      end Classify;
+
+      --  A ruby set as one: its units (clusters or glyphs) in order with
+      --  their part, segment, width and place; its pairs of base and
+      --  annotations, each pair's widths and how wide it is set. A ruby's
+      --  bases and annotations are paired in order (rb with rt) where each
+      --  annotation has as many segments as the base, unless ruby-merge is
+      --  collapse; else they are one pair.
+      Max_Ruby : constant := 256;
+      Max_Pairs : constant := 32;
+      type Unit_Info is record
+         Index : Positive := 1;
+         Part : Ruby_Part := No_Part;
+         Segment : Natural := 0;
+         Width, X : Float := 0.0;
+         Pair : Natural := 1;  --  0 for an annotation spanning the pairs.
+      end record;
+      type Unit_Array is array (1 .. Max_Ruby) of Unit_Info;
+      type Pair_Info is record
+         Base, Over, Under, Beside, Whole : Float := 0.0;
+      end record;
+      type Pair_Array is array (1 .. Max_Pairs) of Pair_Info;
+
+      procedure Pair_Up (Units : in out Unit_Array; Count : Natural; Collapse : Boolean;
+                         Pairs : out Pair_Array; Pair_Count : out Positive) is
+         type Segment_List is array (1 .. Max_Pairs) of Natural;
+         Lists : array (Base_Part .. Beside_Part) of Segment_List := [others => [others => 0]];
+         Counts : array (Base_Part .. Beside_Part) of Natural := [others => 0];
+         Tabular : array (Base_Part .. Beside_Part) of Boolean := [others => False];
+         Spans : array (Base_Part .. Beside_Part) of Float := [others => 0.0];
+         Total : Float := 0.0;
+         function Position (Part : Ruby_Part; Seg : Natural) return Natural is
+         begin
+            for K in 1 .. Counts (Part) loop
+               if Lists (Part) (K) = Seg then
+                  return K;
+               end if;
+            end loop;
+            return 0;
+         end Position;
+      begin
+         Pairs := [others => <>];
+         for K in 1 .. Count loop
+            declare
+               U : Unit_Info renames Units (K);
+            begin
+               if U.Part /= No_Part and then Position (U.Part, U.Segment) = 0 and then Counts (U.Part) < Max_Pairs
+               then
+                  Counts (U.Part) := Counts (U.Part) + 1;
+                  Lists (U.Part) (Counts (U.Part)) := U.Segment;
+               end if;
+            end;
+         end loop;
+         --  An annotation with a segment for each base is paired with them;
+         --  one with another number of segments spans the whole ruby (Pair 0).
+         for P in Over_Part .. Beside_Part loop
+            Tabular (P) := not Collapse and then Counts (Base_Part) in 2 .. Max_Pairs - 1
+              and then Counts (P) = Counts (Base_Part);
+         end loop;
+         Tabular (Base_Part) := (for some P in Over_Part .. Beside_Part => Tabular (P));
+         Pair_Count := (if Tabular (Base_Part) then Counts (Base_Part) else 1);
+         for K in 1 .. Count loop
+            declare
+               U : Unit_Info renames Units (K);
+            begin
+               if U.Part = No_Part then
+                  U.Pair := 1;
+               elsif Tabular (U.Part) then
+                  U.Pair := Natural'Max (1, Position (U.Part, U.Segment));
+               else
+                  U.Pair := (if Pair_Count = 1 then 1 else 0);
+               end if;
+               if U.Pair = 0 then
+                  Spans (U.Part) := (if U.Part = Beside_Part then Float'Max (Spans (U.Part), U.Width)
+                                     else Spans (U.Part) + U.Width);
+               else
+                  case U.Part is
+                     when Base_Part => Pairs (U.Pair).Base := Pairs (U.Pair).Base + U.Width;
+                     when Over_Part => Pairs (U.Pair).Over := Pairs (U.Pair).Over + U.Width;
+                     when Under_Part => Pairs (U.Pair).Under := Pairs (U.Pair).Under + U.Width;
+                     when Beside_Part => Pairs (U.Pair).Beside := Float'Max (Pairs (U.Pair).Beside, U.Width);
+                     when No_Part => null;
+                  end case;
+               end if;
+            end;
+         end loop;
+         --  A spanning annotation beside the bases stands after the last.
+         Pairs (Pair_Count).Beside := Float'Max (Pairs (Pair_Count).Beside, Spans (Beside_Part));
+         for K in 1 .. Pair_Count loop
+            Pairs (K).Whole := Float'Max (Pairs (K).Base + Pairs (K).Beside,
+                                          Float'Max (Pairs (K).Over, Pairs (K).Under));
+            Total := Total + Pairs (K).Whole;
+         end loop;
+         --  One wider than the pairs widens each alike.
+         declare
+            Need : constant Float := Float'Max (Spans (Over_Part), Spans (Under_Part));
+         begin
+            if Need > Total then
+               for K in 1 .. Pair_Count loop
+                  Pairs (K).Whole := Pairs (K).Whole + (Need - Total) / Float (Pair_Count);
+               end loop;
+            end if;
+         end;
+      end Pair_Up;
 
       --  Whether node N's text is set across in vertical text
       --  (text-combine-upright, which its element has).
@@ -2157,6 +2403,7 @@ package body Books.Layout is
       --  Node N's font size and baseline shift as laid out.
       function Size_Of (N : Positive) return Float is (Node_Of (N).Style.Size);
       function Shift_Of (N : Positive) return Float is (Node_Of (N).Style.Baseline);
+      function Align_Of (N : Positive) return Ruby_Alignment is (Node_Of (N).Style.Ruby_Align);
 
       --  Whether codepoint C of node N stands upright in vertical text.
       function Stands (C : Natural; N : Positive) return Boolean is
@@ -2911,6 +3158,59 @@ package body Books.Layout is
                   end loop;
                end;
             end Shape_Indic;
+
+            --  A character that stands upright in vertical text as its font's
+            --  vertical form draws it (vert, vrt2), an em along the column;
+            --  unchanged where the font has none or cannot be read.
+            function Vertical_Glyph (P : Cluster) return Cluster is
+               Book : constant Boolean := Doc.Info (P.Node).Face /= 0;
+               Source : constant Natural := (if Book then Embedded.Book_Font else Host_Source (P));
+               Face : constant Indic_Face :=
+                 (if Book then Book_Shaper (Doc.Info (P.Node).Face) else Indic_Font (Font.Font_Path (Source)));
+               Run : aliased Shaping.Byte_Array := [1 .. Integer'Max (0, Integer'Min (16, P.Limit - P.First)) => 0];
+               Turned_ID, Plain_ID : Natural := 0;
+               Result : Cluster := P;
+               Drawn : Textrender.Glyph_Metric;
+            begin
+               if not Face.Valid or else Run'Length = 0 or else P.Limit - P.First > 16 then
+                  return P;
+               end if;
+               for K in Run'Range loop
+                  Run (K) := Character'Pos (Text (P.First + K));
+               end loop;
+               if not Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
+                 (Face.Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
+                  (Text_Direction => Shaping.Top_To_Bottom, others => <>), Vert_Settings,
+                  Shaping.Shaping.Defaults, Workspace, Glyphs, Count, Compute_Advances => False))
+                 or else Count /= 1
+               then
+                  return P;
+               end if;
+               Turned_ID := Natural (Glyphs (1).ID);
+               if not Shaping.Results.Is_Success (Shaping.Shaping.Shape_Bounded
+                 (Face.Font, Shaping.Text.From_UTF_8 (Run'Unchecked_Access),
+                  (Text_Direction => Shaping.Left_To_Right, others => <>), Shaping.Features.Empty,
+                  Shaping.Shaping.Defaults, Workspace, Glyphs, Count, Compute_Advances => False))
+                 or else Count /= 1
+               then
+                  return P;
+               end if;
+               Plain_ID := Natural (Glyphs (1).ID);
+               if Turned_ID = 0 or else Turned_ID = Plain_ID
+                 or else (if Book
+                          then not Doc.Fonts.Shaped.Contains (Embedded.Glyph_Key (Doc.Info (P.Node).Face, Turned_ID))
+                          else Font.Get_Glyph_By_Index (Turned_ID, Drawn, Source) /= Textrender.Success)
+               then
+                  return P;
+               end if;
+               Result.Glyph_Index := 0;
+               Result.Tail := 0;
+               Result.Font_Index := Source;
+               Result.Shaped_First := Shaped.Last_Index + 1;
+               Result.Shaped_Count := 1;
+               Shaped.Append (Shaped_Glyph'(Turned_ID, P.Advance, 0.0, 0.0));
+               return Result;
+            end Vertical_Glyph;
          begin
             while Input <= Points.Last_Index loop
                if Stop.Requested then
@@ -2920,7 +3220,13 @@ package body Books.Layout is
                   Head : constant Cluster := Points (Input);
                   Finish : Positive := Input;
                begin
-                  if Indic (Head) /= Shaping.Scripts.Unknown_Script then
+                  if Vertical and then Can_Vert and then Head.Shaped_Count = 0 and then Head.Formula = 0
+                    and then not Doc.Pictures.Contains (Head.Node) and then Stands (First_Of (Head), Head.Node)
+                  then
+                     Emit (Vertical_Glyph (Head));
+                     Input := Input + 1;
+                     goto Next_Run;
+                  elsif Indic (Head) /= Shaping.Scripts.Unknown_Script then
                      declare
                         Source : constant Natural :=
                           (if Doc.Info (Head.Node).Face /= 0 then Embedded.Book_Font else Host_Source (Head));
@@ -3061,41 +3367,58 @@ package body Books.Layout is
          procedure Fit_Ruby is
             I : Positive := 1;
          begin
+            if not Has_Ruby then
+               return;
+            end if;
             while I <= Points.Last_Index loop
                declare
-                  Ruby, Other : Natural;
-                  Role : constant Ruby_Role := Ruby_Of (Points (I).Node, Ruby);
-                  Base_Last, Note_Last : Natural := I;
-                  Base_Width, Note_Width : Float := 0.0;
+                  Ruby, Other, Seg : Natural;
+                  Part, Next : Ruby_Part;
+                  Last : Positive := I;
+                  Noted : Boolean := False;
                begin
-                  if Role /= Base_Text then
+                  Classify (Points (I).Node, Ruby, Part, Seg);
+                  if Part /= Base_Part then
                      I := I + 1;
                   else
-                     while Base_Last < Points.Last_Index
-                       and then Ruby_Of (Points (Base_Last + 1).Node, Other) = Base_Text and then Other = Ruby
-                     loop
-                        Base_Last := Base_Last + 1;
+                     while Last < Points.Last_Index and then Last - I < Max_Ruby - 1 loop
+                        Classify (Points (Last + 1).Node, Other, Next, Seg);
+                        exit when Other /= Ruby or else Next = No_Part
+                          or else (Next = Base_Part and then Noted and then not Doc.Info (Ruby).Style.Ruby_Collapse);
+                        Noted := Noted or else Next /= Base_Part;
+                        Last := Last + 1;
                      end loop;
-                     Note_Last := Base_Last;
-                     while Note_Last < Points.Last_Index
-                       and then Ruby_Of (Points (Note_Last + 1).Node, Other) = Note_Text and then Other = Ruby
-                     loop
-                        Note_Last := Note_Last + 1;
-                     end loop;
-                     if Note_Last > Base_Last then
-                        for K in I .. Base_Last loop
-                           Base_Width := Base_Width + Points (K).Advance;
-                        end loop;
-                        for K in Base_Last + 1 .. Note_Last loop
-                           Note_Width := Note_Width + Points (K).Advance;
-                           Points.Reference (K).Advance := 0.0;
-                        end loop;
-                        Points.Reference (Base_Last + 1).Advance := Float'Max (0.0, Note_Width - Base_Width);
-                        for K in I .. Note_Last - 1 loop
-                           Points.Reference (K).Allowed := False;
-                        end loop;
+                     if Noted then
+                        declare
+                           Units : Unit_Array;
+                           Pairs : Pair_Array;
+                           Pair_Count : Positive;
+                           Total, Bases : Float := 0.0;
+                           First_Note : Natural := 0;
+                        begin
+                           for K in I .. Last loop
+                              Units (K - I + 1).Index := K;
+                              Classify (Points (K).Node, Other, Units (K - I + 1).Part, Units (K - I + 1).Segment);
+                              Units (K - I + 1).Width := Points (K).Advance;
+                           end loop;
+                           Pair_Up (Units, Last - I + 1, Doc.Info (Ruby).Style.Ruby_Collapse, Pairs, Pair_Count);
+                           for K in 1 .. Pair_Count loop
+                              Total := Total + Pairs (K).Whole;
+                              Bases := Bases + Pairs (K).Base;
+                           end loop;
+                           for K in 1 .. Last - I + 1 loop
+                              if Units (K).Part /= Base_Part then
+                                 First_Note := (if First_Note = 0 then Units (K).Index else First_Note);
+                                 Points.Reference (Units (K).Index).Advance := 0.0;
+                              end if;
+                           end loop;
+                           Points.Reference (First_Note).Advance := Float'Max (0.0, Total - Bases);
+                           for K in I .. Last - 1 loop
+                              Points.Reference (K).Allowed := False;
+                           end loop;
+                        end;
                      end if;
-                     I := Note_Last + 1;
+                     I := Last + 1;
                   end if;
                end;
             end loop;
@@ -3408,7 +3731,7 @@ package body Books.Layout is
             Ascent, Descent, Leading : Float := 0.0;
             Row : Line := (First => Offset, Limit => Limit + Boolean'Pos (Final and then LF),
                            Start_Glyph => Result.Items.Last_Index + 1, End_Glyph => 0,
-                           Page => Result.Pages, Fragment => 0, others => 0.0);
+                           Page => Result.Pages, Fragment => 0, Vertical => False, others => 0.0);
             X : constant Float :=
               Item.Margin.Left + Item.Padding.Left + Line_Left + (if A = 1 then Item.Indent else 0.0);
             Available : constant Float := W - X - Item.Margin.Right - Item.Padding.Right - Line_Right;
@@ -3583,68 +3906,205 @@ package body Books.Layout is
             --  follows moved up to its end. The line grows to hold it.
             procedure Place_Ruby is
                K : Positive := Row.Start_Glyph;
-               Ruby, Other : Natural;
+               Ruby, Other, Seg : Natural;
+               Part, Next : Ruby_Part;
             begin
+               if not Has_Ruby then
+                  return;
+               end if;
                while K <= Result.Items.Last_Index loop
-                  if Ruby_Of (Result.Items (K).Node, Ruby) /= Base_Text then
+                  Classify (Result.Items (K).Node, Ruby, Part, Seg);
+                  if Part /= Base_Part then
                      K := K + 1;
                   else
                      declare
-                        Base_Last, Note_Last : Natural := K;
-                        Base_Left, Base_Right, Note_Left, Note_Right : Float;
-                     begin
-                        while Base_Last < Result.Items.Last_Index
-                          and then Ruby_Of (Result.Items (Base_Last + 1).Node, Other) = Base_Text and then Other = Ruby
-                        loop
-                           Base_Last := Base_Last + 1;
-                        end loop;
-                        Note_Last := Base_Last;
-                        while Note_Last < Result.Items.Last_Index
-                          and then Ruby_Of (Result.Items (Note_Last + 1).Node, Other) = Note_Text and then Other = Ruby
-                        loop
-                           Note_Last := Note_Last + 1;
-                        end loop;
-                        if Note_Last > Base_Last then
-                           Base_Left := Result.Items (K).X;
-                           Base_Right := Base_Left;
-                           for J in K .. Base_Last loop
-                              Base_Left := Float'Min (Base_Left, Result.Items (J).X);
-                              Base_Right := Float'Max (Base_Right, Result.Items (J).X + Result.Items (J).Advance);
+                        Last : Positive := K;
+                        Noted : Boolean := False;
+                        Collapse : constant Boolean := Doc.Info (Ruby).Style.Ruby_Collapse;
+                        Units : Unit_Array;
+                        Count : Natural;
+                        Pairs : Pair_Array;
+                        Pair_Count : Positive;
+                        Start, Old_End, Pen : Float;
+                        Base_Size : constant Float := Size_Of (Result.Items (K).Node);
+                        Shift : constant Float := Shift_Of (Result.Items (K).Node);
+
+                        --  The size of the first unit of a part, 0 where it has none.
+                        function Size_In (P : Ruby_Part) return Float is
+                        begin
+                           for J in 1 .. Count loop
+                              if Units (J).Part = P then
+                                 return Size_Of (Result.Items (Units (J).Index).Node);
+                              end if;
                            end loop;
-                           Note_Left := Result.Items (Base_Last + 1).X;
-                           Note_Right := Note_Left;
-                           for J in Base_Last + 1 .. Note_Last loop
-                              Note_Left := Float'Min (Note_Left, Result.Items (J).X);
-                              Note_Right := Float'Max (Note_Right, Result.Items (J).X + Result.Items (J).Advance);
+                           return 0.0;
+                        end Size_In;
+
+                        --  Set part P of pair Pr from Left in Room, as its ruby-align
+                        --  spreads it, raised by Lift: marks kept where they are on
+                        --  the character before them.
+                        procedure Spread (P : Ruby_Part; Pr : Natural; Left, Room, Lift : Float) is
+                           Letters : Natural := 0;
+                           Used, Gap, At_X, Old_Lead, New_Lead : Float := 0.0;
+                           Align : Ruby_Alignment := Space_Around;
+                           Found : Boolean := False;
+                        begin
+                           for J in 1 .. Count loop
+                              if Units (J).Part = P and then Units (J).Pair = Pr then
+                                 if not Found then
+                                    Align := Align_Of (Result.Items (Units (J).Index).Node);
+                                    Found := True;
+                                 end if;
+                                 if Units (J).Width > 0.0 then
+                                    Letters := Letters + 1;
+                                    Used := Used + Units (J).Width;
+                                 end if;
+                              end if;
                            end loop;
+                           if not Found then
+                              return;
+                           end if;
                            declare
-                              Base_Width : constant Float := Base_Right - Base_Left;
-                              Note_Width : constant Float := Note_Right - Note_Left;
-                              Wide : constant Float := Float'Max (Base_Width, Note_Width);
-                              Base_Size : constant Float := Size_Of (Result.Items (K).Node);
-                              Note_Size : constant Float := Size_Of (Result.Items (Base_Last + 1).Node);
-                              --  The annotation's baseline above the base's: past
-                              --  the base's ascent and its own descent.
-                              Lift : constant Float := 0.9 * Base_Size + 0.2 * Note_Size;
-                              Moved : constant Float := Base_Left + Wide - Note_Right;
+                              Slack : constant Float := Float'Max (0.0, Room - Used);
                            begin
-                              for J in K .. Base_Last loop
-                                 Result.Items.Reference (J).X := Result.Items (J).X + (Wide - Base_Width) / 2.0;
+                              case Align is
+                                 when Align_Start => At_X := Left;
+                                 when Align_Center => At_X := Left + Slack / 2.0;
+                                 when Space_Between =>
+                                    if Letters > 1 then
+                                       Gap := Slack / Float (Letters - 1);
+                                       At_X := Left;
+                                    else
+                                       At_X := Left + Slack / 2.0;
+                                    end if;
+                                 when Space_Around =>
+                                    Gap := (if Letters > 0 then Slack / Float (Letters) else 0.0);
+                                    At_X := Left + Gap / 2.0;
+                              end case;
+                           end;
+                           Old_Lead := At_X;
+                           New_Lead := At_X;
+                           for J in 1 .. Count loop
+                              if Units (J).Part = P and then Units (J).Pair = Pr then
+                                 declare
+                                    G : Glyph renames Result.Items.Reference (Units (J).Index);
+                                 begin
+                                    if Units (J).Width > 0.0 then
+                                       Old_Lead := Units (J).X;
+                                       New_Lead := At_X;
+                                       G.X := At_X;
+                                       At_X := At_X + Units (J).Width + Gap;
+                                    else
+                                       G.X := New_Lead + (Units (J).X - Old_Lead);
+                                    end if;
+                                    G.Rise := G.Rise + Lift;
+                                 end;
+                              end if;
+                           end loop;
+                        end Spread;
+
+                        --  Set the annotation beside pair Pr's base (inter-character)
+                        --  down a column from Left, Room wide, about the base's middle.
+                        procedure Stack (Pr : Natural; Left, Room : Float) is
+                           Size : constant Float := Size_In (Beside_Part);
+                           Letters : Natural := 0;
+                           Placed : Natural := 0;
+                           Top : Float;
+                           Old_Lead, New_Lead, Lead_Rise : Float := 0.0;
+                        begin
+                           for J in 1 .. Count loop
+                              if Units (J).Part = Beside_Part and then Units (J).Pair = Pr
+                                and then Units (J).Width > 0.0
+                              then
+                                 Letters := Letters + 1;
+                              end if;
+                           end loop;
+                           Top := 0.38 * Base_Size + Float (Letters) * Size / 2.0;
+                           for J in 1 .. Count loop
+                              if Units (J).Part = Beside_Part and then Units (J).Pair = Pr then
+                                 declare
+                                    G : Glyph renames Result.Items.Reference (Units (J).Index);
+                                 begin
+                                    if Units (J).Width > 0.0 then
+                                       Placed := Placed + 1;
+                                       Old_Lead := Units (J).X;
+                                       New_Lead := Left + (Room - Units (J).Width) / 2.0;
+                                       Lead_Rise := Top - Float (Placed) * Size + 0.12 * Size;
+                                       G.X := New_Lead;
+                                       G.Rise := G.Rise + Lead_Rise;
+                                    else
+                                       G.X := New_Lead + (Units (J).X - Old_Lead);
+                                       G.Rise := G.Rise + Lead_Rise;
+                                    end if;
+                                 end;
+                              end if;
+                           end loop;
+                           if Letters > 0 then
+                              Ascent := Float'Max (Ascent, Top - Shift);
+                              Descent := Float'Max (Descent, Float (Letters) * Size - Top + Shift);
+                           end if;
+                        end Stack;
+                     begin
+                        while Last < Result.Items.Last_Index and then Last - K < Max_Ruby - 1 loop
+                           Classify (Result.Items (Last + 1).Node, Other, Next, Seg);
+                           exit when Other /= Ruby or else Next = No_Part
+                             or else (Next = Base_Part and then Noted and then not Collapse);
+                           Noted := Noted or else Next /= Base_Part;
+                           Last := Last + 1;
+                        end loop;
+                        if Noted then
+                           Count := Last - K + 1;
+                           Start := Result.Items (K).X;
+                           Old_End := Start;
+                           for J in K .. Last loop
+                              declare
+                                 U : Unit_Info renames Units (J - K + 1);
+                              begin
+                                 U.Index := J;
+                                 Classify (Result.Items (J).Node, Other, U.Part, U.Segment);
+                                 U.Width := Result.Items (J).Advance;
+                                 U.X := Result.Items (J).X;
+                                 Start := Float'Min (Start, U.X);
+                                 Old_End := Float'Max (Old_End, U.X + U.Width);
+                              end;
+                           end loop;
+                           Pair_Up (Units, Count, Collapse, Pairs, Pair_Count);
+                           declare
+                              Over_Size : constant Float := Size_In (Over_Part);
+                              Under_Size : constant Float := Size_In (Under_Part);
+                              --  An annotation's baseline over the base's, past the
+                              --  base's ascent and its own descent; one under it,
+                              --  past the base's descent and its own ascent.
+                              Lift : constant Float := 0.9 * Base_Size + 0.2 * Over_Size;
+                              Drop : constant Float := 0.25 * Base_Size + 0.85 * Under_Size;
+                              Moved : Float;
+                           begin
+                              Pen := Start;
+                              for Pr in 1 .. Pair_Count loop
+                                 Spread (Base_Part, Pr, Pen, Pairs (Pr).Whole - Pairs (Pr).Beside, 0.0);
+                                 Spread (Over_Part, Pr, Pen, Pairs (Pr).Whole, Lift);
+                                 Spread (Under_Part, Pr, Pen, Pairs (Pr).Whole, -Drop);
+                                 Stack (Pr, Pen + Pairs (Pr).Whole - Pairs (Pr).Beside, Pairs (Pr).Beside);
+                                 Pen := Pen + Pairs (Pr).Whole;
                               end loop;
-                              for J in Base_Last + 1 .. Note_Last loop
-                                 Result.Items.Reference (J).X :=
-                                   Result.Items (J).X - Note_Left + Base_Left + (Wide - Note_Width) / 2.0;
-                                 Result.Items.Reference (J).Rise := Result.Items (J).Rise + Lift;
-                              end loop;
-                              for J in Note_Last + 1 .. Result.Items.Last_Index loop
+                              --  Annotations spanning the pairs, across all of them.
+                              Spread (Over_Part, 0, Start, Pen - Start, Lift);
+                              Spread (Under_Part, 0, Start, Pen - Start, -Drop);
+                              Stack (0, Pen - Pairs (Pair_Count).Beside, Pairs (Pair_Count).Beside);
+                              Moved := Pen - Old_End;
+                              for J in Last + 1 .. Result.Items.Last_Index loop
                                  Result.Items.Reference (J).X := Result.Items (J).X + Moved;
                               end loop;
                               Cursor := Cursor + Moved;
-                              Ascent := Float'Max
-                                (Ascent, Lift + 0.9 * Note_Size - Shift_Of (Result.Items (K).Node));
+                              if Over_Size > 0.0 then
+                                 Ascent := Float'Max (Ascent, Lift + 0.9 * Over_Size - Shift);
+                              end if;
+                              if Under_Size > 0.0 then
+                                 Descent := Float'Max (Descent, Drop + 0.25 * Under_Size + Shift);
+                              end if;
                            end;
                         end if;
-                        K := Note_Last + 1;
+                        K := Last + 1;
                      end;
                   end if;
                end loop;
@@ -4050,7 +4510,7 @@ package body Books.Layout is
               (if Float_Root /= 0 then Float'Min (Inset (Node, True), Float'Max (0.0, W - DX)) else (W - DX) / 2.0);
             Result.Items.Append (Glyph'(16#FFFC#, Node, Start - 1, Last - 1, 0.0, DX, 0, 0.0, 0, 1.0, 0, False));
             Result.Rows.Append (Line'(Start - 1, Natural'Min (Text'Last, Last), N, N, Result.Pages, X, Top, Top, DY,
-                                      DX, Current_Fragment));
+                                      DX, Current_Fragment, False));
             Top := Top + DY;
          end;
          while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Last loop
@@ -4058,6 +4518,229 @@ package body Books.Layout is
          end loop;
          Previous_First := 0;
       end Illustration;
+
+      --  Elements set in another writing mode than this flow's (orthogonal
+      --  flows): the outermost block box around node N whose writing mode
+      --  is not the flow's, inside Root and below the root element; 0 when
+      --  none.
+      function Orthogonal_Root (N : Positive) return Natural is
+         A : Natural := N;
+         Found : Natural := 0;
+      begin
+         if not Mixed then
+            return 0;
+         end if;
+         --  The root element's mode may differ from the body's, which sets
+         --  the chapter's.
+         while A /= 0 and then A /= Root loop
+            if Doc.Info (A).Style.Writing /= Writing and then Doc.Info (A).Style.Display = Block_Box
+              and then Doc.Tree (A).Parent in 1 .. Doc.Info.Last_Index
+            then
+               Found := A;
+            end if;
+            A := Doc.Tree (A).Parent;
+         end loop;
+         return Found;
+      end Orthogonal_Root;
+
+      --  The rows of an orthogonal flow placed in vertical text, kept until
+      --  the lines are turned: they follow the row that holds their place.
+      type Insert is record
+         Row : Positive := 1;
+         Rows : Lines.Vector;
+      end record;
+      package Inserts is new Ada.Containers.Vectors (Positive, Insert);
+      Pending : Inserts.Vector;
+      --  Their column rules, placed once the flow's own are turned.
+      Pending_Rules : Rule_Vectors.Vector;
+
+      --  Element E, set in another writing mode than this flow's, laid out
+      --  on its own as wide (in vertical text, as high) as its content needs
+      --  up to the page's room, and placed as one block: a slice of it for
+      --  each of its pages, each on this flow's page where it fits.
+      procedure Orthogonal (E : Positive; Start : Positive) is
+         Block : Natural := Doc.Tree (E).Parent;
+         --  Its pages: as wide as the page and as high as the line is long
+         --  in vertical text; across, as wide as the line and as high as the page.
+         Sub_W : Positive := Positive'Max (1, Integer (if Vertical then H else W));
+         Sub_H : constant Positive := Positive'Max (1, Integer (if Vertical then W else H));
+         Sub_Writing : constant Writing_Mode := Doc.Info (E).Style.Writing;
+         Sub : Flow;
+         Sub_Status : Code;
+         Sub_Places : Frame_Maps.Map;
+         Sub_Limits : Limit_Maps.Map;
+         --  Its inline end, past its content (its bottom down the page).
+         End_Margin : constant Float := Float'Max (0.0, Doc.Info (E).Style.Margin.Right);
+         End_Inset : constant Float := End_Margin + Doc.Info (E).Style.Border.Right + Doc.Info (E).Style.Padding.Right;
+
+         procedure Lay is
+         begin
+            Sub_Places.Clear;
+            Sub_Limits.Clear;
+            Reflow_Page (Doc, Font, Sub_W, Sub_H, Stop, Sub, Sub_Status, Sub_Places, Measuring => False,
+                         Column_Limits => Sub_Limits, Root => E, Depth => Depth + 1);
+            case Sub_Status is
+               when OK => null;
+               when Stopped => raise Cancel;
+               when Layout_Error => raise Missing_Font;
+               when others => raise Overflow;
+            end case;
+         end Lay;
+
+         --  How far its page P reaches: along this flow's lines (Along) and
+         --  across them, from the sub-page's left or top edge.
+         --  Its rows past their inline end, its panels past its margin there;
+         --  measured before it is narrowed, the rows alone, as its box spans
+         --  the page.
+         procedure Reach (P : Natural; Along, Across_Lines : out Float; Boxes : Boolean := True) is
+            Low_X : Float := Float (Sub_W);
+            High_X, High_Y : Float := 0.0;
+            procedure Take (X, Y, Wide, High, Past : Float) is
+            begin
+               Low_X := Float'Min (Low_X, X);
+               High_X := Float'Max (High_X, X + Wide + (if Vertical then Past else 0.0));
+               High_Y := Float'Max (High_Y, Y + High + (if Vertical then 0.0 else Past));
+            end Take;
+         begin
+            for R of Sub.Rows loop
+               if P = 0 or else R.Page = P then
+                  Take (R.X, R.Y, R.Width, R.Height, End_Inset);
+               end if;
+            end loop;
+            for Q of Sub.Panels loop
+               if Boxes and then (P = 0 or else Q.Page = P) then
+                  Take (Q.X, Q.Y, Q.Width, Q.Height, End_Margin);
+               end if;
+            end loop;
+            Low_X := Float'Min (Low_X, High_X);
+            if Vertical then
+               --  Lines across the page set in columns down this one.
+               Along := High_X;
+               Across_Lines := High_Y;
+            else
+               --  Columns down the page set in lines across this one.
+               Along := High_Y;
+               --  Measured from its rows, its box's block end past them.
+               Across_Lines := (if Sub_Writing = Vertical_LR then High_X else Float (Sub_W) - Low_X)
+                 + (if Boxes then 0.0
+                    else Doc.Info (E).Style.Border.Bottom + Doc.Info (E).Style.Padding.Bottom);
+            end if;
+         end Reach;
+      begin
+         while Block > 1 and then Doc.Info (Block).Style.Display /= Block_Box loop
+            Block := Doc.Tree (Block).Parent;
+         end loop;
+         Previous_First := 0;
+         if Block /= 0 then
+            Enter (Block, Start);
+         end if;
+         Flush;
+         Lay;
+         --  As narrow as its content: laid out again at that width.
+         declare
+            Along, Across_Lines : Float;
+            Used : Float;
+         begin
+            Reach (0, Along, Across_Lines, Boxes => False);
+            Used := (if Vertical then Along else Across_Lines);
+            if Used >= 1.0 and then Used + 1.0 < Float (Sub_W) then
+               Sub_W := Positive'Max (1, Integer (Float'Ceiling (Used)));
+               Lay;
+            end if;
+         end;
+         declare
+            Item_Base : constant Natural := Result.Items.Last_Index;
+            Style_Base : constant Natural := Result.Line_Nodes.Last_Index;
+         begin
+            for G of Sub.Items loop
+               Result.Items.Append ((G with delta Line_Style => (if G.Line_Style = 0 then 0
+                                                                 else G.Line_Style + Style_Base)));
+            end loop;
+            for N of Sub.Line_Nodes loop
+               Result.Line_Nodes.Append (N);
+            end loop;
+            for P in 1 .. Sub.Pages loop
+               declare
+                  Along, Across_Lines : Float;
+                  DX, DY : Float;
+                  Moved : Lines.Vector;
+               begin
+                  Reach (P, Along, Across_Lines);
+                  if Along > 0.0 then
+                     if Top > Fresh and then (New_Page or else Top + Along > Page_End) then
+                        Break_Page (Whole => New_Page);
+                     end if;
+                     New_Page := False;
+                     New_Column := False;
+                     New_Region := False;
+                     if Vertical then
+                        DX := (if Writing = Vertical_RL then H - (Top + Along) else Top);
+                        DY := Column_X;
+                     else
+                        DX := Column_X;
+                        DY := Top;
+                     end if;
+                     for R of Sub.Rows loop
+                        if R.Page = P then
+                           Moved.Append ((R with delta Start_Glyph => R.Start_Glyph + Item_Base,
+                                                       End_Glyph => R.End_Glyph + Item_Base,
+                                                       X => R.X + DX, Y => R.Y + DY, Baseline => R.Baseline + DY,
+                                                       Page => Result.Pages, Fragment => 0));
+                        end if;
+                     end loop;
+                     for Q of Sub.Panels loop
+                        if Q.Page = P then
+                           Result.Panels.Append ((Q with delta X => Q.X + DX, Y => Q.Y + DY, Page => Result.Pages));
+                        end if;
+                     end loop;
+                     --  An orthogonal flow across the page keeps its boxes as
+                     --  rows give them: as panels here.
+                     Slice_Boxes (Sub, Float (Sub_H), Horizontal_TB, Result.Panels, DX, DY, Only => P,
+                                  On => Result.Pages);
+                     for R of Sub.Rules loop
+                        if R.Page = P then
+                           declare
+                              Placed : Rule := R;
+                           begin
+                              Placed.Page := Result.Pages;
+                              if R.Turned then
+                                 Placed.X := R.X + DY;
+                                 Placed.Top := R.Top + DX;
+                                 Placed.Bottom := R.Bottom + DX;
+                              else
+                                 Placed.X := R.X + DX;
+                                 Placed.Top := R.Top + DY;
+                                 Placed.Bottom := R.Bottom + DY;
+                              end if;
+                              if Vertical then
+                                 Pending_Rules.Append (Placed);
+                              else
+                                 Result.Rules.Append (Placed);
+                              end if;
+                           end;
+                        end if;
+                     end loop;
+                     if Vertical then
+                        --  Its place among the lines, turned with them; its
+                        --  rows follow that column.
+                        Result.Rows.Append
+                          (Line'(Doc.Info (E).First, Doc.Info (E).First, Result.Items.Last_Index + 1,
+                                 Result.Items.Last_Index, Result.Pages, Column_X, Top, Top, Along, Across_Lines,
+                                 Current_Fragment, False));
+                        Pending.Append (Insert'(Result.Rows.Last_Index, Moved));
+                     else
+                        Result.Rows.Append_Vector (Moved);
+                     end if;
+                     Top := Top + Along;
+                  end if;
+               end;
+            end loop;
+         end;
+         while Open_Count > 0 and then Doc.Info (Open (Open_Count).Node).Limit <= Doc.Info (E).Limit loop
+            Leave;
+         end loop;
+         Previous_First := 0;
+      end Orthogonal;
 
       --  The region whose generated placeholder text node N is, 0 when none.
       function Placeholder_Of (N : Positive) return Natural is
@@ -4078,20 +4761,36 @@ package body Books.Layout is
       --  is. Block backgrounds, borders and rules are not drawn.
       procedure Turn is
          Cells : Lines.Vector;
+         Next_Insert : Positive := 1;
          function Style_Of (G : Glyph) return Computed is
            (if G.Line_Style /= 0 and then G.Line_Style <= Result.Line_Nodes.Last_Index
             then Result.Line_Nodes (G.Line_Style).Style else Doc.Info (G.Node).Style);
       begin
+         --  Block boxes as panels, turned; column rules across the page.
+         Slice_Boxes (Result, H, Writing, Result.Panels);
+         Result.Decorations.Clear;
+         for R of Result.Rules loop
+            R.Turned := True;
+            if Writing = Vertical_RL then
+               declare
+                  Top : constant Float := R.Top;
+               begin
+                  R.Top := H - R.Bottom;
+                  R.Bottom := H - Top;
+               end;
+            end if;
+         end loop;
          Across := True;
-         for R of Result.Rows loop
+         for Row_Index in 1 .. Result.Rows.Last_Index loop
             declare
+               R : constant Line := Result.Rows (Row_Index);
                Column : constant Float := (if Writing = Vertical_RL then H - (R.Y + R.Height) else R.Y);
                Over : constant Float := R.Baseline - R.Y;  --  The baseline below the line's top.
                K : Natural := R.Start_Glyph;
             begin
                if R.Start_Glyph > R.End_Glyph then
                   Cells.Append ((R with delta X => Column, Y => R.X, Baseline => R.X,
-                                              Height => Float'Max (1.0, R.Width), Width => R.Height));
+                                              Height => Float'Max (1.0, R.Width), Width => R.Height, Vertical => True));
                end if;
                while K in R.Start_Glyph .. R.End_Glyph loop
                   declare
@@ -4117,7 +4816,7 @@ package body Books.Layout is
                                                               else Result.Items (Last).Limit),
                               Start_Glyph => K, End_Glyph => Last, Page => R.Page, X => Column, Y => Top,
                               Baseline => Top, Height => Float'Max (1.0, Long), Width => R.Height,
-                              Fragment => R.Fragment);
+                              Fragment => R.Fragment, Vertical => True);
                      if Picture then
                         --  Laid out with its height along the line: upright now.
                         Cell.Height := Float'Max (1.0, R.Width);
@@ -4170,11 +4869,15 @@ package body Books.Layout is
                   end;
                end loop;
             end;
+            --  An orthogonal flow's rows, after the column holding its place.
+            while Next_Insert <= Pending.Last_Index and then Pending (Next_Insert).Row = Row_Index loop
+               Cells.Append_Vector (Pending (Next_Insert).Rows);
+               Next_Insert := Next_Insert + 1;
+            end loop;
          end loop;
          Across := False;
          Result.Rows := Cells;
-         Result.Decorations.Clear;
-         Result.Rules.Clear;
+         Result.Rules.Append_Vector (Pending_Rules);
          Result.Vertical := True;
       end Turn;
 
@@ -4187,10 +4890,14 @@ package body Books.Layout is
       elsif not Seg.Available then
          raise Missing_Font;
       end if;
-      for I in 1 .. Text'Last + 1 loop
-         if I - Start > 32_768 then
+      Start := Lo;
+      for I in Lo .. Hi + 1 loop
+         if I <= Skip_Until then
+            --  Laid out in an orthogonal flow.
+            Start := I + 1;
+         elsif I - Start > 32_768 then
             raise Overflow;
-         elsif I > Text'Last or else Text (I) = ASCII.LF then
+         elsif I > Hi or else Text (I) = ASCII.LF then
             if I /= Start then
                Charge_Work;
                while Node <= Doc.Info.Last_Index and then
@@ -4199,19 +4906,22 @@ package body Books.Layout is
                loop
                   Node := Node + 1;
                end loop;
-               if Doc.Pictures.Contains (Node) then
+               if Node <= Doc.Info.Last_Index and then Orthogonal_Root (Node) /= 0 then
+                  Orthogonal (Orthogonal_Root (Node), Start);
+                  Skip_Until := Doc.Info (Orthogonal_Root (Node)).Limit;
+               elsif Doc.Pictures.Contains (Node) then
                   Illustration (Start, I);
                elsif Placeholder_Of (Node) /= 0 then
                   Region_Space (Start, I, Placeholder_Of (Node));
                else
                   Paragraph (Start, I, I <= Text'Last);
                end if;
-            elsif I <= Text'Last then
+            elsif I <= Hi and then (Root = 0 or else I /= Lo) and then I /= Skip_Until + 1 then
                if Top > Fresh and then Top + 20.0 > Page_End then
                   Break_Page;
                end if;
                Result.Rows.Append
-                 (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0, Current_Fragment));
+                 (Line'(I - 1, I, 1, 0, Result.Pages, Column_X, Top, Top, 20.0, 0.0, Current_Fragment, False));
                Top := Top + 20.0;
             end if;
             Start := I + 1;

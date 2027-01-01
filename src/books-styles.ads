@@ -38,6 +38,11 @@ package Books.Styles is
    --  letters of vertical text stand (Books.Vertical says for mixed).
    type Writing_Mode is (Horizontal_TB, Vertical_RL, Vertical_LR);
    type Orientation_Kind is (Mixed_Orientation, Upright_Orientation, Sideways_Orientation);
+   --  ruby-position: the first annotation over and the second under
+   --  (alternate), all over or all under, or inter-character (beside each
+   --  base, down its right side, across the page); ruby-align.
+   type Ruby_Position is (Alternate_Side, Over_Side, Under_Side, Inter_Character);
+   type Ruby_Alignment is (Space_Around, Align_Start, Align_Center, Space_Between);
    type Counter_Texts is array (Counter_Op) of Ada.Strings.Unbounded.Unbounded_String;
    type Computed is record
       Display : Display_Mode := Inline_Box;
@@ -95,6 +100,13 @@ package Books.Styles is
       Writing : Writing_Mode := Horizontal_TB;
       Orientation : Orientation_Kind := Mixed_Orientation;
       Combine : Boolean := False;
+      --  ruby-position, ruby-align and ruby-merge: collapse (a ruby's bases
+      --  and annotations each set as one), all inherited.
+      Ruby_Side : Ruby_Position := Alternate_Side;
+      Ruby_Align : Ruby_Alignment := Space_Around;
+      Ruby_Collapse : Boolean := False;
+      --  In a ruby annotation (rt, rtc), inherited.
+      Annotation : Boolean := False;
       --  break-before and break-after: avoid.
       Avoid_Before, Avoid_After : Boolean := False;
       --  box-decoration-break: clone, each page's part of the box drawn
@@ -244,6 +256,14 @@ package Books.Styles is
 
    --  Border's widths from Lines and Line_Width, at most 64 pixels each.
    procedure Settle_Border (C : in out Computed);
+   --  A vertical element's box edges in the order layout takes them: Top
+   --  and Bottom its block start and end (right and left in vertical-rl,
+   --  left and right in vertical-lr), Left and Right its inline start and
+   --  end (its top and bottom); its width and height swapped, and margins
+   --  no longer auto. Physical turns the edges back, for drawing. Both
+   --  leave an element across the page as it is.
+   procedure Make_Logical (C : in out Computed);
+   function Physical (C : Computed) return Computed;
 
    --  Apply HTML defaults after inheriting the typographic properties of Parent.
    function Defaults (E : XML.Element; Parent : Computed) return Computed;

@@ -137,8 +137,9 @@ and the other complex scripts are shaped and positioned in whichever font draws 
 book's own fonts included, Korean among them. Japanese, Chinese and other books set in
 vertical text (writing-mode vertical-rl or vertical-lr) are read in columns down the page,
 ideographs and kana upright, Latin words on their side, digits set across where the book asks,
-and the vertical forms of punctuation and brackets where the fonts have them; ruby readings
-stand over their base, or beside it in vertical text. A screen reader reads each page as a document
+the fonts' vertical forms of punctuation, brackets and small kana, boxes and column rules
+turned with the text, and blocks in the other writing mode laid out in their own; ruby readings
+stand over or under their base (beside it in vertical text), spread and paired as CSS Ruby says. A screen reader reads each page as a document
 of headings, paragraphs, links and images, by word, sentence or the lines on the page, is shown
 where each run is drawn, and hears page turns and search results: through AT-SPI on Linux,
 UI Automation's TextPattern on Windows and the NSAccessibility text attributes on macOS.

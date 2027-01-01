@@ -202,6 +202,10 @@ package body Books.Reader is
       Target.Items.Move (Source.Items);
       Target.Rows.Move (Source.Rows);
       Target.Decorations.Move (Source.Decorations);
+      Target.Rules.Move (Source.Rules);
+      Target.Panels.Move (Source.Panels);
+      Target.Fragments.Move (Source.Fragments);
+      Target.Line_Nodes.Move (Source.Line_Nodes);
       Target.Pages := Source.Pages;
       Target.Vertical := Source.Vertical;
       Target.Reservation := Source.Reservation;
@@ -317,6 +321,10 @@ package body Books.Reader is
          S.Flow.Items.Move (Flow.Items);
          S.Flow.Rows.Move (Flow.Rows);
          S.Flow.Decorations.Move (Flow.Decorations);
+         S.Flow.Rules.Move (Flow.Rules);
+         S.Flow.Panels.Move (Flow.Panels);
+         S.Flow.Fragments.Move (Flow.Fragments);
+         S.Flow.Line_Nodes.Move (Flow.Line_Nodes);
          S.Flow.Pages := Flow.Pages;
          S.Flow.Vertical := Flow.Vertical;
          S.Flow.Reservation := Flow.Reservation;
@@ -2732,6 +2740,10 @@ package body Books.Reader is
             S.Flow.Items.Move (Candidate.Flow.Items);
             S.Flow.Rows.Move (Candidate.Flow.Rows);
             S.Flow.Decorations.Move (Candidate.Flow.Decorations);
+            S.Flow.Rules.Move (Candidate.Flow.Rules);
+            S.Flow.Panels.Move (Candidate.Flow.Panels);
+            S.Flow.Fragments.Move (Candidate.Flow.Fragments);
+            S.Flow.Line_Nodes.Move (Candidate.Flow.Line_Nodes);
             S.Flow.Pages := Candidate.Flow.Pages;
             S.Flow.Vertical := Candidate.Flow.Vertical;
             S.Flow.Reservation := Candidate.Flow.Reservation;
