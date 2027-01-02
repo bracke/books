@@ -57,7 +57,8 @@ procedure Package_Release is
    Status : Imagelib.Outcome;
 begin
    if Books_Config.Alire_Host_OS /= "linux" or else not Has_Line (Desktop, "Exec=books %F")
-     or else not Has_Line (Desktop, "MimeType=application/epub+zip;application/vnd.comicbook+zip;")
+     or else not Has_Line (Desktop, "MimeType=application/epub+zip;application/vnd.comicbook+zip;"
+                           & "application/vnd.comicbook-rar;application/x-cb7;application/x-cbt;")
      or else not Has_Line (Desktop, "Icon=books")
    then
       raise Program_Error with "invalid desktop entry or unsupported platform";

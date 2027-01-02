@@ -15,6 +15,8 @@ with Books.Reader; use Books.Reader;
 with Imagelib;
 with Textrender;
 with Fixtures;
+with Ada.Directories;
+with Zlib;
 
 --  Comics (.cbz): a ZIP of pictures, each a page, in the order of their
 --  names, with what ComicInfo.xml says of it.
@@ -55,6 +57,11 @@ begin
    Assert (Books.Publications.Before ("Page1.png", "page01.png") and then Books.Publications.Before
              ("a/page9.png", "B/page1.png"), "leading zeros, then case ignored");
    Assert (not Books.Publications.Before ("x", "x"), "a name not before itself");
+   Assert (Books.Containers.Is_Book_Name ("a.epub") and then Books.Containers.Is_Book_Name ("b.CBZ")
+           and then Books.Containers.Is_Book_Name ("c.cbr") and then Books.Containers.Is_Book_Name ("d/e.Cb7")
+           and then Books.Containers.Is_Book_Name ("f.cbt") and then not Books.Containers.Is_Book_Name ("g.zip")
+           and then not Books.Containers.Is_Book_Name ("h.cbr/i") and then not Books.Containers.Is_Book_Name ("cbz"),
+           "books and comics known by their names");
 
    Fixtures.Write ("obj/harbour.cbz", Fixtures.Plain_Zip
      ([(+"pages/page10.png", Picture (80, 160)), (+"pages/page2.png", Picture (120, 160)),
@@ -139,4 +146,80 @@ begin
    Fixtures.Write ("obj/notes.cbz", Fixtures.Plain_Zip ([1 => (+"notes.txt", +"text")]));
    Open (S, "obj/notes.cbz", Font, 400, 300);
    Assert (S.Status = Invalid_Mimetype, "a ZIP without pictures: " & S.Status'Image);
+
+   --  Packed as RAR, 7z or tar: the pages the same, read from a private ZIP
+   --  written as the comic opens; the file itself left as it was.
+   Books.Containers.Set_Snapshot_Folder (Ada.Directories.Compose (Ada.Directories.Full_Name ("obj"), "snapshots"));
+   declare
+      Pages : constant Fixtures.Members :=
+        [(+"pages/page10.png", Picture (80, 160)), (+"pages/page2.png", Picture (120, 160)),
+         (+"pages/page1.png", Picture (100, 150)), (+"ComicInfo.xml", +Info), (+"notes.txt", +"not a page")];
+      procedure Check (Path, Kind : String) is
+         Before : constant Ada.Directories.File_Size := Ada.Directories.Size (Path);
+         use type Ada.Directories.File_Size;
+      begin
+         Open (S, Path, Font, 400, 300);
+         Assert (S.Status = OK, Kind & " opens: " & S.Status'Image);
+         Assert (Books.Containers.Is_Comic (S.Book) and then Natural (S.Pub.Spine.Length) = 3
+                 and then Path_Of (1) = "pages/page1.png" and then Path_Of (3) = "pages/page10.png",
+                 Kind & ": its three pages in order");
+         Assert (To_String (S.Pub.Title) = "The Lighthouse" and then S.Pub.RTL, Kind & ": its ComicInfo.xml");
+         Assert (S.Doc.Fixed and then Natural (S.Doc.Pictures.Length) = 1, Kind & ": the page its picture");
+         Assert (Ada.Directories.Size (Path) = Before, Kind & ": the file left as it was");
+      end Check;
+   begin
+      Fixtures.Write ("obj/harbour.cbr", Fixtures.Stored_Rar (Pages));
+      Check ("obj/harbour.cbr", "RAR");
+      Fixtures.Write ("obj/harbour.cbt", Fixtures.Ustar (Pages));
+      Check ("obj/harbour.cbt", "tar");
+      --  7z, LZMA2-packed, from files.
+      if not Ada.Directories.Exists ("obj/cb7") then
+         Ada.Directories.Create_Path ("obj/cb7/pages");
+      end if;
+      declare
+         Inputs, Names : Zlib.Text_Array (Pages'Range);
+         Status : Zlib.Status_Code;
+         use type Zlib.Status_Code;
+      begin
+         for I in Pages'Range loop
+            Names (I) := Pages (I).Name;
+            Inputs (I) := +("obj/cb7/" & To_String (Pages (I).Name));
+            Fixtures.Write (To_String (Inputs (I)), To_String (Pages (I).Data));
+         end loop;
+         Zlib.Seven_Zip_Files (Inputs, "obj/harbour.cb7", Names, Zlib.Seven_Zip_Codec_LZMA2, Status);
+         Assert (Status = Zlib.Ok, "the 7z written: " & Status'Image);
+      end;
+      if Ada.Directories.Exists ("obj/snapshots/unpack-1") then
+         Ada.Directories.Delete_Tree ("obj/snapshots/unpack-1");
+      end if;
+      Check ("obj/harbour.cb7", "7z");
+      Assert (not Ada.Directories.Exists ("obj/snapshots/unpack-1"), "7z: the unpacked files removed");
+   end;
+
+   --  Packed, but no pictures in it; and a RAR broken off.
+   Fixtures.Write ("obj/notes.cbt", Fixtures.Ustar ([1 => (+"notes.txt", +"text")]));
+   Open (S, "obj/notes.cbt", Font, 400, 300);
+   Assert (S.Status = Missing, "a tar without pictures: " & S.Status'Image);
+   declare
+      Whole : constant String := Fixtures.Stored_Rar ([1 => (+"page1.png", Picture (40, 40))]);
+      function Left return Natural is
+         Search : Ada.Directories.Search_Type;
+         Item : Ada.Directories.Directory_Entry_Type;
+         Count : Natural := 0;
+      begin
+         Ada.Directories.Start_Search (Search, "obj/snapshots", "snapshot-*");
+         while Ada.Directories.More_Entries (Search) loop
+            Ada.Directories.Get_Next_Entry (Search, Item);
+            Count := Count + 1;
+         end loop;
+         Ada.Directories.End_Search (Search);
+         return Count;
+      end Left;
+      Before : constant Natural := Left;
+   begin
+      Fixtures.Write ("obj/broken.cbr", Whole (Whole'First .. Whole'First + 60));
+      Open (S, "obj/broken.cbr", Font, 400, 300);
+      Assert (S.Status /= OK, "a RAR broken off refused");
+      Assert (Left = Before, "its private copy removed");
+   end;
 end Test_Comics;

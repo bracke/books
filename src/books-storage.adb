@@ -8,9 +8,10 @@ with Jsonlib.Errors;
 with Jsonlib.Parsers;
 with Jsonlib.Serializers;
 with Ada.Directories;
-with Ada.Characters.Handling;
 
 with Books.Pace;
+with Books.Containers;
+
 package body Books.Storage is
    use type Errors.Code, Types.Occurrence_ID;
    Maximum : constant := 4_194_304;
@@ -538,7 +539,7 @@ package body Books.Storage is
       end Plain;
    begin
       if Path = "" or else S.Status /= Errors.OK or else S.Loading
-        or else Ada.Characters.Handling.To_Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz"
+        or else Containers.Is_Book_Name (Path)
         or else Ada.Directories.Full_Name (Path) = Ada.Directories.Full_Name (To_String (S.Path))
       then
          return False;

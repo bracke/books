@@ -34,6 +34,7 @@ hostkit = { path = "../../hostkit" }
 humanize = { path = "../../humanize" }
 a11y = { path = "../../a11ykit" }
 regexp = { path = "../../regexp" }
+tarlib = { path = "../../tarlib" }
 project_tools = { path = "../../project_tools" }
 textrender = { path = "../../textrender" }
 shaping = { path = "../../shaping" }

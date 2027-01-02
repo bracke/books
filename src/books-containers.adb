@@ -12,6 +12,8 @@ with CryptoLib.Hashes;
 with Interfaces;
 with Zlib;
 
+with Books.Repack;
+
 package body Books.Containers is
    procedure Move (From, Into : in out Source) is
    begin
@@ -656,6 +658,14 @@ package body Books.Containers is
         or else Ends (".avif") or else Ends (".jxl");
    end Is_Picture_Name;
 
+   function Is_Book_Name (Path : String) return Boolean is
+      Dot : constant Natural := Ada.Strings.Fixed.Index (Path, ".", Ada.Strings.Backward);
+   begin
+      return Dot > 0 and then Ada.Strings.Fixed.Index (Path (Dot .. Path'Last), "/") = 0
+        and then Ada.Characters.Handling.To_Lower (Path (Dot + 1 .. Path'Last))
+          in "epub" | "cbz" | "cbr" | "cb7" | "cbt";
+   end Is_Book_Name;
+
    function Is_Page (Name : String) return Boolean is
       Lower : constant String := Ada.Characters.Handling.To_Lower (Name);
       Slash : constant Natural := Ada.Strings.Fixed.Index (Name, "/", Ada.Strings.Backward);
@@ -676,6 +686,61 @@ package body Books.Containers is
       end loop;
       return Result;
    end Names;
+
+   --  A comic packed as RAR, 7z or tar: its pages repacked into a private
+   --  stored ZIP, read in place of the file. Anything else is left as it is.
+   function Unpack (Book : in out Source; Path : String; Stop : Jobs.Cancellation) return Code is
+      use type GNAT.OS_Lib.File_Descriptor;
+      Head : Zlib.Byte_Array (0 .. 511);
+      Got : Archive.Archives.Errors.Error_Code;
+      Length : constant Size := Size (Book.File.Size);
+   begin
+      if Length < 8 then
+         return OK;
+      end if;
+      declare
+         Part : Zlib.Byte_Array (0 .. Natural (Size'Min (Length, 512)) - 1);
+      begin
+         Handles.Read (Book.File, 0, Part, Got);
+         if Got /= Archive.Archives.Errors.Ok then
+            return Read_Error;
+         end if;
+         Head := [others => 0];
+         Head (Part'Range) := Part;
+      end;
+      declare
+         Text : String (1 .. Head'Length);
+         Kind : Repack.Format;
+         use type Repack.Format;
+      begin
+         for I in Head'Range loop
+            Text (I + 1) := Character'Val (Head (I));
+         end loop;
+         Kind := Repack.Detect (Text);
+         if Kind = Repack.Not_Packed then
+            return OK;
+         end if;
+         declare
+            Copy : Unbounded_String;
+            Sink : GNAT.OS_Lib.File_Descriptor;
+            Status : Code;
+         begin
+            New_Snapshot (Copy, Sink);
+            if Sink = GNAT.OS_Lib.Invalid_FD then
+               return Save_Error;
+            end if;
+            Repack.To_Zip (Path, Kind, Sink, Snapshot_Folder, Stop, Status);
+            GNAT.OS_Lib.Close (Sink);
+            if Status = OK and then Handles.Adopt (Book.File, To_String (Copy)) then
+               --  The file's own snapshot, if it had one, is gone with it.
+               Budgets.Release (Book.Snapshot);
+               return OK;
+            end if;
+            Remove (To_String (Copy));
+            return (if Status = OK then Read_Error else Status);
+         end;
+      end;
+   end Unpack;
 
    procedure Open (Book : in out Source; Path : String; Stop : Jobs.Cancellation; Status : out Code) is
    begin
@@ -733,6 +798,9 @@ package body Books.Containers is
       end if;
       if Status = OK then
          Book.Path := To_Unbounded_String (Ada.Directories.Full_Name (Path));
+         Status := Unpack (Book, Path, Stop);
+      end if;
+      if Status = OK then
          Status := Build_Index (Book, Stop);
          if Status = Invalid_Mimetype and then Inner_Name (Book) /= "" then
             Status := Open_Inner (Book, Inner_Name (Book), Stop);

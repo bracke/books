@@ -18,6 +18,8 @@ with Jsonlib.Errors;
 with Jsonlib.Parsers;
 with Jsonlib.Serializers;
 
+with Books.Containers;
+
 package body Books.Exchange is
    use type Errors.Code;
    use type Types.Occurrence_ID;
@@ -349,7 +351,7 @@ package body Books.Exchange is
       if Kind in Books_JSON | Exchange.Markdown then
          return Storage.Export (S, Path, Kind = Exchange.Markdown, Replace);
       elsif Path = "" or else S.Status /= Errors.OK or else S.Loading
-        or else Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz"
+        or else Containers.Is_Book_Name (Path)
         or else Ada.Directories.Full_Name (Path) = Ada.Directories.Full_Name (To_String (S.Path))
       then
          return False;

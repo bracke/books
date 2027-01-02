@@ -37,5 +37,5 @@ Exec=books %F
 Icon=books
 Terminal=false
 Categories=Office;Viewer;
-MimeType=application/epub+zip;application/vnd.comicbook+zip;
+MimeType=application/epub+zip;application/vnd.comicbook+zip;application/vnd.comicbook-rar;application/x-cb7;application/x-cbt;
 StartupNotify=true

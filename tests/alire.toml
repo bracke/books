@@ -25,6 +25,7 @@ httpclient = "*"
 audiolib = "*"
 videolib = "*"
 regexp = "*"
+tarlib = "*"
 
 [[pins]]
 jpeglib = { path = "../../jpeglib" }
@@ -47,6 +48,7 @@ httpclient = { path = "../../httpclient" }
 audiolib = { path = "../../audiolib" }
 videolib = { path = "../../videolib" }
 regexp = { path = "../../regexp" }
+tarlib = { path = "../../tarlib" }
 ssllib = { path = "../../ssllib" }
 truststores = { path = "../../truststores" }
 

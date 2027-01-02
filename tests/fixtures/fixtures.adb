@@ -230,6 +230,74 @@ package body Fixtures is
       return To_String (Content);
    end Plain_Zip;
 
+   function Stored_Rar (Items : Members) return String is
+      Result : Unbounded_String := To_Unbounded_String ("Rar!" & Character'Val (16#1A#) & Character'Val (7)
+                                                        & Character'Val (0));
+      --  A block: its header's CRC (the low half of the CRC-32 of the rest
+      --  of the header), the header, then any data.
+      procedure Block (Header : String; Data : String := "") is
+         Raw : constant CryptoLib.Checksums.Byte_Array := [for C of Header => Character'Pos (C)];
+      begin
+         Append (Result, LE (Number (CryptoLib.Checksums.CRC32 (Raw)) mod 65_536) & Header & Data);
+      end Block;
+   begin
+      Block (Character'Val (16#73#) & LE (0) & LE (13) & LE (0) & LE (0, 4));
+      for Item of Items loop
+         declare
+            Name : constant String := To_String (Item.Name);
+            Text : constant String := To_String (Item.Data);
+            Raw : constant CryptoLib.Checksums.Byte_Array := [for C of Text => Character'Pos (C)];
+         begin
+            Block (Character'Val (16#74#) & LE (16#8000#) & LE (32 + Name'Length)
+                   & LE (Text'Length, 4) & LE (Text'Length, 4) & Character'Val (0)
+                   & LE (Number (CryptoLib.Checksums.CRC32 (Raw)), 4) & LE (16#21#, 4) & Character'Val (20)
+                   & Character'Val (16#30#) & LE (Name'Length) & LE (16#20#, 4) & Name, Text);
+         end;
+      end loop;
+      Block (Character'Val (16#7B#) & LE (16#4000#) & LE (7));
+      return To_String (Result);
+   end Stored_Rar;
+
+   function Ustar (Items : Members) return String is
+      Result : Unbounded_String;
+      function Octal (Value : Natural; Width : Positive) return String is
+         Digits_Of : String (1 .. Width - 1) := [others => '0'];
+         V : Natural := Value;
+      begin
+         for I in reverse Digits_Of'Range loop
+            Digits_Of (I) := Character'Val (48 + V mod 8);
+            V := V / 8;
+         end loop;
+         return Digits_Of & Character'Val (0);
+      end Octal;
+      procedure Add (Name : String; Text : String; Kind : Character) is
+         Header : String (1 .. 512) := [others => Character'Val (0)];
+         Sum : Natural := 0;
+      begin
+         Header (1 .. Name'Length) := Name;
+         Header (101 .. 108) := Octal (8#644#, 8);
+         Header (109 .. 116) := Octal (0, 8);
+         Header (117 .. 124) := Octal (0, 8);
+         Header (125 .. 136) := Octal (Text'Length, 12);
+         Header (137 .. 148) := Octal (0, 12);
+         Header (149 .. 156) := [others => ' '];
+         Header (157) := Kind;
+         Header (258 .. 263) := "ustar" & Character'Val (0);
+         Header (264 .. 265) := "00";
+         for C of Header loop
+            Sum := Sum + Character'Pos (C);
+         end loop;
+         Header (149 .. 155) := Octal (Sum, 7);
+         Append (Result, Header & Text & [1 .. (512 - Text'Length mod 512) mod 512 => Character'Val (0)]);
+      end Add;
+   begin
+      Add ("pages/", "", '5');
+      for Item of Items loop
+         Add (To_String (Item.Name), To_String (Item.Data), '0');
+      end loop;
+      return To_String (Result) & [1 .. 1024 => Character'Val (0)];
+   end Ustar;
+
    function Renditions (Selection : String := "rendition:media=""(min-width: 1000px)""";
                         Mapping : Boolean := True) return String is
       function Word (I : Positive; German : Boolean) return String is

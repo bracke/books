@@ -64,6 +64,9 @@ package Books.Containers is
    --  Whether a name's extension is a picture's Books shows as a page:
    --  JPEG, PNG, GIF, WebP, BMP, TIFF, AVIF or JPEG XL.
    function Is_Picture_Name (Name : String) return Boolean;
+   --  Whether a file's name says it is a book Books opens: .epub, or a
+   --  comic's .cbz, .cbr, .cb7 or .cbt; case ignored.
+   function Is_Book_Name (Path : String) return Boolean;
    --  Whether an entry is a comic's page: a picture, not in a __MACOSX
    --  folder nor hidden (its name starting with a dot).
    function Is_Page (Name : String) return Boolean;

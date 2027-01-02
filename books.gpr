@@ -22,6 +22,7 @@ with "i18n";
 with "httpclient";
 with "audiolib";
 with "videolib";
+with "tarlib";
 project Books is
    package Documentation is
       for Excluded_Project_Files use
@@ -37,6 +38,7 @@ project Books is
          httpclient'Project_Dir & "httpclient.gpr",
          messages'Project_Dir & "messages.gpr",
          zlib'Project_Dir & "zlib.gpr",
+         tarlib'Project_Dir & "tarlib.gpr",
          humanize'Project_Dir & "humanize.gpr",
          jsonlib'Project_Dir & "jsonlib.gpr",
          tomllib'Project_Dir & "tomllib.gpr",

@@ -9,6 +9,8 @@ with Jsonlib.Errors;
 with Jsonlib.Parsers;
 with Jsonlib.Serializers;
 
+with Books.Containers;
+
 package body Books.Vocabulary is
    --  The file's most bytes: 2 000 words of their most, and room.
    Maximum : constant := 4 * 1_048_576;
@@ -504,7 +506,7 @@ package body Books.Vocabulary is
 
    function Export (L : Log; Path : String; Replace : Boolean := False) return Boolean is
    begin
-      if Path = "" or else Lower (Ada.Directories.Extension (Path)) in "epub" | "cbz" | "json" then
+      if Path = "" or else Containers.Is_Book_Name (Path) or else Lower (Ada.Directories.Extension (Path)) = "json" then
          return False;
       end if;
       return Files.Write (Path, Export_Text (L, Format_Of (Path)), Replace);

@@ -1,8 +1,9 @@
-with Ada.Characters.Handling;
 with Ada.Directories;
 with Guikit.Utf8;
 with Hostkit.Fs;
 with Hostkit.Path_Text;
+
+with Books.Containers;
 
 package body Books.Chooser is
    use Ada.Strings.Unbounded;
@@ -55,7 +56,7 @@ package body Books.Chooser is
             then
                if D.Kind (Item) = D.Directory then
                   Folders.Append (Name & "/");
-               elsif Ada.Characters.Handling.To_Lower (D.Extension (Name)) in "epub" | "cbz" then
+               elsif Books.Containers.Is_Book_Name (Name) then
                   Files.Append (Name);
                end if;
             end if;

@@ -61,6 +61,10 @@ package Fixtures is
    end record;
    type Members is array (Positive range <>) of Member;
    function Plain_Zip (Items : Members) return String;
+   --  A RAR 4 archive of Items, each stored.
+   function Stored_Rar (Items : Members) return String;
+   --  A ustar archive of Items, with a folder entry first.
+   function Ustar (Items : Members) return String;
 
    --  A book of two renditions: book.opf ("Fixture", one.xhtml, paragraphs
    --  p1 .. p6 beginning "First" .. "Sixth") and two.opf ("Zweite",

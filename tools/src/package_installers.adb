@@ -274,7 +274,16 @@ begin
                                 MIME_Type => +"application/epub+zip"),
                           2 => (Name => +"Comic book", Content_Type => +"dk.bracke.books.cbz",
                                 Conforms_To => +"public.zip-archive", Extension => +"cbz",
-                                MIME_Type => +"application/vnd.comicbook+zip")]);
+                                MIME_Type => +"application/vnd.comicbook+zip"),
+                          3 => (Name => +"Comic book (RAR)", Content_Type => +"dk.bracke.books.cbr",
+                                Conforms_To => +"public.data", Extension => +"cbr",
+                                MIME_Type => +"application/vnd.comicbook-rar"),
+                          4 => (Name => +"Comic book (7z)", Content_Type => +"dk.bracke.books.cb7",
+                                Conforms_To => +"public.data", Extension => +"cb7",
+                                MIME_Type => +"application/x-cb7"),
+                          5 => (Name => +"Comic book (tar)", Content_Type => +"dk.bracke.books.cbt",
+                                Conforms_To => +"public.tar-archive", Extension => +"cbt",
+                                MIME_Type => +"application/x-cbt")]);
       end if;
    end;
 exception

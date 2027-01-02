@@ -10,7 +10,7 @@
 ; themselves alone; the setup asks. books.ico beside this script is drawn
 ; from share\icons\hicolor\scalable\apps\books.svg by package_installers.
 ;
-; The setup offers Books for .epub and .cbz files: double-clicking one passes its
+; The setup offers Books for .epub, .cbz, .cbr, .cb7 and .cbt files: double-clicking one passes its
 ; path to books.exe, which opens it. Books is added to "Open with" and
 ; does not take the default from another reader already chosen.
 ;
@@ -75,6 +75,21 @@ Root: HKA; Subkey: "Software\Classes\Books.cbz"; ValueType: string; ValueName: "
 Root: HKA; Subkey: "Software\Classes\Books.cbz\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
 Root: HKA; Subkey: "Software\Classes\Books.cbz\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cbz"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cbr\OpenWithProgids"; ValueType: string; ValueName: "Books.cbr"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Books.cbr"; ValueType: string; ValueName: ""; ValueData: "Comic book"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Books.cbr\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
+Root: HKA; Subkey: "Software\Classes\Books.cbr\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cbr"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cb7\OpenWithProgids"; ValueType: string; ValueName: "Books.cb7"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Books.cb7"; ValueType: string; ValueName: ""; ValueData: "Comic book"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Books.cb7\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
+Root: HKA; Subkey: "Software\Classes\Books.cb7\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cb7"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\.cbt\OpenWithProgids"; ValueType: string; ValueName: "Books.cbt"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\Books.cbt"; ValueType: string; ValueName: ""; ValueData: "Comic book"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\Books.cbt\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
+Root: HKA; Subkey: "Software\Classes\Books.cbt\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cbt"; ValueData: ""; Flags: uninsdeletevalue
 
 [Icons]
 Name: "{autoprograms}\Books"; Filename: "{app}\bin\books.exe"; WorkingDir: "{userdocs}"; IconFilename: "{app}\share\icons\books.ico"
