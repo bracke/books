@@ -590,7 +590,78 @@ begin
       Assert (not Read_Authentication ("{""title"": ""x""}", Form) and then not Read_Authentication ("[", Form)
               and then not Read_Authentication ("", Form)
               and then not Read_Authentication ("{""authentication"": 3}", Form), "no authentication document");
+      --  The first way Books has, in the catalogue's order.
+      Assert (Read_Authentication
+                ("{""id"": ""urn:x"", ""authentication"": [{""type"": ""http://opds-spec.org/auth/oauth/password"","
+                 & " ""links"": [{""rel"": ""authenticate"", ""href"": ""token""}, {""rel"": ""refresh"", ""href"": "
+                 & """https://x.example/refresh""}], ""labels"": {""login"": ""Card""}},"
+                 & " {""type"": ""http://opds-spec.org/auth/basic""}]}", Form, "https://x.example/opds/auth.json")
+              and then Form.Way = Token_Way and then Form.Basic, "a token way first");
+      Same (To_String (Form.Id), "urn:x", "its identifier");
+      Same (To_String (Form.Sign_In_Address), "https://x.example/opds/token", "its authenticate link, resolved");
+      Same (To_String (Form.Refresh_Address), "https://x.example/refresh", "its refresh link");
+      Same (To_String (Form.User_Label), "Card", "its labels");
+      Assert (Read_Authentication
+                ("{""authentication"": [{""type"": ""http://opds-spec.org/auth/oauth/implicit""},"
+                 & " {""type"": ""http://opds-spec.org/auth/oauth/implicit"", ""links"": [{""rel"": ""authenticate"","
+                 & " ""href"": ""https://x.example/in""}]}, {""type"": ""http://opds-spec.org/auth/basic""}]}", Form)
+              and then Form.Way = Browser_Way and then To_String (Form.Sign_In_Address) = "https://x.example/in",
+              "one with no authenticate link passed over");
+      Assert (Read_Authentication ("{""authentication"": [{""type"": ""http://opds-spec.org/auth/basic""},"
+              & " {""type"": ""http://opds-spec.org/auth/oauth/implicit"", ""links"": [{""rel"": ""authenticate"","
+              & " ""href"": ""https://x.example/in""}]}]}", Form) and then Form.Way = Basic_Way
+              and then Length (Form.Sign_In_Address) = 0, "Basic first");
+      Assert (Read_Authentication ("{""authentication"": []}", Form) and then Form.Way = No_Way, "no way");
    end;
+   Same (Document_Link ("<a.json>; rel=""http://opds-spec.org/auth/document""", "https://x.example/opds/feed"),
+         "https://x.example/opds/a.json", "a document's link, resolved");
+   Same (Document_Link ("<https://x.example/p>; rel=""next"", <https://x.example/d>; REL=""http://opds-spec.org/"
+         & "auth/document""" & ASCII.LF, "https://x.example/"), "https://x.example/d", "among others");
+   Same (Document_Link ("<https://x.example/p>; rel=""next""", "https://x.example/"), "", "none");
+   Same (Document_Link ("", "https://x.example/"), "", "no links");
+   declare
+      Access_Token, Refresh_Token : Unbounded_String;
+   begin
+      Assert (Read_Token ("{""access_token"": ""a1"", ""token_type"": ""BEARER"", ""expires_in"": 3600,"
+              & " ""refresh_token"": ""r1""}", Access_Token, Refresh_Token), "a token response");
+      Same (To_String (Access_Token), "a1", "its token");
+      Same (To_String (Refresh_Token), "r1", "its refresh token");
+      Assert (Read_Token ("{""access_token"": ""a2"", ""token_type"": ""bearer""}", Access_Token, Refresh_Token)
+              and then Length (Refresh_Token) = 0, "one with no refresh token");
+      Assert (not Read_Token ("{""access_token"": ""a1"", ""token_type"": ""mac""}", Access_Token, Refresh_Token)
+              and then not Read_Token ("{""access_token"": ""a b"", ""token_type"": ""bearer""}", Access_Token,
+                                       Refresh_Token)
+              and then not Read_Token ("{""token_type"": ""bearer""}", Access_Token, Refresh_Token)
+              and then not Read_Token ("{""error"": ""invalid_grant""}", Access_Token, Refresh_Token)
+              and then not Read_Token ("[", Access_Token, Refresh_Token)
+              and then not Read_Token ("", Access_Token, Refresh_Token)
+              and then Length (Access_Token) = 0, "no token");
+   end;
+   declare
+      Id, Access_Token : Unbounded_String;
+   begin
+      Assert (Read_Sign_In ("opds://authorize/?id=http%3A%2F%2Fexample.org%2Fauth.json&access_token=9b3dc428-df5f"
+              & "&token_type=bearer", Id, Access_Token), "the browser's answer, as the spec shows it");
+      Same (To_String (Id), "http://example.org/auth.json", "its identifier, decoded");
+      Same (To_String (Access_Token), "9b3dc428-df5f", "its token");
+      Assert (Read_Sign_In ("OPDS://authorize#id=urn:x&token_type=Bearer&access_token=t%2Bz&state=s", Id,
+              Access_Token) and then To_String (Access_Token) = "t+z", "in the fragment, as RFC 6749 puts it");
+      Assert (Read_Sign_In ("opds://authorize/#id=f&access_token=t&token_type=bearer&next=?x", Id, Access_Token)
+              and then To_String (Id) = "f", "the fragment first, a question mark in it");
+      Assert (Read_Sign_In ("opds://authorize/?id=a+b&access_token=t&token_type=bearer", Id, Access_Token)
+              and then To_String (Id) = "a b", "a plus a space");
+      Assert (not Read_Sign_In ("opds://authorize/?id=x&access_token=t", Id, Access_Token)
+              and then not Read_Sign_In ("opds://authorize/?access_token=t&token_type=bearer", Id, Access_Token)
+              and then not Read_Sign_In ("opds://authorize/?id=x&token_type=bearer", Id, Access_Token)
+              and then not Read_Sign_In ("opds://authorize/?id=x&access_token=a%20b&token_type=bearer", Id,
+                                         Access_Token)
+              and then not Read_Sign_In ("opds://authorize/", Id, Access_Token)
+              and then not Read_Sign_In ("opds:", Id, Access_Token)
+              and then not Read_Sign_In ("https://authorize/?id=x&access_token=t&token_type=bearer", Id,
+                                         Access_Token)
+              and then Length (Id) = 0 and then Length (Access_Token) = 0, "no answer");
+   end;
+   Same (Form_Field ("user name", "a&b=c"), "user%20name=a%26b%3Dc", "a form's field");
 
    --  Logins, through a network and a keyring that are only data.
    declare
@@ -598,7 +669,11 @@ begin
       Feed_Text : constant String := "<feed xmlns=""http://www.w3.org/2005/Atom""><title>Shelf</title></feed>";
       Last_Authorization : Unbounded_String;
       Kept_Origin, Kept_Secret : Unbounded_String;
-      Kept_Count, Dropped_Count, Stale_Count : Natural := 0;
+      Kept_Count, Dropped_Count, Stale_Count, Documents_Fetched, Posts : Natural := 0;
+      Good_Token : Unbounded_String := To_Unbounded_String ("tok1");
+      Last_Form, Last_Post, Browsed : Unbounded_String;
+      Token_Reply : Unbounded_String :=
+        To_Unbounded_String ("{""access_token"": ""tok1"", ""token_type"": ""Bearer"", ""refresh_token"": ""ref1""}");
       Keyring_Works : Boolean := True;
       procedure Fetch (Address, Authorization : String; Reply : out Books.Catalogs.Exchange) is
       begin
@@ -645,6 +720,52 @@ begin
             Reply.Challenges := To_Unbounded_String
               ("Digest realm=""stale"", nonce=""n" & Stale_Count'Image (2 .. Stale_Count'Image'Last)
                & """, qop=""auth"", stale=true" & ASCII.LF);
+         elsif Origin (Address) = "https://token.example" then
+            if Authorization = "Bearer " & To_String (Good_Token) then
+               Reply.Status := 200;
+               Reply.Result := Books.Catalogs.Done;
+               Reply.Text := To_Unbounded_String (Feed_Text);
+            else
+               Reply.Status := 401;
+               Reply.Result := Books.Catalogs.Refused;
+               Reply.Media := To_Unbounded_String (Authentication_Media & "; charset=utf-8");
+               Reply.Text := To_Unbounded_String
+                 ("{""id"": ""urn:token"", ""title"": ""Token Shelf"", ""authentication"": [{""type"": "
+                  & """http://opds-spec.org/auth/oauth/password"", ""links"": [{""rel"": ""authenticate"", "
+                  & """href"": ""/oauth/token""}, {""rel"": ""refresh"", ""href"": ""/oauth/refresh""}]}]}");
+            end if;
+         elsif Origin (Address) = "https://browser.example" and then Address /= "https://browser.example/auth.json"
+         then
+            if Authorization = "Bearer signed-in" then
+               Reply.Status := 200;
+               Reply.Result := Books.Catalogs.Done;
+               Reply.Text := To_Unbounded_String (Feed_Text);
+            else
+               --  The document only linked to.
+               Reply.Status := 401;
+               Reply.Result := Books.Catalogs.Refused;
+               Reply.Links := To_Unbounded_String
+                 ("<https://docs.example/logo.png>; rel=""logo"", </auth.json>; rel=""http://opds-spec.org/auth/"
+                  & "document""; type=""application/opds-authentication+json""" & ASCII.LF);
+            end if;
+         elsif Address = "https://docs.example/auth.json" or else Address = "https://browser.example/auth.json" then
+            Documents_Fetched := Documents_Fetched + 1;
+            Assert (Authorization = "", "a document fetched with no login");
+            Reply.Status := 200;
+            Reply.Result := Books.Catalogs.Done;
+            Reply.Media := To_Unbounded_String (Authentication_Media);
+            Reply.Text := To_Unbounded_String
+              ("{""id"": ""urn:browser"", ""title"": ""Browser Shelf"", ""authentication"": [{""type"": "
+               & """http://opds-spec.org/auth/oauth/implicit"", ""links"": [{""rel"": ""authenticate"", "
+               & """href"": ""https://browser.example/sign-in""}]}, {""type"": ""http://opds-spec.org/auth/basic""}]}");
+         elsif Origin (Address) = "http://plain-token.example" then
+            Reply.Status := 401;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Media := To_Unbounded_String (Authentication_Media);
+            Reply.Text := To_Unbounded_String
+              ("{""id"": ""urn:plain"", ""title"": ""Plain"", ""authentication"": [{""type"": "
+               & """http://opds-spec.org/auth/oauth/password"", ""links"": [{""rel"": ""authenticate"", "
+               & """href"": ""http://plain-token.example/token""}]}]}");
          elsif Origin (Address) = "https://library.example" then
             Reply.Status := 401;
             Reply.Result := Books.Catalogs.Refused;
@@ -670,6 +791,30 @@ begin
             Reply.Challenges := To_Unbounded_String ("Basic realm=""Shelf""" & ASCII.LF);
          end if;
       end Save;
+      procedure Post (Address, Form : String; Reply : out Books.Catalogs.Exchange) is
+      begin
+         Posts := Posts + 1;
+         Last_Post := To_Unbounded_String (Address);
+         Last_Form := To_Unbounded_String (Form);
+         Reply := (Final => To_Unbounded_String (Address), others => <>);
+         if Form = "grant_type=password&username=reader&password=se%20cret"
+           or else (Form = "grant_type=refresh_token&refresh_token=ref1" and then Length (Token_Reply) > 0)
+         then
+            Reply.Status := 200;
+            Reply.Result := Books.Catalogs.Done;
+            Reply.Text := Token_Reply;
+         else
+            Reply.Status := 400;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Text := To_Unbounded_String ("{""error"": ""invalid_grant""}");
+         end if;
+      end Post;
+      Browser_Works : Boolean := True;
+      function Browse (Address : String) return Boolean is
+      begin
+         Browsed := To_Unbounded_String (Address);
+         return Browser_Works;
+      end Browse;
       function Keep (Server, Secret : String) return Hostkit.Secrets.Outcome is
       begin
          Kept_Count := Kept_Count + 1;
@@ -684,6 +829,9 @@ begin
       begin
          if Server = "https://kept.example" then
             Secret := To_Unbounded_String ("reader" & ASCII.LF & "secret");
+            Result := Hostkit.Secrets.Done;
+         elsif Server in "https://kept-token.example" | "http://kept-plain.example" then
+            Secret := To_Unbounded_String (Character'Val (1) & "bearer" & ASCII.LF & "tok1" & ASCII.LF & "ref1");
             Result := Hostkit.Secrets.Done;
          else
             Secret := Null_Unbounded_String;
@@ -709,6 +857,8 @@ begin
    begin
       Books.Catalogs.Use_Network (Fetch'Unrestricted_Access, Save'Unrestricted_Access);
       Books.Catalogs.Use_Keyring (Keep'Unrestricted_Access, Find'Unrestricted_Access, Drop'Unrestricted_Access);
+      Books.Catalogs.Use_Poster (Post'Unrestricted_Access);
+      Books.Catalogs.Use_Browser (Browse'Unrestricted_Access);
       --  Basic over https: asked for, refused, then logged in and kept.
       Books.Catalogs.Open (1, "https://locked.example/opds");
       Wait (1, "a locked catalogue");
@@ -802,6 +952,130 @@ begin
       Wait (1, "a stale nonce, with a login");
       Assert (A.Result = Books.Catalogs.Needs_Login, "asked for again:" & A.Result'Image);
       Assert (Stale_Count = 4, "three requests with the login, not more:" & Stale_Count'Image);
+      --  OAuth, a token for a user name and password: asked for at the
+      --  document's authenticate link, sent as Bearer, refreshed, kept.
+      Keyring_Works := True;
+      Books.Catalogs.Open (1, "https://token.example/opds");
+      Wait (1, "a token catalogue");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Way = Books.OPDS.Token_Way
+              and then not A.Login.Insecure and then not A.Login.Tried, "a user name and password asked for");
+      Same (To_String (A.Login.Realm), "Token Shelf", "its title");
+      Books.Catalogs.Log_In (1, "https://token.example", "reader", "wrong");
+      Wait (1, "a refused password");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Tried and then A.Login.Way = Books.OPDS.Token_Way,
+              "refused, and said so:" & A.Result'Image);
+      Same (To_String (A.Login.Realm), "Token Shelf", "by its title still");
+      Same (To_String (Last_Post), "https://token.example/oauth/token", "asked at its authenticate link");
+      Same (To_String (Last_Form), "grant_type=password&username=reader&password=wrong", "as a password grant");
+      Kept_Count := 0;
+      Books.Catalogs.Log_In (1, "https://token.example", "reader", "se cret");
+      Wait (1, "a token");
+      Assert (A.Result = Books.Catalogs.Done and then To_String (A.Feed.Title) = "Shelf", "the page, with the token:"
+              & A.Result'Image);
+      Same (To_String (Last_Authorization), "Bearer tok1", "sent as a bearer token");
+      Assert (A.Remembered = Books.Catalogs.Remembered and then Kept_Count = 1, "the token kept");
+      Same (To_String (Kept_Secret), Character'Val (1) & "bearer" & ASCII.LF & "tok1" & ASCII.LF & "ref1",
+            "the token and its refresh token, not the password");
+      Assert (not Books.Catalogs.Holds_Password ("https://token.example")
+              and then Books.Catalogs.Holds_Password ("https://kept.example")
+              and then Books.Catalogs.Known_User ("https://token.example") = "reader",
+              "the password not held once exchanged, the user name is");
+      --  The token expires: refreshed once, at the refresh link.
+      Good_Token := To_Unbounded_String ("tok2");
+      Token_Reply := To_Unbounded_String ("{""access_token"": ""tok2"", ""token_type"": ""bearer""}");
+      Posts := 0;
+      Books.Catalogs.Open (1, "https://token.example/opds/next");
+      Wait (1, "an expired token");
+      Assert (A.Result = Books.Catalogs.Done and then Posts = 1, "refreshed and sent again:" & A.Result'Image);
+      Same (To_String (Last_Post), "https://token.example/oauth/refresh", "at the refresh link");
+      Same (To_String (Last_Authorization), "Bearer tok2", "the new token");
+      --  Again: its refresh token kept though the last answer had none.
+      Good_Token := To_Unbounded_String ("tok3");
+      Token_Reply := To_Unbounded_String ("{""access_token"": ""tok3"", ""token_type"": ""bearer""}");
+      Books.Catalogs.Open (1, "https://token.example/opds");
+      Wait (1, "expired again");
+      Assert (A.Result = Books.Catalogs.Done, "refreshed with the first refresh token:" & A.Result'Image);
+      Same (To_String (Last_Form), "grant_type=refresh_token&refresh_token=ref1", "the refresh token kept");
+      --  Expired with no refresh that works: asked for again.
+      Good_Token := To_Unbounded_String ("tok4");
+      Token_Reply := Null_Unbounded_String;
+      Books.Catalogs.Open (1, "https://token.example/opds");
+      Wait (1, "a token refused for good");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Tried, "asked for again:" & A.Result'Image);
+      --  One an earlier Books kept.
+      Good_Token := To_Unbounded_String ("tok1");
+      Books.Catalogs.Open (1, "https://kept-token.example/opds");
+      Wait (1, "a kept token");
+      Same (To_String (Last_Authorization), "Bearer tok1", "the kept token sent");
+      --  Over plain http: not asked for.
+      Books.Catalogs.Open (1, "http://plain-token.example/opds");
+      Wait (1, "a token over http");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Insecure, "unsafe over http");
+      Posts := 0;
+      Books.Catalogs.Log_In (1, "http://plain-token.example", "reader", "se cret");
+      Wait (1, "a login for a token over http");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then Posts = 0, "the password not posted over http");
+      Assert (not Books.Catalogs.Holds_Password ("http://plain-token.example"), "nor held");
+      --  A token kept for a server over http is not sent there.
+      Books.Catalogs.Open (1, "http://kept-plain.example/opds");
+      Wait (1, "a kept token over http");
+      Same (To_String (Last_Authorization), "", "no token over http");
+
+      --  OAuth in the web browser: the document found through a Link header;
+      --  the browser's answer handed over by another Books.
+      Books.Catalogs.Open (1, "https://browser.example/opds");
+      Wait (1, "a browser catalogue");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Way = Books.OPDS.Browser_Way
+              and then not A.Login.Insecure, "a sign-in asked for:" & A.Result'Image & A.Login.Way'Image);
+      Assert (Documents_Fetched = 1, "its document fetched where the Link header said");
+      Same (To_String (A.Login.Realm), "Browser Shelf", "its title");
+      Assert (not Books.Catalogs.Signing_In, "nothing opened before asked");
+      Browser_Works := False;
+      Assert (not Books.Catalogs.Sign_In (1, "https://browser.example") and then not Books.Catalogs.Signing_In,
+              "a browser that does not open");
+      Browser_Works := True;
+      Assert (not Books.Catalogs.Sign_In (1, "https://token.example"), "no sign-in page where none is offered");
+      Assert (Books.Catalogs.Sign_In (1, "https://browser.example") and then Books.Catalogs.Signing_In,
+              "the sign-in page opened");
+      Same (To_String (Browsed), "https://browser.example/sign-in", "at its authenticate link");
+      Assert (not Books.Catalogs.Signed_In ("opds://authorize/?id=urn%3Aother&access_token=x&token_type=bearer")
+              and then not Books.Catalogs.Signed_In ("opds://authorize/?id=urn%3Abrowser&access_token=x")
+              and then not Books.Catalogs.Signed_In ("https://authorize/?id=urn%3Abrowser&access_token=x&token_type=bearer")
+              and then Books.Catalogs.Signing_In, "answers for no sign-in waited for are not taken");
+      declare
+         --  As Books' own, in a folder that may not be there yet.
+         Folder : constant String := "obj/opds-handover/sign-in";
+      begin
+         if Ada.Directories.Exists ("obj/opds-handover") then
+            Ada.Directories.Delete_Tree ("obj/opds-handover");
+         end if;
+         Books.Catalogs.Use_Handover_Folder (Folder);
+         Same (Books.Catalogs.Handover_Folder, Folder, "the folder links are handed over in");
+         Assert (Books.Catalogs.Hand_Over ("opds://authorize/?id=urn%3Aother&access_token=x&token_type=bearer")
+                 and then Books.Catalogs.Hand_Over
+                   ("opds://authorize/?id=urn%3Abrowser&access_token=signed-in&token_type=bearer")
+                 and then not Books.Catalogs.Hand_Over (""), "links handed over");
+         Books.Catalogs.Take_Handed_Over;
+         Wait (1, "signed in");
+         Assert (A.Result = Books.Catalogs.Done and then To_String (A.Feed.Title) = "Shelf",
+                 "the page, with the browser's token:" & A.Result'Image);
+         Same (To_String (Last_Authorization), "Bearer signed-in", "sent as a bearer token");
+         Assert (not Books.Catalogs.Signing_In, "no sign-in waited for");
+         declare
+            Left : Natural := 0;
+            Search : Ada.Directories.Search_Type;
+            Each : Ada.Directories.Directory_Entry_Type;
+         begin
+            Ada.Directories.Start_Search (Search, Folder, "*.link");
+            while Ada.Directories.More_Entries (Search) loop
+               Ada.Directories.Get_Next_Entry (Search, Each);
+               Left := Left + 1;
+            end loop;
+            Ada.Directories.End_Search (Search);
+            Assert (Left = 1, "the one taken removed, the other kept for the Books it is for:" & Left'Image);
+         end;
+         Books.Catalogs.Use_Handover_Folder ("");
+      end;
       --  An OPDS authentication document: what the catalogue calls itself.
       Books.Catalogs.Open (1, "https://library.example/opds");
       Wait (1, "an authentication document");
@@ -810,6 +1084,8 @@ begin
       Same (To_String (A.Login.User_Label), "Card", "its name for the user name");
       Books.Catalogs.Use_Network (Books.Catalogs.Fetch'Access, Books.Catalogs.Save'Access);
       Books.Catalogs.Use_Keyring (Books.Catalogs.Keep'Access, Books.Catalogs.Find'Access, Books.Catalogs.Drop'Access);
+      Books.Catalogs.Use_Poster (Books.Catalogs.Post'Access);
+      Books.Catalogs.Use_Browser (Books.Catalogs.Browse'Access);
    end;
    Assert (Books.Catalogs.Valid_Login ("reader", "pass word") and then not Books.Catalogs.Valid_Login ("", "x")
            and then not Books.Catalogs.Valid_Login ("a:b", "x") and then not Books.Catalogs.Valid_Login ("a", "")
@@ -847,6 +1123,13 @@ begin
       R.Catalog_Answer (V, Got, Opened);
       Assert (V.Input = R.Catalog and then V.Catalog_Failed, "an unsafe login not asked for");
       Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.insecure_login"), "and why");
+      Got.Login := (Origin => To_Unbounded_String ("https://browser.example"),
+                    Realm => To_Unbounded_String ("Browser Shelf"), Way => Books.OPDS.Browser_Way, others => <>);
+      V.Input := R.Catalog;
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (V.Input = R.Catalog_Sign_In and then not V.Catalog_Failed, "asked before the browser is opened");
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.login", "realm", "Browser Shelf"),
+            "for what");
       Got := (Result => Books.Catalogs.Done, Remembered => Books.Catalogs.Remembered, others => <>);
       R.Catalog_Answer (V, Got, Opened);
       Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.remembered"), "a login kept");

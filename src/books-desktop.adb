@@ -444,6 +444,8 @@ package body Books.Desktop is
       Serial, Running : Types.Generation := 1;
       Work : Tab;
       Store : Files.Owner;
+      --  When links handed over by another Books were last looked for.
+      Handover_Checked : Ada.Calendar.Time := Ada.Calendar.Clock;
       Persistent : Boolean := False;
       Scratch : Unbounded_String;
       use type Ada.Calendar.Time, Storage.Outcome, Types.Publication_ID;
@@ -2232,7 +2234,18 @@ package body Books.Desktop is
       procedure Take_Catalog is
          Got : Catalogs.Answer;
          Opened : Unbounded_String;
+         Signed : Boolean := False;
       begin
+         --  A sign-in's answer: on macOS a link to this Books, elsewhere
+         --  handed over by the Books the browser started with it.
+         for Link of Glfw.Open_Requests.Take_Links loop
+            --  One for no sign-in waited for is dropped.
+            Signed := Catalogs.Signed_In (Link) or else Signed;
+         end loop;
+         if Catalogs.Signing_In and then Ada.Calendar.Clock - Handover_Checked >= 0.5 then
+            Handover_Checked := Ada.Calendar.Clock;
+            Catalogs.Take_Handed_Over;
+         end if;
          if V.Catalog_Owner = 0 or else not Catalogs.Take (V.Catalog_Owner, Got) then
             return;
          end if;
@@ -3131,7 +3144,8 @@ package body Books.Desktop is
                if V.Input = Catalog_Password then
                   V.Buffer := Null_Unbounded_String;
                end if;
-               V.Input := (if V.Input in Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then Catalog
+               V.Input := (if V.Input in Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password
+                             | Catalog_Sign_In then Catalog
                            else Reading);
             elsif V.Input = Viewing then
                Viewer_Input (E);
@@ -3612,6 +3626,12 @@ package body Books.Desktop is
                         V.Input := Catalog;
                      end if;
                   end;
+               elsif V.Input = Catalog_Sign_In then
+                  V.Catalog_Failed := not Catalogs.Sign_In (V.Catalog_Owner, To_String (V.Catalog_Login.Origin));
+                  V.Catalog_Status := To_Unbounded_String
+                    (Text (if V.Catalog_Failed then "catalog.sign_in_failed" else "catalog.signing_in"));
+                  V.Announcement := V.Catalog_Status;
+                  V.Input := Catalog;
                elsif V.Input = Catalog_User then
                   if Catalogs.Valid_Login (To_String (V.Buffer), "x") then
                      V.Catalog_User_Name := V.Buffer;

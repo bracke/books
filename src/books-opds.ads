@@ -67,14 +67,38 @@ package Books.OPDS is
    function Target (Address : String) return String;
 
    --  What an OPDS authentication document asks for.
+   --  How a catalogue's authentication document asks to log in: HTTP Basic,
+   --  an OAuth token for a user name and password, or an OAuth token from a
+   --  sign-in page in the web browser (the implicit flow).
+   type Login_Way is (No_Way, Basic_Way, Token_Way, Browser_Way);
    type Login_Form is record
       Title, User_Label, Password_Label : Unbounded_String;
       --  It offers HTTP Basic (http://opds-spec.org/auth/basic).
       Basic : Boolean := False;
+      --  The document's identifier, which the browser's answer repeats.
+      Id : Unbounded_String;
+      --  The first way it offers that Books has, in the catalogue's order.
+      Way : Login_Way := No_Way;
+      --  Its authenticate link: where a token is asked for, or the sign-in
+      --  page; and where one is refreshed.
+      Sign_In_Address, Refresh_Address : Unbounded_String;
    end record;
    Authentication_Media : constant String := "application/opds-authentication+json";
    --  Whether Media (parameters ignored) is an authentication document's.
    function Is_Authentication (Media : String) return Boolean;
    --  Text read as an authentication document; False for anything else.
-   function Read_Authentication (Text : String; Result : out Login_Form) return Boolean;
+   function Read_Authentication (Text : String; Result : out Login_Form; Base : String := "") return Boolean;
+   --  The authentication document a response's Link headers (one a line)
+   --  point to (rel http://opds-spec.org/auth/document), resolved against
+   --  Base; "" for none.
+   function Document_Link (Links, Base : String) return String;
+   --  An OAuth token response (RFC 6749 5.1): the access token, of type
+   --  bearer, and any refresh token; False for anything else.
+   function Read_Token (Text : String; Access_Token, Refresh_Token : out Unbounded_String) return Boolean;
+   --  The browser's answer to a sign-in, opds://authorize/?id=...&access_token=...&token_type=bearer (the
+   --  parameters in the query or the fragment): the document's identifier and
+   --  the token; False for anything else.
+   function Read_Sign_In (Link : String; Id, Access_Token : out Unbounded_String) return Boolean;
+   --  Name=Value, both percent-encoded as a form's fields are.
+   function Form_Field (Name, Value : String) return String;
 end Books.OPDS;

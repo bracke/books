@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Books
+Comment=Catalogue sign-ins for Books
+Exec=books %u
+Icon=books
+Terminal=false
+NoDisplay=true
+MimeType=x-scheme-handler/opds;

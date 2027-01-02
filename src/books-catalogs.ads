@@ -33,8 +33,11 @@ package Books.Catalogs is
       --  A login was sent and refused.
       Tried : Boolean := False;
       --  Only HTTP Basic is offered, over plain http: a password would be
-      --  sent readable, so none is.
+      --  sent readable, so none is. Likewise an OAuth token over http.
       Insecure : Boolean := False;
+      --  How: a user name and password (Basic_Way: HTTP Basic or Digest;
+      --  Token_Way: for an OAuth token), or a sign-in in the web browser.
+      Way : OPDS.Login_Way := OPDS.Basic_Way;
    end record;
 
    --  Whether a login just entered was kept in the system's keyring.
@@ -87,6 +90,29 @@ package Books.Catalogs is
    procedure Log_In (By : Owner; Origin, User, Password : String);
    --  The user name known for Origin, "" for none.
    function Known_User (Origin : String) return String;
+   --  Whether a password is held for Origin: for HTTP Basic or Digest, not
+   --  once it has been exchanged for an OAuth token.
+   function Holds_Password (Origin : String) return Boolean;
+   --  The sign-in page of Origin's catalogue opened in the web browser, for
+   --  the request of By's that needed it; False where there is none or it
+   --  cannot be opened. The browser's answer comes back as a link,
+   --  opds://authorize/?..., to Signed_In.
+   function Sign_In (By : Owner; Origin : String) return Boolean;
+   --  Whether a sign-in in the browser is waited for.
+   function Signing_In return Boolean;
+   --  Link, the browser's answer to the sign-in waited for: its token sent
+   --  from now on, and the request made again. False, with nothing done,
+   --  for a link that answers no sign-in waited for.
+   function Signed_In (Link : String) return Boolean;
+   --  Link given to the Books waiting for it, as another Books started with
+   --  it does: written to Handover_Folder. False where it cannot be.
+   function Hand_Over (Link : String) return Boolean;
+   --  The links handed over since, each given to Signed_In and removed.
+   procedure Take_Handed_Over;
+   --  The private folder links are handed over in: Folder, or Books' own
+   --  (Books.Files.Directory) when Folder is "".
+   procedure Use_Handover_Folder (Folder : String);
+   function Handover_Folder return String;
    --  The login for Origin no longer sent, and removed from the keyring.
    procedure Forget_Login (Origin : String);
    --  Whether User and Password may be sent: not empty, at most 256 bytes,
@@ -125,6 +151,8 @@ package Books.Catalogs is
       Status : Natural := 0;
       Result : Outcome := Network_Failed;
       Text, Final, Media, Challenges : Unbounded_String;
+      --  Its Link headers, one a line.
+      Links : Unbounded_String;
    end record;
 
    --  The network, replaceable for tests: a page fetched, and a file written
@@ -134,6 +162,15 @@ package Books.Catalogs is
    procedure Use_Network (Fetch : Fetch_Access; Save : Save_Access);
    procedure Fetch (Address, Authorization : String; Reply : out Exchange);
    procedure Save (Address, Authorization, Path : String; Reply : out Exchange);
+   --  A form (application/x-www-form-urlencoded) posted to Address, as an
+   --  OAuth token is asked for.
+   type Post_Access is access procedure (Address, Form : String; Reply : out Exchange);
+   procedure Use_Poster (Post : Post_Access);
+   procedure Post (Address, Form : String; Reply : out Exchange);
+   --  The web browser, replaceable for tests: Address opened in it.
+   type Browse_Access is access function (Address : String) return Boolean;
+   procedure Use_Browser (Browse : Browse_Access);
+   function Browse (Address : String) return Boolean;
 
    --  The keyring, replaceable for tests: a login kept, found and removed
    --  under an origin (Hostkit.Secrets under Keyring_Service).

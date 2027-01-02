@@ -235,7 +235,7 @@ package body Books.Rendering is
    end Catalog_Caption;
 
    procedure Catalog_Answer (V : in out View; Got : Catalogs.Answer; Opened : out Unbounded_String) is
-      use type Catalogs.Outcome, Catalogs.Request_Kind, Catalogs.Remembering;
+      use type Catalogs.Outcome, Catalogs.Request_Kind, Catalogs.Remembering, OPDS.Login_Way;
    begin
       Opened := Null_Unbounded_String;
       V.Catalog_Failed := Got.Result not in Catalogs.Done | Catalogs.Cancelled;
@@ -244,7 +244,9 @@ package body Books.Rendering is
          when Catalogs.Done =>
             if Got.Kind = Catalogs.Download then
                V.Catalog_Status := To_Unbounded_String (Text ("catalog.saved", "path", To_String (Got.Path)));
-               if V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then
+               if V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password
+                 | Catalog_Sign_In
+               then
                   V.Input := Reading;
                end if;
                Opened := Got.Path;
@@ -283,6 +285,15 @@ package body Books.Rendering is
             V.Catalog_Login := Got.Login;
             if Got.Login.Insecure then
                V.Catalog_Status := To_Unbounded_String (Text ("catalog.insecure_login"));
+            elsif Got.Login.Way = OPDS.Browser_Way then
+               --  Asked first: the web browser is opened only on Enter.
+               V.Catalog_Failed := Got.Login.Tried;
+               V.Catalog_Status := To_Unbounded_String
+                 (Text ((if Got.Login.Tried then "catalog.login_refused" else "catalog.login"), "realm",
+                        Catalog_Realm (V)));
+               V.Announcement := V.Catalog_Status;
+               V.Input := Catalog_Sign_In;
+               return;
             else
                V.Catalog_Failed := Got.Login.Tried;
                V.Catalog_Status := To_Unbounded_String
@@ -3731,7 +3742,8 @@ package body Books.Rendering is
                          when Confirm_Clear => "reset", when Viewing => "viewer.keys",
                          when Catalog => "catalog.keys", when Catalog_Address => "catalog.add",
                          when Catalog_Search => "catalog.search", when Catalog_User => "catalog.user",
-                         when Catalog_Password => "catalog.password", when others => "recent"),
+                         when Catalog_Password => "catalog.password", when Catalog_Sign_In => "catalog.sign_in",
+                         when others => "recent"),
                          "realm", Catalog_Realm (V))
               & (if V.Input = Page_Number and then S /= null and then not S.Page_Totals.Is_Empty then
                    " (1 -" & S.Page_Totals.Last_Element'Image & ")"
@@ -3744,10 +3756,10 @@ package body Books.Rendering is
                  else "")
               & "  " & (if V.Input = Catalog_Password then [1 .. Length (V.Buffer) => '*'] else To_String (V.Buffer));
          begin
-            Describe ((if V.Input in Viewing | Settings_Form | Print_Setup | Regexp_Helper then Role_Static_Text
-                       else Role_Text_Input),
+            Describe ((if V.Input in Viewing | Settings_Form | Print_Setup | Regexp_Helper | Catalog_Sign_In
+                       then Role_Static_Text else Role_Text_Input),
                       Prompt, P (12), Toolbar_Top (V), V.Width, P (58),
-                      V.Input not in Viewing | Settings_Form | Print_Setup | Regexp_Helper);
+                      V.Input not in Viewing | Settings_Form | Print_Setup | Regexp_Helper | Catalog_Sign_In);
             if V.Input = Confirm_Web then
                Label (Text ("web"), P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input = Viewing then
@@ -3755,7 +3767,7 @@ package body Books.Rendering is
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
                       P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
-              | Commands | Settings_Form | Print_Setup | Regexp_Helper | Catalog
+              | Commands | Settings_Form | Print_Setup | Regexp_Helper | Catalog | Catalog_Sign_In
             then
                Label (Prompt, P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             else
@@ -3897,7 +3909,8 @@ package body Books.Rendering is
                end;
             end loop;
          end;
-      elsif V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then
+      elsif V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password | Catalog_Sign_In
+      then
          --  The catalogue browser: the page's title, what the last request
          --  came to or how far it has got, the rows, and the selected
          --  entry's description at the foot.

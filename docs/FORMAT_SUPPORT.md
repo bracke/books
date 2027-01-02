@@ -32,7 +32,12 @@ OpenSearch descriptions and search templates ({searchTerms}, {?query}). Relative
 says, against the address the page was served from after redirects. Acquisition links other than buy, borrow and
 subscribe are taken, in EPUB, then CBZ, then CBR/CB7/CBT. Logins: HTTP Basic over https only, HTTP Digest (MD5
 and SHA-256, qop=auth) over http or https, and OPDS 1 authentication documents offering Basic (their title and field
-names shown). Not supported: OAuth and SAML logins, facets, indirect acquisition, prices, and feeds larger than 512 KiB.
+names shown), found in a 401's body or through its Link header (rel http://opds-spec.org/auth/document). OPDS
+OAuth: the password flow (grant_type=password at the authenticate link, RFC 6749 4.3; the token refreshed once at the
+refresh link, 6) and the implicit flow (the authenticate link opened in the web browser; the answer
+opds://authorize/?id=...&access_token=...&token_type=bearer, in the query or the fragment), the token sent as
+Bearer, over https only. The first way the document lists that Books has is used. Not supported: SAML logins, facets,
+indirect acquisition, prices, and feeds larger than 512 KiB.
 
 ## Reading support
 

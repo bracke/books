@@ -4,7 +4,9 @@ pragma Unreferenced (Books.Heap);
 with Books.Memory;
 with Books_Config;
 with Hostkit.Host;
+with Ada.Characters.Handling;
 with Ada.Command_Line; use Ada.Command_Line;
+with Books.Catalogs;
 with Ada.Text_IO;
 with Books.Containers;
 with Books.Errors; use Books.Errors;
@@ -54,6 +56,14 @@ begin
       for I in 2 .. Argument_Count loop
          Inspect (Argument (I));
       end loop;
+   elsif Argument_Count = 1 and then Argument (1)'Length > 5
+     and then Ada.Characters.Handling.To_Lower (Argument (1) (Argument (1)'First .. Argument (1)'First + 4)) = "opds:"
+   then
+      --  A catalogue's answer to a sign-in in the web browser, for the Books
+      --  that waits for it.
+      if not Books.Catalogs.Hand_Over (Argument (1)) then
+         Set_Exit_Status (Failure);
+      end if;
    elsif Argument_Count = 1 and then Argument (1) = "--help" then
       Ada.Text_IO.Put_Line (Text ("help"));
       Ada.Text_IO.Put_Line (Text ("scope"));

@@ -35,7 +35,8 @@ package Books.Rendering is
                  Save_Card, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper,
-                 Catalog, Catalog_Address, Catalog_Search, Catalog_User, Catalog_Password);
+                 Catalog, Catalog_Address, Catalog_Search, Catalog_User, Catalog_Password,
+                 Catalog_Sign_In);
    package Address_Lists is new Ada.Containers.Vectors (Positive, Ada.Strings.Unbounded.Unbounded_String,
                                                         Ada.Strings.Unbounded."=");
    type Display_Mode is (Single, Spread, Continuous);

@@ -90,6 +90,10 @@ Root: HKA; Subkey: "Software\Classes\Books.cbt"; ValueType: string; ValueName: "
 Root: HKA; Subkey: "Software\Classes\Books.cbt\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\share\icons\books.ico"
 Root: HKA; Subkey: "Software\Classes\Books.cbt\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\Applications\books.exe\SupportedTypes"; ValueType: string; ValueName: ".cbt"; ValueData: ""; Flags: uninsdeletevalue
+; A catalogue's sign-in in the web browser answers with an opds: link.
+Root: HKA; Subkey: "Software\Classes\opds"; ValueType: string; ValueName: ""; ValueData: "URL:OPDS catalogue sign-in"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\opds"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKA; Subkey: "Software\Classes\opds\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\bin\books.exe"" ""%1"""
 
 [Icons]
 Name: "{autoprograms}\Books"; Filename: "{app}\bin\books.exe"; WorkingDir: "{userdocs}"; IconFilename: "{app}\share\icons\books.ico"

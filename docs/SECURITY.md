@@ -147,6 +147,17 @@ and, once the server accepts it, in the system's keyring (Hostkit.Secrets), not
 in settings.toml; one refused is dropped, and removing the catalogue removes it
 from the keyring. The password prompt shows asterisks, gives screen readers the
 same, and cannot be copied from.
+
+OPDS OAuth tokens are sent as Bearer over https only, asked for and refreshed
+at https addresses only; for the password flow the user name and password go
+to the token address once and are not kept (the spec says so), the token is.
+The browser sign-in opens the catalogue's page only when Enter is pressed. Its
+answer is an opds: link: on macOS an open-URL event to the running Books,
+elsewhere a new Books started with it, which writes it to a private folder
+(sign-in, mode 0700, each link 0600) and exits. A link is taken only while a
+sign-in waits and only when its id is that catalogue's authentication document
+id; any other is left for another Books or removed after ten minutes. A
+website that opens an opds: link when no sign-in waits changes nothing.
 Feeds are parsed as data by Books.XML (no entities, at most 20,000 nodes) and
 Jsonlib (depth 32). A book downloads into the Downloads folder, under a name cut
 from its title (no path separators, control characters or leading dots, at most

@@ -101,7 +101,7 @@ procedure Package_Installers is
          declare
             Path : constant String := Member.all;
          begin
-            if Path not in "bin/books" | Desktop_Entry | PNG then
+            if Path not in "bin/books" | Desktop_Entry | PNG | "share/applications/books-opds.desktop" then
                Ensure_Parent (Root & "/" & Path);
                Copy_File (Path, Root & "/" & Path);
             end if;
@@ -283,7 +283,9 @@ begin
                                 MIME_Type => +"application/x-cb7"),
                           5 => (Name => +"Comic book (tar)", Content_Type => +"dk.bracke.books.cbt",
                                 Conforms_To => +"public.tar-archive", Extension => +"cbt",
-                                MIME_Type => +"application/x-cbt")]);
+                                MIME_Type => +"application/x-cbt")],
+            --  A catalogue's sign-in in the browser answers with an opds: link.
+            Schemes => [1 => +"opds"]);
       end if;
    end;
 exception

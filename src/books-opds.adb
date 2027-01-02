@@ -720,15 +720,34 @@ package body Books.OPDS is
    function Is_Authentication (Media : String) return Boolean is
      (Bare (Media) in Authentication_Media | "application/vnd.opds.authentication.v1.0+json");
 
-   function Read_Authentication (Text : String; Result : out Login_Form) return Boolean is
+   function Read_Authentication (Text : String; Result : out Login_Form; Base : String := "") return Boolean is
       D : Document;
       Error : Jsonlib.Errors.Error_Info;
       Basic_Type : constant String := "http://opds-spec.org/auth/basic";
+      Password_Type : constant String := "http://opds-spec.org/auth/oauth/password";
+      Implicit_Type : constant String := "http://opds-spec.org/auth/oauth/implicit";
       function Has (Obj : Node; Name : String) return Boolean is
         (Is_Present (Obj) and then D.Kind (Obj) = Object_Value and then D.Has_Member (Obj, Name));
       function Text_Of (Obj : Node; Name : String) return String is
         (if Has (Obj, Name) and then D.Kind (D.Member (Obj, Name)) = String_Value
          then D.As_String (D.Member (Obj, Name)) else "");
+      --  The href of Way's link of relation Rel, resolved; "" for none.
+      function Link_Of (Way : Node; Rel : String) return String is
+      begin
+         if Has (Way, "links") and then D.Kind (D.Member (Way, "links")) = Array_Value then
+            for I in 1 .. D.Length (D.Member (Way, "links")) loop
+               declare
+                  Link : constant Node := D.Element (D.Member (Way, "links"), I);
+                  Href : constant String := Text_Of (Link, "href");
+               begin
+                  if Text_Of (Link, "rel") = Rel and then Href'Length in 1 .. 4_096 then
+                     return (if Base = "" then Href else Resolve (Base, Href));
+                  end if;
+               end;
+            end loop;
+         end if;
+         return "";
+      end Link_Of;
       Root, Ways : Node;
    begin
       Result := (others => <>);
@@ -746,19 +765,31 @@ package body Books.OPDS is
          return False;
       end if;
       Result.Title := To_Unbounded_String (Squeeze (Text_Of (Root, "title")));
+      Result.Id := To_Unbounded_String (Text_Of (Root, "id"));
       Ways := D.Member (Root, "authentication");
       for I in 1 .. D.Length (Ways) loop
          declare
             Way : constant Node := D.Element (Ways, I);
+            Kind : constant String := Text_Of (Way, "type");
+            Sign_In : constant String := Link_Of (Way, "authenticate");
+            Chosen : constant Boolean := Result.Way = No_Way;
          begin
-            if Text_Of (Way, "type") = Basic_Type then
+            if Kind = Basic_Type then
                Result.Basic := True;
-               if Has (Way, "labels") then
-                  Result.User_Label := To_Unbounded_String (Squeeze (Text_Of (D.Member (Way, "labels"), "login")));
-                  Result.Password_Label := To_Unbounded_String
-                    (Squeeze (Text_Of (D.Member (Way, "labels"), "password")));
+               if Chosen then
+                  Result.Way := Basic_Way;
                end if;
-               exit;
+            elsif Kind in Password_Type | Implicit_Type and then Chosen and then Sign_In /= "" then
+               Result.Way := (if Kind = Password_Type then Token_Way else Browser_Way);
+               Result.Sign_In_Address := To_Unbounded_String (Sign_In);
+               Result.Refresh_Address := To_Unbounded_String (Link_Of (Way, "refresh"));
+            end if;
+            if Kind in Basic_Type | Password_Type and then Has (Way, "labels")
+              and then Length (Result.User_Label) = 0
+            then
+               Result.User_Label := To_Unbounded_String (Squeeze (Text_Of (D.Member (Way, "labels"), "login")));
+               Result.Password_Label := To_Unbounded_String
+                 (Squeeze (Text_Of (D.Member (Way, "labels"), "password")));
             end if;
          end;
       end loop;
@@ -768,5 +799,147 @@ package body Books.OPDS is
          Result := (others => <>);
          return False;
    end Read_Authentication;
+
+   function Document_Link (Links, Base : String) return String is
+      Rel : constant String := "rel=""http://opds-spec.org/auth/document""";
+      First : Positive := Links'First;
+   begin
+      --  Each value a line; each link in it <address>; parameters, commas
+      --  apart.
+      for I in Links'First .. Links'Last + 1 loop
+         if I > Links'Last or else Links (I) in ASCII.LF | ',' then
+            declare
+               Part : constant String := Links (First .. I - 1);
+               Open : constant Natural := Ada.Strings.Fixed.Index (Part, "<");
+               Close : constant Natural := Ada.Strings.Fixed.Index (Part, ">");
+            begin
+               if Open > 0 and then Close > Open + 1 and then Close - Open <= 4_096
+                 and then Ada.Strings.Fixed.Index (Lower (Part (Close .. Part'Last)), Rel) > 0
+               then
+                  return Resolve (Base, Part (Open + 1 .. Close - 1));
+               end if;
+            end;
+            First := I + 1;
+         end if;
+      end loop;
+      return "";
+   end Document_Link;
+
+   function Read_Token (Text : String; Access_Token, Refresh_Token : out Unbounded_String) return Boolean is
+      D : Document;
+      Error : Jsonlib.Errors.Error_Info;
+      function Text_Of (Name : String) return String is
+        (if Is_Present (D.Root) and then D.Kind (D.Root) = Object_Value and then D.Has_Member (D.Root, Name)
+           and then D.Kind (D.Member (D.Root, Name)) = String_Value
+         then D.As_String (D.Member (D.Root, Name)) else "");
+      function Fits (Value : String) return Boolean is
+        (Value'Length in 1 .. 4_096 and then (for all C of Value => Character'Pos (C) in 33 .. 126));
+   begin
+      Access_Token := Null_Unbounded_String;
+      Refresh_Token := Null_Unbounded_String;
+      if Text'Length = 0 or else Text'Length > 64 * 1_024 then
+         return False;
+      end if;
+      Jsonlib.Parsers.Parse (Text, D, Error, (Max_Depth => 8, Max_Length => 64 * 1_024, others => <>));
+      if Jsonlib.Errors.Failed (Error) or else not Fits (Text_Of ("access_token"))
+        or else Lower (Text_Of ("token_type")) /= "bearer"
+      then
+         return False;
+      end if;
+      Access_Token := To_Unbounded_String (Text_Of ("access_token"));
+      if Fits (Text_Of ("refresh_token")) then
+         Refresh_Token := To_Unbounded_String (Text_Of ("refresh_token"));
+      end if;
+      return True;
+   exception
+      when Constraint_Error | Kind_Error =>
+         Access_Token := Null_Unbounded_String;
+         Refresh_Token := Null_Unbounded_String;
+         return False;
+   end Read_Token;
+
+   --  Text with its %XX escapes, and + for a space, decoded.
+   function Decoded (Text : String) return String is
+      Result : Unbounded_String;
+      I : Positive := Text'First;
+      function Hex (C : Character) return Natural is
+        (case C is
+            when '0' .. '9' => Character'Pos (C) - Character'Pos ('0'),
+            when 'a' .. 'f' => Character'Pos (C) - Character'Pos ('a') + 10,
+            when 'A' .. 'F' => Character'Pos (C) - Character'Pos ('A') + 10,
+            when others => 16);
+   begin
+      while I <= Text'Last loop
+         if Text (I) = '%' and then I + 2 <= Text'Last and then Hex (Text (I + 1)) < 16 and then Hex (Text (I + 2)) < 16
+         then
+            Append (Result, Character'Val (Hex (Text (I + 1)) * 16 + Hex (Text (I + 2))));
+            I := I + 3;
+         else
+            Append (Result, (if Text (I) = '+' then ' ' else Text (I)));
+            I := I + 1;
+         end if;
+      end loop;
+      return To_String (Result);
+   end Decoded;
+
+   function Read_Sign_In (Link : String; Id, Access_Token : out Unbounded_String) return Boolean is
+      Prefix : constant String := "opds://authorize";
+      Kind : Unbounded_String;
+      First : Natural;
+   begin
+      Id := Null_Unbounded_String;
+      Access_Token := Null_Unbounded_String;
+      if Link'Length <= Prefix'Length or else Link'Length > 8_192
+        or else Lower (Link (Link'First .. Link'First + Prefix'Length - 1)) /= Prefix
+      then
+         return False;
+      end if;
+      First := Ada.Strings.Fixed.Index (Link, "?");
+      if First = 0 or else Ada.Strings.Fixed.Index (Link, "#") in 1 .. First then
+         First := Ada.Strings.Fixed.Index (Link, "#");
+      end if;
+      if First = 0 then
+         return False;
+      end if;
+      --  Each name=value, & or # or ? apart.
+      declare
+         Start : Positive := First + 1;
+      begin
+         for I in First + 1 .. Link'Last + 1 loop
+            if I > Link'Last or else Link (I) in '&' | '#' | '?' then
+               declare
+                  Field : constant String := Link (Start .. I - 1);
+                  Equal : constant Natural := Ada.Strings.Fixed.Index (Field, "=");
+               begin
+                  if Equal > Field'First then
+                     declare
+                        Name : constant String := Field (Field'First .. Equal - 1);
+                        Value : constant String := Decoded (Field (Equal + 1 .. Field'Last));
+                     begin
+                        if Name = "id" then
+                           Id := To_Unbounded_String (Value);
+                        elsif Name = "access_token" then
+                           Access_Token := To_Unbounded_String (Value);
+                        elsif Name = "token_type" then
+                           Kind := To_Unbounded_String (Lower (Value));
+                        end if;
+                     end;
+                  end if;
+               end;
+               Start := I + 1;
+            end if;
+         end loop;
+      end;
+      if Length (Id) = 0 or else Length (Access_Token) not in 1 .. 4_096 or else To_String (Kind) /= "bearer"
+        or else (for some C of To_String (Access_Token) => Character'Pos (C) not in 33 .. 126)
+      then
+         Id := Null_Unbounded_String;
+         Access_Token := Null_Unbounded_String;
+         return False;
+      end if;
+      return True;
+   end Read_Sign_In;
+
+   function Form_Field (Name, Value : String) return String is (Encode (Name) & "=" & Encode (Value));
 
 end Books.OPDS;

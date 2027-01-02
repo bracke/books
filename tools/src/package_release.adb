@@ -13,6 +13,8 @@ procedure Package_Release is
    Base : constant String := "obj/package/books-" & Books_Config.Crate_Version & "-linux/";
    SVG : constant String := "share/icons/hicolor/scalable/apps/books.svg";
    Desktop : constant String := "share/applications/books.desktop";
+   --  Opens the opds: links a catalogue's sign-in in the browser answers with.
+   Sign_In_Entry : constant String := "share/applications/books-opds.desktop";
    Source : constant String := Read_Raw_File (SVG);
    Drawing : constant Imagelib.Byte_Array := [for C of Source => Character'Pos (C)];
    Check : constant Boolean := Has_Argument ("--check");
@@ -60,6 +62,9 @@ begin
      or else not Has_Line (Desktop, "MimeType=application/epub+zip;application/vnd.comicbook+zip;"
                            & "application/vnd.comicbook-rar;application/x-cb7;application/x-cbt;")
      or else not Has_Line (Desktop, "Icon=books")
+     or else not Has_Line (Sign_In_Entry, "Exec=books %u")
+     or else not Has_Line (Sign_In_Entry, "MimeType=x-scheme-handler/opds;")
+     or else not Has_Line (Sign_In_Entry, "NoDisplay=true")
    then
       raise Program_Error with "invalid desktop entry or unsupported platform";
    end if;

@@ -2,7 +2,8 @@ package Payload is
    type Member is access constant String;
    Files : constant array (Positive range <>) of Member :=
      [new String'("bin/books"), new String'("LICENSE"), new String'("README.md"),
-      new String'("share/applications/books.desktop"), new String'("share/icons/hicolor/scalable/apps/books.svg"),
+      new String'("share/applications/books.desktop"), new String'("share/applications/books-opds.desktop"),
+      new String'("share/icons/hicolor/scalable/apps/books.svg"),
       new String'("share/catalogs/books.catalog"), new String'("share/fonts/DejaVuSans.ttf"),
       new String'("share/fonts/DejaVuMathTeXGyre.ttf"), new String'("share/fonts/DejaVu-NOTICE"),
       new String'("share/fonts/NotoSansArabicUI-Regular.ttf"), new String'("share/fonts/Noto-NOTICE"),
