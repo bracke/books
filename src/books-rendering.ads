@@ -18,6 +18,8 @@ with Books.Navigation;
 with Books.Settings;
 with Books.Statistics;
 with Books.Lookups;
+with Books.OPDS;
+with Books.Catalogs;
 with Books.Vocabulary;
 with Guikit.Draw;
 with Guikit.Fonts;
@@ -32,7 +34,10 @@ package Books.Rendering is
    type Mode is (Reading, Opening, Searching, New_Note, Edit_Note, Save_JSON, Save_MD, Load_Marks, Save_Words,
                  Save_Card, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
-                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper);
+                 Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper,
+                 Catalog, Catalog_Address, Catalog_Search);
+   package Address_Lists is new Ada.Containers.Vectors (Positive, Ada.Strings.Unbounded.Unbounded_String,
+                                                        Ada.Strings.Unbounded."=");
    type Display_Mode is (Single, Spread, Continuous);
    type Tool is (Open_File, Table_Of_Contents, Prev, Next, Find_Text, Mark, Notes_List, Page_Mode, Theme,
                  Fullscreen, Menu_Button);
@@ -132,6 +137,19 @@ package Books.Rendering is
       Stats : Statistics.Log;
       --  The words looked up, in every book (Books.Vocabulary).
       Vocab : Vocabulary.Log;
+      --  The OPDS catalogues browsed (Catalog): the page shown, empty for
+      --  the list of catalogues, its address and those before it (for
+      --  Backspace), how it is searched, and what the last request came
+      --  to. Catalog_Owner names this window to Books.Catalogs.
+      Catalog_Page : OPDS.Feed;
+      Catalog_At : Ada.Strings.Unbounded.Unbounded_String;
+      Catalog_Back : Address_Lists.Vector;
+      Catalog_Template, Catalog_Description : Ada.Strings.Unbounded.Unbounded_String;
+      Catalog_Status : Ada.Strings.Unbounded.Unbounded_String;
+      Catalog_Failed : Boolean := False;
+      --  The page asked for is to be pushed onto Catalog_Back when it comes.
+      Catalog_Forward : Boolean := False;
+      Catalog_Owner : Natural := 0;
       --  The prompt a Confirm_Replace answers: Save_JSON or Save_MD (the
       --  marks), Save_Words or Save_Card.
       Replacing : Mode := Save_JSON;
@@ -211,6 +229,20 @@ package Books.Rendering is
       Print_Sent : Boolean := False;
    end record;
    function Left (V : View) return Natural;
+   --  The catalogue browser lists the catalogues (Books' own, then those
+   --  added) until one is opened; then the page's entries.
+   function Catalog_Listing (V : View) return Boolean is (Ada.Strings.Unbounded.Length (V.Catalog_At) = 0);
+   function Catalog_Rows (V : View) return Natural;
+   --  Row I's text, as drawn and as a screen reader is told it.
+   function Catalog_Caption (V : View; I : Positive) return String;
+   --  The first row the browser shows, the selected one in view.
+   function Catalog_First (V : View) return Positive;
+   --  An answer of Books.Catalogs taken in: a page shown (pushing the one
+   --  before when it was asked for going forward), a book downloaded
+   --  given in Opened to be opened in a tab of its own, else what went
+   --  wrong said in Catalog_Status and Announcement.
+   procedure Catalog_Answer
+     (V : in out View; Got : Catalogs.Answer; Opened : out Ada.Strings.Unbounded.Unbounded_String);
    function Sidebar (V : View) return Natural;
    function First_Row (V : View) return Positive;
    function Two (V : View) return Boolean;

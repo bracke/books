@@ -102,7 +102,38 @@ begin
               "a narration skips nothing at first");
       C.Skip_Notes := True;
       C.Skip_Tables := True;
+      Assert (C.Catalogs.Is_Empty and then Ada.Strings.Fixed.Index (Books.Settings.Encode (C), "catalogs") = 0,
+              "no catalogues added, none written");
+      C.Catalogs.Append ("https://cat.example.org/opds/");
+      C.Catalogs.Append ("http://library.example/feed.xml");
       Assert (Books.Settings.Save (Store, C) and then Books.Settings.Load (Store, D), "config round trip");
+      Assert (Books.Settings.Paths."=" (D.Catalogs, C.Catalogs), "the catalogues added are kept, in order");
+      declare
+         Many : Books.Settings.Config := C;
+         E : Books.Settings.Config;
+      begin
+         for I in 1 .. Books.Settings.Max_Catalogs - 2 loop
+            Many.Catalogs.Append ("https://cat" & I'Image (2 .. I'Image'Last) & ".example/");
+         end loop;
+         Assert (Books.Settings.Save (Store, Many) and then Books.Settings.Load (Store, E)
+                 and then Natural (E.Catalogs.Length) = Books.Settings.Max_Catalogs, "as many as may be added");
+         Many.Catalogs.Append ("https://one-too-many.example/");
+         Assert (Books.Settings.Save (Store, Many) and then Books.Settings.Load (Store, E)
+                 and then Natural (E.Catalogs.Length) /= Books.Settings.Max_Catalogs + 1, "one more is refused");
+         Assert (Books.Settings.Save (Store, C), "saved as it was");
+      end;
+      --  Merged as the other settings: the catalogues this Books changed
+      --  win, else the other's.
+      declare
+         Base, Mine, Theirs : Books.Settings.Config;
+      begin
+         Theirs.Catalogs.Append ("https://theirs.example/");
+         Assert (Books.Settings.Paths."=" (Books.Settings.Merged (Base, Mine, Theirs).Catalogs, Theirs.Catalogs),
+                 "the other's catalogues when this Books changed none");
+         Mine.Catalogs.Append ("https://mine.example/");
+         Assert (Books.Settings.Paths."=" (Books.Settings.Merged (Base, Mine, Theirs).Catalogs, Mine.Catalogs),
+                 "this Books' catalogues when it changed them");
+      end;
       Assert (D.Skip_Notes and then D.Skip_Tables and then not D.Skip_Pages and then not D.Skip_Sidebars,
               "what a narration skips is kept");
       Assert (D.Reading_Speed = 333, "the reading speed learned is kept");

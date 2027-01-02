@@ -13,8 +13,8 @@ package Books.Settings is
                    Bookmark,
                    Highlight, Add_Note,
                    Annotations,
-                   Contents, Information, Words, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward, Enlarge,
-                   Reduce,
+                   Contents, Information, Words, Catalogs, Previous_Chapter, Next_Chapter, Go_Page, Back, Forward,
+                   Enlarge, Reduce,
                    Reset_Size, Styles, Defaults, Layout, Colors, Typeset, View_Picture, Look_Up, Read_Aloud, Skip_Part,
                    Play_Video, Subtitles, Descriptions,
                    Focus,
@@ -74,11 +74,15 @@ package Books.Settings is
       Bindings : Shortcuts := [others => Unassigned];
       Recovered : Boolean := False;
       Recent : Paths.Vector;
+      --  The OPDS catalogues the reader added, by address, at most
+      --  Max_Catalogs, in the order added.
+      Catalogs : Paths.Vector;
       Writable : Boolean := True;
       --  The file's text as this Books last read or wrote it: what another
       --  Books changed since is told from it.
       Kept : Ada.Strings.Unbounded.Unbounded_String;
    end record;
+   Max_Catalogs : constant := 50;
    procedure Remember (Value : in out Config; Path : String);
    function Load (Store : Files.Owner; Value : out Config) return Boolean;
    --  Write Value, as Files saves its settings: what another Books saved

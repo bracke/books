@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:opds="http://opds-spec.org/2010/catalog"
+      xmlns:dcterms="http://purl.org/dc/terms/">
+  <id>urn:example:root</id>
+  <title>Harbour Library</title>
+  <link rel="self" type="application/atom+xml;profile=opds-catalog" href="/opds/root.xml"/>
+  <link rel="start" type="application/atom+xml;profile=opds-catalog" href="/opds/"/>
+  <link rel="next" type="application/atom+xml;profile=opds-catalog" href="root.xml?page=2&amp;sort=new"/>
+  <link rel="previous" type="application/atom+xml;profile=opds-catalog" href="../opds/root.xml?page=0"/>
+  <link rel="search" type="application/opensearchdescription+xml" href="https://search.example.org/osd.xml"/>
+  <entry>
+    <title>Popular</title>
+    <id>urn:example:popular</id>
+    <content type="text">The most read books.</content>
+    <link rel="subsection" type="application/atom+xml;profile=opds-catalog;kind=acquisition" href="popular.xml"/>
+  </entry>
+  <entry>
+    <title>The Lighthouse Keeper</title>
+    <id>urn:example:keeper</id>
+    <author><name>Ada Harbour</name></author>
+    <author><name>Second Author</name></author>
+    <summary type="html">A &lt;b&gt;quiet&lt;/b&gt; story &amp;amp; a storm.</summary>
+    <link rel="http://opds-spec.org/acquisition" type="application/x-mobipocket-ebook" href="/get/keeper.mobi"/>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/vnd.comicbook+zip" href="/get/keeper.cbz"/>
+    <link rel="http://opds-spec.org/acquisition/open-access" type="application/epub+zip; charset=binary"
+          length="1234" href="/get/keeper.epub"/>
+    <link rel="http://opds-spec.org/image" type="image/jpeg" href="/covers/keeper.jpg"/>
+  </entry>
+  <entry>
+    <title>A Paid Book</title>
+    <id>urn:example:paid</id>
+    <link rel="http://opds-spec.org/acquisition/buy" type="application/epub+zip" href="/buy/paid"/>
+  </entry>
+  <entry>
+    <title>Only for Kindles</title>
+    <id>urn:example:kindle</id>
+    <content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>First  line.</p>
+      <p>Second <a href="/x">line</a>.</p></div></content>
+    <link rel="http://opds-spec.org/acquisition" type="application/x-mobipocket-ebook" href="/get/kindle.mobi"/>
+  </entry>
+  <entry>
+    <title>By the same author</title>
+    <id>urn:example:related</id>
+    <link rel="alternate" type="application/atom+xml;type=entry;profile=opds-catalog" href="/entry/1"/>
+    <link rel="related" type="application/atom+xml;profile=opds-catalog" href="/author/7.xml"/>
+  </entry>
+  <entry>
+    <title>Nowhere to go</title>
+    <id>urn:example:none</id>
+    <link rel="alternate" type="text/html" href="/page"/>
+  </entry>
+</feed>

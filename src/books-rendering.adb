@@ -17,6 +17,7 @@ with Guikit.Utf8;
 with Guikit.Widgets;
 with Guikit.Mirroring;
 with Interfaces;
+with Hostkit.Fs;
 with Hostkit.Printing;
 with Hostkit.Resources;
 with Ada.Unchecked_Deallocation;
@@ -204,6 +205,94 @@ package body Books.Rendering is
    end Typeset_Value;
 
    function Sidebar (V : View) return Natural is (if V.Panel then Integer'Min (V.Panel_Width, V.Width / 2) else 0);
+
+   function Catalog_Rows (V : View) return Natural is
+     (if Catalog_Listing (V) then Catalogs.Presets + Natural (V.Preferences.Catalogs.Length)
+      else Natural (V.Catalog_Page.Items.Length));
+
+   function Catalog_Caption (V : View; I : Positive) return String is
+      function Image (N : Long_Long_Integer) return String is (Ada.Strings.Fixed.Trim (N'Image, Ada.Strings.Left));
+   begin
+      if Catalog_Listing (V) then
+         return (if I <= Catalogs.Presets then Catalogs.Preset_Name (I)
+                 else V.Preferences.Catalogs (I - Catalogs.Presets));
+      end if;
+      declare
+         Item : OPDS.Item renames V.Catalog_Page.Items (I);
+         Title : constant String := (if Length (Item.Title) > 0 then To_String (Item.Title) else "?");
+      begin
+         case Item.Kind is
+            when OPDS.Section =>
+               return Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#BA#) & " " & Title;
+            when OPDS.Publication =>
+               return Title & (if Length (Item.Author) > 0 then "  " & Character'Val (16#E2#) & Character'Val (16#80#)
+                                  & Character'Val (16#94#) & " " & To_String (Item.Author) else "")
+                 & (if Length (Item.Address) = 0 then "  (" & Text ("catalog.no_format") & ")"
+                    elsif Item.Size > 0 then "  " & Text ("status.size", "kb", Image ((Item.Size + 1023) / 1024))
+                    else "");
+         end case;
+      end;
+   end Catalog_Caption;
+
+   procedure Catalog_Answer (V : in out View; Got : Catalogs.Answer; Opened : out Unbounded_String) is
+      use type Catalogs.Outcome, Catalogs.Request_Kind;
+   begin
+      Opened := Null_Unbounded_String;
+      V.Catalog_Failed := Got.Result not in Catalogs.Done | Catalogs.Cancelled;
+      V.Catalog_Status := Null_Unbounded_String;
+      case Got.Result is
+         when Catalogs.Done =>
+            if Got.Kind = Catalogs.Download then
+               V.Catalog_Status := To_Unbounded_String (Text ("catalog.saved", "path", To_String (Got.Path)));
+               if V.Input in Catalog | Catalog_Address | Catalog_Search then
+                  V.Input := Reading;
+               end if;
+               Opened := Got.Path;
+            else
+               if V.Catalog_Forward and then Length (V.Catalog_At) > 0 then
+                  if V.Catalog_Back.Last_Index >= 100 then
+                     V.Catalog_Back.Delete_First;
+                  end if;
+                  V.Catalog_Back.Append (V.Catalog_At);
+               end if;
+               V.Catalog_Page := Got.Feed;
+               V.Catalog_At := Got.Address;
+               --  The page's own search, else the one the catalogue had.
+               if Length (Got.Feed.Search) > 0 then
+                  V.Catalog_Template := Got.Feed.Search;
+                  V.Catalog_Description := Null_Unbounded_String;
+               elsif Length (Got.Feed.Search_Description) > 0 and then Length (V.Catalog_Template) = 0 then
+                  V.Catalog_Description := Got.Feed.Search_Description;
+               end if;
+               V.Selected := 1;
+            end if;
+         when Catalogs.Not_A_Catalog =>
+            V.Catalog_Status := To_Unbounded_String
+              (Text (if Got.Kind = Catalogs.Search then "catalog.no_search" else "catalog.not_catalog"));
+         when Catalogs.Refused =>
+            V.Catalog_Status := To_Unbounded_String
+              (Text ("catalog.refused", "code", Ada.Strings.Fixed.Trim (Got.HTTP_Status'Image, Ada.Strings.Left)));
+         when Catalogs.Network_Failed =>
+            V.Catalog_Status := To_Unbounded_String (Text ("catalog.network"));
+         when Catalogs.Too_Large =>
+            V.Catalog_Status := To_Unbounded_String (Text ("catalog.too_large"));
+         when Catalogs.Write_Failed =>
+            V.Catalog_Status := To_Unbounded_String (Text ("catalog.write_failed", "folder",
+                                                           Hostkit.Fs.Downloads_Directory));
+         when Catalogs.Cancelled =>
+            null;
+      end case;
+      V.Catalog_Forward := False;
+      if Length (V.Catalog_Status) > 0 then
+         V.Announcement := V.Catalog_Status;
+      end if;
+   end Catalog_Answer;
+
+   function Catalog_First (V : View) return Positive is
+      Shown : constant Positive := Integer'Max (1, (V.Height - Px (V, 230) - Toolbar_Top (V)) / Px (V, 28));
+   begin
+      return Integer'Max (1, V.Selected - Shown + 1);
+   end Catalog_First;
    function First_Row (V : View) return Positive is
      (Integer'Max (1, V.Selected - Integer'Max (0, (V.Height - Px (V, 162) - Toolbar_Top (V)) / Px (V, 28))));
    function Two (V : View) return Boolean is
@@ -3611,7 +3700,9 @@ package body Books.Rendering is
                          when Filter_Notes => "notes_filter",
                          when Page_Number => "goto",
                          when Confirm_Web => "web",
-                         when Confirm_Clear => "reset", when Viewing => "viewer.keys", when others => "recent")
+                         when Confirm_Clear => "reset", when Viewing => "viewer.keys",
+                         when Catalog => "catalog.keys", when Catalog_Address => "catalog.add",
+                         when Catalog_Search => "catalog.search", when others => "recent")
               & (if V.Input = Page_Number and then S /= null and then not S.Page_Totals.Is_Empty then
                    " (1 -" & S.Page_Totals.Last_Element'Image & ")"
                  elsif V.Input = Searching and then S /= null then
@@ -3634,7 +3725,7 @@ package body Books.Rendering is
                Label (Integer'Image (Integer (V.Zoom * 100.0)) & "%    " & Text ("viewer.keys"),
                       P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             elsif V.Input in Confirm_Clear | Recents | Results_List | Confirm_Replace | Unsaved_Close | Unsaved_Quit
-              | Commands | Settings_Form | Print_Setup | Regexp_Helper
+              | Commands | Settings_Form | Print_Setup | Regexp_Helper | Catalog
             then
                Label (Prompt, P (20), Toolbar_Top (V) + P (35), V.Width - P (12));
             else
@@ -3775,6 +3866,68 @@ package body Books.Rendering is
                   Y := Y + P (28);
                end;
             end loop;
+         end;
+      elsif V.Input in Catalog | Catalog_Address | Catalog_Search then
+         --  The catalogue browser: the page's title, what the last request
+         --  came to or how far it has got, the rows, and the selected
+         --  entry's description at the foot.
+         declare
+            use type Interfaces.Unsigned_64, Catalogs.Request_Kind;
+            Top : constant Natural := Toolbar_Top (V) + P (92);
+            Y : Natural := Top + P (64);
+            Written, Total : Interfaces.Unsigned_64;
+            function Image (N : Interfaces.Unsigned_64) return String is
+              (Ada.Strings.Fixed.Trim (Interfaces.Unsigned_64'Image ((N + 1023) / 1024), Ada.Strings.Left));
+            Loading : constant Boolean := V.Catalog_Owner > 0 and then Catalogs.Waiting (V.Catalog_Owner);
+            Status : constant String :=
+              (if Loading then
+                 (if Catalogs.Waiting_Kind = Catalogs.Download then "" else Text ("catalog.loading"))
+               else To_String (V.Catalog_Status));
+            Rows : constant Natural := Catalog_Rows (V);
+         begin
+            Label ((if Catalog_Listing (V) then Text ("catalog.title")
+                    elsif Length (V.Catalog_Page.Title) > 0 then To_String (V.Catalog_Page.Title)
+                    else To_String (V.Catalog_At)), P (24), Top, V.Width - P (16), Text_Color, 20.0);
+            if Loading and then Catalogs.Waiting_Kind = Catalogs.Download then
+               Catalogs.Progress (Written, Total);
+               Label ((if Total > 0 then Text ("catalog.downloading_of", "kb", Image (Written), "total", Image (Total))
+                       else Text ("catalog.downloading", "kb", Image (Written))),
+                      P (24), Top + P (30), V.Width - P (16));
+            elsif Status /= "" then
+               Label (Status, P (24), Top + P (30), V.Width - P (16),
+                      (if V.Catalog_Failed then Error_Text_Color else Text_Color));
+            elsif not Catalog_Listing (V) and then V.Catalog_Page.Truncated then
+               Label (Text ("catalog.truncated"), P (24), Top + P (30), V.Width - P (16));
+            elsif not Catalog_Listing (V) and then Rows = 0 then
+               Label (Text ("catalog.empty"), P (24), Top + P (30), V.Width - P (16));
+            end if;
+            for I in Catalog_First (V) .. Rows loop
+               exit when Y > V.Height - P (110);
+               declare
+                  Caption : constant String := Catalog_Caption (V, I);
+               begin
+                  if I = V.Selected then
+                     Box (P (12), Y - P (20), V.Width - P (24), P (28), Selection_Color);
+                  end if;
+                  Describe (Role_Button, Caption, P (12), Y - P (20), V.Width - P (24), P (28), I = V.Selected);
+                  Label (Caption, P (24), Y, V.Width - P (16));
+                  Y := Y + P (28);
+               end;
+            end loop;
+            if not Catalog_Listing (V) and then V.Selected in 1 .. Rows then
+               declare
+                  Summary : constant String := To_String (V.Catalog_Page.Items (V.Selected).Summary);
+               begin
+                  if Summary /= "" then
+                     Label (Summary (Summary'First .. Natural'Min (Summary'Last, Summary'First + 299)),
+                            P (24), V.Height - P (70), V.Width - P (16));
+                  end if;
+               end;
+            elsif Catalog_Listing (V) and then V.Selected in 1 .. Rows then
+               Label ((if V.Selected <= Catalogs.Presets then Catalogs.Preset_Address (V.Selected)
+                       else V.Preferences.Catalogs (V.Selected - Catalogs.Presets)),
+                      P (24), V.Height - P (70), V.Width - P (16));
+            end if;
          end;
       elsif V.Input = Recents then
          for I in 1 .. V.Preferences.Recent.Last_Index loop

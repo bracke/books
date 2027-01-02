@@ -44,6 +44,8 @@ with Books.Pace;
 with Books.Statistics;
 with Books.Dictionaries;
 with Books.Lookups;
+with Books.Catalogs;
+with Books.OPDS;
 with Books.Settings;
 with Books.Styles;
 with Books.Looks;
@@ -58,6 +60,7 @@ with Books.Chooser;
 with Ada.Calendar;
 with Ada.Strings.Fixed;
 with Ada.Directories;
+with Ada.Characters.Handling;
 with Ada.Text_IO;
 with I18N.Segmentation;
 with Books.Types;
@@ -119,6 +122,7 @@ package body Books.Desktop is
    end Receive;
    use type K.Action, K.Key, Glfw.Input.Mouse.Button, Glfw.Input.Button_State, Hostkit.Host.Kind;
    use type Books.Lookups.State;
+   use type Books.Catalogs.Request_Kind, Books.OPDS.Item_Kind;
    type Event is record
       Key : K.Key := K.Unknown;
       Primary, Shift, Alt, Click : Boolean := False;
@@ -498,6 +502,8 @@ package body Books.Desktop is
       --  Serve window Window: its state in the variables, the one served
       --  before kept in its slot. Settings and statistics stay as they are.
       procedure Serve (Window : Positive);
+      --  The numbers the windows have given themselves for Books.Catalogs.
+      Catalog_Owners : Natural := 0;
       function Window_Count return Positive;
       --  The window numbered Number; 0 where it closed.
       function Window_Of (Number : Guikit.Accessibility.Window_Id) return Natural;
@@ -2144,6 +2150,9 @@ package body Books.Desktop is
       procedure Cleanup is
       begin
          Stop_Aloud;
+         --  A catalogue page or book on its way is given up: its worker
+         --  ends, and a download leaves no part of the file behind.
+         Catalogs.Cancel;
          for Window in 1 .. Window_Count loop
             Serve (Window);
             Flush;
@@ -2216,6 +2225,25 @@ package body Books.Desktop is
             Win.Dirty := True;
          end if;
       end Drain_Drops;
+
+      --  The answer to this window's catalogue request, once it has come: a
+      --  page shown, a book downloaded opened in a tab of its own, or what
+      --  went wrong said.
+      procedure Take_Catalog is
+         Got : Catalogs.Answer;
+         Opened : Unbounded_String;
+      begin
+         if V.Catalog_Owner = 0 or else not Catalogs.Take (V.Catalog_Owner, Got) then
+            return;
+         end if;
+         Catalog_Answer (V, Got, Opened);
+         if Length (Opened) > 0 then
+            Add (To_String (Opened));
+         end if;
+         if Win /= null then
+            Win.Dirty := True;
+         end if;
+      end Take_Catalog;
 
       --  The answer to the word looked up, once it has come.
       procedure Take_Lookup is
@@ -2435,7 +2463,7 @@ package body Books.Desktop is
                Settings.Previous_Hit | Settings.Next_Hit => K.F3,
                Settings.Bookmark => K.B, Settings.Highlight => K.H, Settings.Add_Note => K.N,
                Settings.Annotations => K.M, Settings.Contents => K.T, Settings.Information => K.I,
-               Settings.Words => K.W,
+               Settings.Words => K.W, Settings.Catalogs => K.O,
                Settings.Previous_Chapter => K.Page_Up, Settings.Next_Chapter => K.Page_Down,
                Settings.Go_Page => K.G, Settings.Back => K.Left, Settings.Forward => K.Right,
                Settings.Enlarge => K.Equal,
@@ -2901,6 +2929,167 @@ package body Books.Desktop is
             end if;
          end Viewer_Input;
 
+         --  The catalogue browser opened: this window numbered for
+         --  Books.Catalogs the first time.
+         procedure Open_Catalogs is
+         begin
+            if V.Catalog_Owner = 0 then
+               Catalog_Owners := Catalog_Owners + 1;
+               V.Catalog_Owner := Catalog_Owners;
+            end if;
+            V.Input := Catalog;
+            if V.Selected not in 1 .. Integer'Max (1, Catalog_Rows (V)) then
+               V.Selected := 1;
+            end if;
+         end Open_Catalogs;
+
+         --  The browser's keys and clicks: the arrows choose, Enter opens a
+         --  catalogue or a section or downloads a book, Backspace goes back,
+         --  Page Down and Page Up go to the next and previous pages, S
+         --  searches, A adds a catalogue and Delete removes one added.
+         procedure Catalog_Input (E : Event) is
+            Rows : constant Natural := Catalog_Rows (V);
+            Owner : constant Catalogs.Owner := V.Catalog_Owner;
+            procedure Say (Key : String) is
+            begin
+               V.Catalog_Status := To_Unbounded_String (Text (Key));
+               V.Catalog_Failed := True;
+               V.Announcement := V.Catalog_Status;
+            end Say;
+            procedure Go (Address : String; Forward : Boolean) is
+            begin
+               V.Catalog_Status := Null_Unbounded_String;
+               V.Catalog_Failed := False;
+               V.Catalog_Forward := Forward;
+               Catalogs.Open (Owner, Address);
+            end Go;
+            --  The catalogue at row Row of the list, opened afresh.
+            procedure Enter_Catalog (Row : Positive) is
+            begin
+               V.Catalog_Back.Clear;
+               V.Catalog_Description := Null_Unbounded_String;
+               if Row <= Catalogs.Presets then
+                  V.Catalog_Template := To_Unbounded_String (Catalogs.Preset_Search (Row));
+                  Go (Catalogs.Preset_Address (Row), False);
+               else
+                  V.Catalog_Template := Null_Unbounded_String;
+                  Go (V.Preferences.Catalogs (Row - Catalogs.Presets), False);
+               end if;
+            end Enter_Catalog;
+            Key : constant K.Key := E.Key;
+         begin
+            if E.Click and then not E.Dragging then
+               declare
+                  Top : constant Integer := Toolbar_Top (V) + Px (V, 136);
+               begin
+                  if E.Y >= Float (Top) then
+                     declare
+                        Row : constant Integer :=
+                          Catalog_First (V) + Integer (Float'Floor ((E.Y - Float (Top)) / Float (Px (V, 28))));
+                     begin
+                        if Row in 1 .. Rows then
+                           V.Selected := Row;
+                           Dispatch ((Key => K.Enter, others => <>));
+                        end if;
+                     end;
+                  end if;
+               end;
+            elsif E.Wheel /= 0.0 and then Rows > 0 then
+               V.Selected := Integer'Max (1, Integer'Min (Rows, V.Selected + (if E.Wheel > 0.0 then -3 else 3)));
+            elsif Key = K.Down and then V.Selected < Rows then
+               V.Selected := V.Selected + 1;
+            elsif Key = K.Up and then V.Selected > 1 then
+               V.Selected := V.Selected - 1;
+            elsif Key = K.Home then
+               V.Selected := 1;
+            elsif Key = K.Key_End then
+               V.Selected := Integer'Max (1, Rows);
+            elsif Key = K.Page_Down then
+               if not Catalog_Listing (V) and then Length (V.Catalog_Page.Next) > 0 then
+                  Go (To_String (V.Catalog_Page.Next), True);
+               else
+                  V.Selected := Integer'Max (1, Integer'Min (Rows, V.Selected + 10));
+               end if;
+            elsif Key = K.Page_Up then
+               if not Catalog_Listing (V) and then Length (V.Catalog_Page.Previous) > 0 then
+                  Go (To_String (V.Catalog_Page.Previous), True);
+               else
+                  V.Selected := Integer'Max (1, V.Selected - 10);
+               end if;
+            elsif Key = K.Backspace and then not Catalog_Listing (V) then
+               if V.Catalog_Back.Is_Empty then
+                  --  Out of the catalogue, to the list of them.
+                  Catalogs.Cancel (Owner);
+                  V.Catalog_Page := (others => <>);
+                  V.Catalog_At := Null_Unbounded_String;
+                  V.Catalog_Status := Null_Unbounded_String;
+                  V.Selected := 1;
+               else
+                  declare
+                     Back : constant String := To_String (V.Catalog_Back.Last_Element);
+                  begin
+                     V.Catalog_Back.Delete_Last;
+                     Go (Back, False);
+                  end;
+               end if;
+            elsif Key = K.Enter and then V.Selected in 1 .. Rows then
+               if Catalog_Listing (V) then
+                  Enter_Catalog (V.Selected);
+               else
+                  declare
+                     Item : constant OPDS.Item := V.Catalog_Page.Items (V.Selected);
+                     Folder : constant String := Hostkit.Fs.Downloads_Directory;
+                  begin
+                     if Item.Kind = OPDS.Section then
+                        Go (To_String (Item.Address), True);
+                     elsif Length (Item.Address) = 0 then
+                        Say ("catalog.no_format");
+                     elsif Folder = "" then
+                        Say ("catalog.no_downloads");
+                     else
+                        --  Into the downloads folder, made if need be.
+                        if Hostkit.Fs.Entry_Is_Absent (Folder) then
+                           begin
+                              Ada.Directories.Create_Path (Folder);
+                           exception
+                              when others =>
+                                 null;
+                           end;
+                        end if;
+                        V.Catalog_Status := Null_Unbounded_String;
+                        V.Catalog_Failed := False;
+                        Catalogs.Download (Owner, To_String (Item.Address), Folder,
+                                           OPDS.File_Name (To_String (Item.Title), To_String (Item.Address),
+                                                           To_String (Item.Media)));
+                     end if;
+                  end;
+               end if;
+            elsif (Key = K.S and then not E.Alt) or else (E.Primary and then Key = K.F) then
+               if Catalog_Listing (V) then
+                  --  A catalogue of the list searched from here.
+                  if V.Selected in 1 .. Catalogs.Presets and then Catalogs.Preset_Search (V.Selected) /= "" then
+                     V.Catalog_Template := To_Unbounded_String (Catalogs.Preset_Search (V.Selected));
+                     V.Catalog_Description := Null_Unbounded_String;
+                     V.Catalog_Back.Clear;
+                     Prompt (Catalog_Search);
+                  else
+                     Say ("catalog.no_search");
+                  end if;
+               elsif Length (V.Catalog_Template) > 0 or else Length (V.Catalog_Description) > 0 then
+                  Prompt (Catalog_Search);
+               else
+                  Say ("catalog.no_search");
+               end if;
+            elsif (Key = K.A and then not E.Primary and then not E.Alt) or else Key = K.Insert then
+               Prompt (Catalog_Address);
+            elsif Key = K.Delete and then Catalog_Listing (V) and then V.Selected > Catalogs.Presets
+              and then V.Selected <= Rows
+            then
+               V.Preferences.Catalogs.Delete (V.Selected - Catalogs.Presets);
+               V.Selected := Integer'Max (1, Integer'Min (V.Selected, Catalog_Rows (V)));
+            end if;
+         end Catalog_Input;
+
          procedure Insert (Value : String) is
             A : constant Natural := Natural'Min (V.Caret, V.Origin);
             B : constant Natural := Natural'Max (V.Caret, V.Origin);
@@ -2931,12 +3120,19 @@ package body Books.Desktop is
             if Key = K.Escape and then V.Input /= Regexp_Helper then
                if V.Input = Viewing and then S /= null then
                   Close_Viewer;
+               elsif V.Input = Catalog and then V.Catalog_Owner > 0
+                 and then Catalogs.Waiting_Kind /= Catalogs.Download
+               then
+                  --  A page on its way is not wanted; a book is still fetched.
+                  Catalogs.Cancel (V.Catalog_Owner);
                end if;
-               V.Input := Reading;
+               V.Input := (if V.Input in Catalog_Address | Catalog_Search then Catalog else Reading);
             elsif V.Input = Viewing then
                Viewer_Input (E);
             elsif V.Input = Context_Menu then
                Context_Input (E);
+            elsif V.Input = Catalog then
+               Catalog_Input (E);
             elsif V.Input = Confirm_Web then
                if Key = K.Enter and then E.Primary and then not E.Repeated and then V.Web_Shown then
                   V.Input := Reading;
@@ -3381,6 +3577,44 @@ package body Books.Desktop is
                         Changed;
                      end if;
                   end;
+               elsif V.Input = Catalog_Address then
+                  declare
+                     Address : constant String := Ada.Strings.Fixed.Trim (To_String (V.Buffer), Ada.Strings.Both);
+                     Scheme : constant String :=
+                       Ada.Characters.Handling.To_Lower (Address (Address'First .. Natural'Min
+                                                                    (Address'Last, Address'First + 7)));
+                  begin
+                     if not (Scheme = "https://" or else Scheme (Scheme'First .. Natural'Min
+                                                                   (Scheme'Last, Scheme'First + 6)) = "http://")
+                       or else Address'Length not in 11 .. 4096
+                       or else (for some C of Address => Character'Pos (C) < 33)
+                     then
+                        V.Miss := True;
+                        V.Catalog_Status := To_Unbounded_String (Text ("catalog.bad_address"));
+                        V.Catalog_Failed := True;
+                     else
+                        if not V.Preferences.Catalogs.Contains (Address)
+                          and then Natural (V.Preferences.Catalogs.Length) < Settings.Max_Catalogs
+                        then
+                           V.Preferences.Catalogs.Append (Address);
+                        end if;
+                        V.Catalog_Page := (others => <>);
+                        V.Catalog_At := Null_Unbounded_String;
+                        V.Catalog_Status := Null_Unbounded_String;
+                        V.Catalog_Failed := False;
+                        V.Selected := Catalogs.Presets + V.Preferences.Catalogs.Find_Index (Address);
+                        V.Input := Catalog;
+                     end if;
+                  end;
+               elsif V.Input = Catalog_Search then
+                  if Length (V.Buffer) > 0 then
+                     V.Catalog_Status := Null_Unbounded_String;
+                     V.Catalog_Failed := False;
+                     V.Catalog_Forward := not Catalog_Listing (V);
+                     Catalogs.Search (V.Catalog_Owner, To_String (V.Catalog_Template),
+                                      To_String (V.Catalog_Description), To_String (V.Buffer));
+                  end if;
+                  V.Input := Catalog;
                elsif V.Input = Opening then
                   declare
                      use type Hostkit.Fs.Entry_Kind;
@@ -3617,6 +3851,8 @@ package body Books.Desktop is
             end if;
          elsif E.Primary and then Key = K.Q then
             Quit_All;
+         elsif Key = K.O and then not E.Primary and then not E.Alt then
+            Open_Catalogs;
          elsif E.Primary and then Key = K.O then
             Prompt (Opening);
             Chooser.Browse (V.Picker, (if Smoke or else Headless then To_String (Scratch) else "."));
@@ -6760,6 +6996,97 @@ package body Books.Desktop is
          Press (K.Escape);
          Drain;
          Active.Writable := True;
+         --  The catalogue browser: O opens it on Books' own catalogues; an
+         --  address that is no web address is refused, one is added and
+         --  opened (a closed port on this machine, so nothing leaves it),
+         --  its failure said, and it is removed; S searches a catalogue
+         --  that can be searched; Escape closes a prompt, then the browser.
+         Press (K.O);
+         Drain;
+         if V.Input /= Catalog or else Catalog_Rows (V) /= Catalogs.Presets or else not Catalog_Listing (V)
+           or else V.Catalog_Owner = 0
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Key_End);
+         Press (K.Up);
+         Press (K.Down);
+         Drain;
+         if V.Selected /= Catalogs.Presets then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Home);
+         Press (K.A);
+         Drain;
+         if V.Input /= Catalog_Address then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         V.Buffer := To_Unbounded_String ("ftp://example.org/opds.xml");
+         Press (K.Enter);
+         Drain;
+         if V.Input /= Catalog_Address or else not V.Miss or else not V.Catalog_Failed then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
+         Drain;
+         if V.Input /= Catalog then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Insert);
+         Drain;
+         V.Buffer := To_Unbounded_String (" http://127.0.0.1:9/opds.xml ");
+         Press (K.Enter);
+         Drain;
+         if V.Input /= Catalog or else Catalog_Rows (V) /= Catalogs.Presets + 1
+           or else V.Selected /= Catalogs.Presets + 1
+           or else Catalog_Caption (V, V.Selected) /= "http://127.0.0.1:9/opds.xml"
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         --  The same address again is not listed twice.
+         Press (K.A);
+         Drain;
+         V.Buffer := To_Unbounded_String ("http://127.0.0.1:9/opds.xml");
+         Press (K.Enter);
+         Drain;
+         if Catalog_Rows (V) /= Catalogs.Presets + 1 then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Enter);
+         Drain;
+         for Step in 1 .. 800 loop
+            exit when not Catalogs.Waiting (V.Catalog_Owner);
+            delay 0.025;
+         end loop;
+         Take_Catalog;
+         if not V.Catalog_Failed or else To_String (V.Catalog_Status) /= Text ("catalog.network")
+           or else not Catalog_Listing (V)
+         then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Delete);
+         Drain;
+         if Catalog_Rows (V) /= Catalogs.Presets or else not V.Preferences.Catalogs.Is_Empty then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Home);
+         Press (K.S);
+         Drain;
+         if V.Input /= Catalog_Search or else To_String (V.Catalog_Template) /= Catalogs.Preset_Search (1) then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
+         Press (K.Down);
+         Press (K.S);
+         Drain;
+         if V.Input /= Catalog or else To_String (V.Catalog_Status) /= Text ("catalog.no_search") then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
+         Press (K.Escape);
+         Drain;
+         if V.Input /= Reading then
+            return Failed (GNAT.Source_Info.Line);
+         end if;
          --  With two windows, a book loads for the other while this one is
          --  served, and Ctrl+Q asks in the one whose changes cannot be
          --  saved; given up there, every window closes.
@@ -6876,6 +7203,7 @@ package body Books.Desktop is
          Prefetch;
          Count_Words;
          Take_Lookup;
+         Take_Catalog;
          Follow_Video;
          W.Get_Framebuffer_Size (Native, FW, FH);
          if not Headless and then FW > 0 then

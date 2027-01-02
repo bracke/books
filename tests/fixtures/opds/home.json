@@ -1,0 +1,36 @@
+{
+  "metadata": {"title": "Harbour Catalog"},
+  "links": [
+    {"rel": "self", "href": "https://cat.example.org/home.json", "type": "application/opds+json"},
+    {"rel": ["next"], "href": "home.json?page=2", "type": "application/opds+json"},
+    {"rel": "search", "href": "/search{?query}", "type": "application/opds+json", "templated": true}
+  ],
+  "navigation": [
+    {"href": "new.json", "title": "New Arrivals", "type": "application/opds+json"},
+    {"title": "No address"}
+  ],
+  "publications": [
+    {
+      "metadata": {"title": "Tide Tables", "author": [{"name": "Ada Harbour"}, "Bo Keel"],
+                   "description": "<p>Charts &amp; times.</p>"},
+      "links": [
+        {"rel": "http://opds-spec.org/acquisition/buy", "href": "/buy/tide", "type": "application/epub+zip"},
+        {"rel": "http://opds-spec.org/acquisition/open-access", "href": "/get/tide.cbz",
+         "type": "application/vnd.comicbook+zip"},
+        {"rel": ["http://opds-spec.org/acquisition"], "href": "/get/tide.epub", "type": "application/epub+zip",
+         "properties": {"length": 4096}}
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "metadata": {"title": "Classics"},
+      "links": [{"rel": "self", "href": "classics.json", "type": "application/opds+json"}],
+      "publications": [
+        {"metadata": {"title": "Old Sails", "author": "C. Mast"},
+         "links": [{"rel": "http://opds-spec.org/acquisition", "href": "/get/sails.pdf",
+                    "type": "application/pdf"}]}
+      ]
+    }
+  ]
+}

@@ -159,6 +159,22 @@ package body Books.Settings is
          Value.Base_Size := Positive (D.As_Integer (D.Find ("size")));
          Value.Publisher := D.As_Boolean (D.Find ("publisher"));
       end if;
+      if D.Find ("catalogs") /= No_Node then
+         List := D.Find ("catalogs");
+         if D.Kind (List) /= Array_Value or else D.Length (List) > Max_Catalogs then
+            return False;
+         end if;
+         for I in 1 .. D.Length (List) loop
+            declare
+               Address : constant String := D.As_String (D.Element (List, I));
+            begin
+               if Address'Length not in 1 .. 4096 or else (for some C of Address => Character'Pos (C) < 32) then
+                  return False;
+               end if;
+               Value.Catalogs.Append (Address);
+            end;
+         end loop;
+      end if;
       List := D.Find ("recent");
       if D.Kind (List) /= Array_Value or else D.Length (List) > 20 then
          return False;
@@ -297,6 +313,9 @@ package body Books.Settings is
             Result.Bindings (I) := Mine.Bindings (I);
          end if;
       end loop;
+      if Paths."/=" (Mine.Catalogs, Base.Catalogs) then
+         Result.Catalogs := Mine.Catalogs;
+      end if;
       for Name of Base.Recent loop
          if Mine.Recent.Contains (Name) then
             Freshest := Mine.Recent.Find_Index (Name);
@@ -377,6 +396,16 @@ package body Books.Settings is
          D.Append (List, D.New_String (Item));
       end loop;
       D.Set (Root, "recent", List);
+      if not Value.Catalogs.Is_Empty then
+         declare
+            Addresses : constant Node := D.New_Array;
+         begin
+            for Item of Value.Catalogs loop
+               D.Append (Addresses, D.New_String (Item));
+            end loop;
+            D.Set (Root, "catalogs", Addresses);
+         end;
+      end if;
       return Tomllib.Serializers.To_String (D);
    end Encode;
 

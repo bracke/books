@@ -1,0 +1,532 @@
+with Ada.Directories;
+with Ada.Environment_Variables;
+with Ada.Streams.Stream_IO;
+with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
+with Interfaces;
+with AUnit.Assertions; use AUnit.Assertions;
+with Books.Catalogs;
+with Books.OPDS; use Books.OPDS;
+with Books.Localization;
+with Books.Rendering;
+with Fixtures;
+
+--  OPDS catalogues: Atom and JSON feeds read from tests/fixtures/opds, the
+--  addresses in them made absolute, search templates filled in, file names
+--  made, and the worker answering through a network that is only data.
+procedure Test_OPDS is
+   use type Books.Catalogs.Outcome, Books.Catalogs.Request_Kind;
+
+   function Read_File (Path : String) return String is
+      use Ada.Streams.Stream_IO;
+      F : File_Type;
+   begin
+      Open (F, In_File, Path);
+      declare
+         Data : String (1 .. Natural (Size (F)));
+      begin
+         String'Read (Stream (F), Data);
+         Close (F);
+         return Data;
+      end;
+   end Read_File;
+
+   procedure Same (Got, Expected, Because : String) is
+   begin
+      Assert (Got = Expected, Because & ": got '" & Got & "', expected '" & Expected & "'");
+   end Same;
+
+   Base : constant String := "http://a/b/c/d;p?q";
+begin
+   --  RFC 3986, 5.4: the normal and abnormal examples.
+   Same (Resolve (Base, "g:h"), "g:h", "a scheme of its own");
+   Same (Resolve (Base, "g"), "http://a/b/c/g", "a name beside the base");
+   Same (Resolve (Base, "./g"), "http://a/b/c/g", "./ taken off");
+   Same (Resolve (Base, "g/"), "http://a/b/c/g/", "a folder");
+   Same (Resolve (Base, "/g"), "http://a/g", "from the root");
+   Same (Resolve (Base, "//g"), "http://g", "another host");
+   Same (Resolve (Base, "?y"), "http://a/b/c/d;p?y", "a query alone");
+   Same (Resolve (Base, "g?y"), "http://a/b/c/g?y", "a name and its query");
+   Same (Resolve (Base, "#s"), "http://a/b/c/d;p?q#s", "a fragment alone");
+   Same (Resolve (Base, "g#s"), "http://a/b/c/g#s", "a name and its fragment");
+   Same (Resolve (Base, ""), "http://a/b/c/d;p?q", "nothing is the base");
+   Same (Resolve (Base, "."), "http://a/b/c/", "this folder");
+   Same (Resolve (Base, ".."), "http://a/b/", "the one above");
+   Same (Resolve (Base, "../g"), "http://a/b/g", "beside the one above");
+   Same (Resolve (Base, "../../g"), "http://a/g", "two up");
+   Same (Resolve (Base, "../../../g"), "http://a/g", "never above the root");
+   Same (Resolve (Base, "/./g"), "http://a/g", "a dot from the root");
+   Same (Resolve (Base, "g."), "http://a/b/c/g.", "a dot in a name stays");
+   Same (Resolve (Base, "./g/."), "http://a/b/c/g/", "a dot at the end");
+   Same (Resolve (Base, "g/../h"), "http://a/b/c/h", "in and out again");
+   Same (Resolve (Base, "g;x=1/../y"), "http://a/b/c/y", "parameters are a segment");
+   Same (Resolve ("https://host", "feed.xml"), "https://host/feed.xml", "a host with no path");
+   Same (Resolve ("https://host/a/", "{?query}"), "https://host/a/{?query}", "a template's braces stay");
+
+   --  Search templates.
+   Same (Search_Address ("https://x/s?q={searchTerms}&p={startPage?}", "sea & sky"),
+         "https://x/s?q=sea%20%26%20sky&p=", "terms encoded, optional parameters left out");
+   Same (Search_Address ("https://x/search{?query}", Character'Val (16#C3#) & Character'Val (16#85#)),
+         "https://x/search?query=%C3%85", "OPDS 2's {?query}");
+   Same (Search_Address ("https://x/s?a=1{&query}", "b"), "https://x/s?a=1&query=b", "{&query} after a query");
+   Same (Search_Address ("https://x/s?q={searchTerms", "b"), "https://x/s?q={searchTerms", "an open brace is text");
+   Same (Search_Template (Read_File ("fixtures/opds/osd.xml"), "https://search.example.org/osd.xml"),
+         "https://search.example.org/find?q={searchTerms}&page={startPage?}", "the Atom template, made absolute");
+   Same (Search_Template ("<OpenSearchDescription xmlns=""http://a9.com/-/spec/opensearch/1.1/"">"
+                          & "<Url type=""text/html"""
+                          & " template=""https://h/q={searchTerms}""/></OpenSearchDescription>", "https://h/"),
+         "https://h/q={searchTerms}", "another type when there is no Atom one");
+   Same (Search_Template ("<html/>", "https://h/"), "", "no description");
+   Same (Search_Template ("<OpenSearchDescription/>", "https://h/"), "", "a description with no template");
+
+   --  Formats Books opens, and names for their files.
+   Assert (Readable ("application/epub+zip") and then Readable ("Application/EPUB+zip; charset=x")
+           and then Readable ("application/x-cbr") and then not Readable ("application/pdf")
+           and then not Readable (""), "the formats Books opens");
+   Same (File_Name ("The Lighthouse: Keeper?", "https://h/get/1.epub", "application/epub+zip"),
+         "The Lighthouse Keeper.epub", "what a file name cannot hold replaced");
+   Same (File_Name ("", "https://h/get/keeper.cbz?x=1", "application/vnd.comicbook+zip"), "keeper.cbz",
+         "the address's last segment, its extension not doubled");
+   Same (File_Name ("", "https://h/", "application/x-cb7"), "book.cb7", "nothing to go by");
+   Same (File_Name (".hidden.", "https://h/x", "application/x-cbt"), "hidden.cbt", "no dot at the ends");
+   Same (File_Name ("Ratt", "x", "application/vnd.comicbook-rar"), "Ratt.cbr", "a RAR comic");
+   declare
+      A_Umlaut : constant String := Character'Val (16#C3#) & Character'Val (16#A4#);
+      Long : constant String := [1 .. 99 => 'a'] & A_Umlaut & A_Umlaut;
+      Name : constant String := File_Name (Long, "x", "application/epub+zip");
+   begin
+      Same (Name, [1 .. 99 => 'a'] & ".epub", "cut at 100 bytes, not inside a character");
+      Same (File_Name ([1 .. 98 => 'a'] & A_Umlaut & A_Umlaut, "x", "application/epub+zip"),
+            [1 .. 98 => 'a'] & A_Umlaut & ".epub", "a character ending at 100 bytes kept");
+   end;
+
+   --  An Atom feed.
+   declare
+      F : Feed;
+   begin
+      Assert (Read (Read_File ("fixtures/opds/root.xml"), "https://cat.example.org/opds/root.xml", F), "Atom read");
+      Same (To_String (F.Title), "Harbour Library", "the feed's title");
+      Same (To_String (F.Next), "https://cat.example.org/opds/root.xml?page=2&sort=new", "the next page");
+      Same (To_String (F.Previous), "https://cat.example.org/opds/root.xml?page=0", "the previous page");
+      Same (To_String (F.Start), "https://cat.example.org/opds/", "the start");
+      Same (To_String (F.Search_Description), "https://search.example.org/osd.xml", "the search description");
+      Same (To_String (F.Search), "", "no template of its own");
+      Assert (Natural (F.Items.Length) = 5, "an entry leading nowhere left out, got" & F.Items.Length'Image);
+      declare
+         Popular : Item renames F.Items (1);
+         Keeper : Item renames F.Items (2);
+         Paid : Item renames F.Items (3);
+         Kindle : Item renames F.Items (4);
+         Related : Item renames F.Items (5);
+      begin
+         Assert (Popular.Kind = Section, "a subsection is a section");
+         Same (To_String (Popular.Address), "https://cat.example.org/opds/popular.xml", "its feed");
+         Same (To_String (Popular.Summary), "The most read books.", "its text content");
+         Assert (Keeper.Kind = Publication, "acquisitions make a publication");
+         Same (To_String (Keeper.Address), "https://cat.example.org/get/keeper.epub", "EPUB before a comic");
+         Same (To_String (Keeper.Media), "application/epub+zip", "its type without parameters");
+         Assert (Keeper.Size = 1234, "its length");
+         Same (To_String (Keeper.Author), "Ada Harbour", "the first author");
+         Same (To_String (Keeper.Summary), "A quiet story & a storm.", "HTML summary as plain text");
+         Assert (Paid.Kind = Publication and then Length (Paid.Address) = 0, "a book to buy is not downloaded");
+         Assert (Kindle.Kind = Publication and then Length (Kindle.Address) = 0, "no format Books opens");
+         Same (To_String (Kindle.Summary), "First line. Second line.", "XHTML content's text");
+         Assert (Related.Kind = Section, "a related feed is a section");
+         Same (To_String (Related.Address), "https://cat.example.org/author/7.xml", "not the entry document");
+      end;
+   end;
+
+   --  An OPDS 2 feed.
+   declare
+      F : Feed;
+   begin
+      Assert (Read (ASCII.LF & Read_File ("fixtures/opds/home.json"), "https://cat.example.org/home.json", F),
+              "JSON read");
+      Same (To_String (F.Title), "Harbour Catalog", "its title");
+      Same (To_String (F.Next), "https://cat.example.org/home.json?page=2", "rel as a list");
+      Same (To_String (F.Search), "https://cat.example.org/search{?query}", "a templated search");
+      Assert (Natural (F.Items.Length) = 4, "navigation, publication, group, got" & F.Items.Length'Image);
+      Assert (F.Items (1).Kind = Section, "navigation is a section");
+      Same (To_String (F.Items (1).Address), "https://cat.example.org/new.json", "made absolute");
+      Same (To_String (F.Items (2).Title), "Tide Tables", "a publication's title");
+      Same (To_String (F.Items (2).Author), "Ada Harbour, Bo Keel", "its authors, objects and names");
+      Same (To_String (F.Items (2).Address), "https://cat.example.org/get/tide.epub", "EPUB, not the one to buy");
+      Assert (F.Items (2).Size = 4096, "its length from properties");
+      Same (To_String (F.Items (2).Summary), "Charts & times.", "the description as plain text");
+      Same (To_String (F.Items (3).Title), "Classics", "a group's page under its title");
+      Same (To_String (F.Items (3).Address), "https://cat.example.org/classics.json", "the group's own page");
+      Same (To_String (F.Items (4).Author), "C. Mast", "an author as a name");
+      Assert (Length (F.Items (4).Address) = 0, "a PDF is not downloaded");
+   end;
+
+   --  Not feeds.
+   declare
+      F : Feed;
+      function Refused (Text : String) return Boolean is
+         G : Feed;
+      begin
+         G.Title := To_Unbounded_String ("old");
+         return not Read (Text, "https://h/", G) and then G.Items.Is_Empty and then Length (G.Title) = 0;
+      end Refused;
+   begin
+      Assert (Refused (Read_File ("fixtures/opds/page.html")), "an HTML page");
+      Assert (Refused (""), "nothing");
+      Assert (Refused ("{""title"": 1}"), "JSON that is no feed");
+      Assert (Refused ("[1, 2]"), "a JSON list");
+      Assert (Refused ("<rss/>"), "another kind of XML");
+      Assert (Refused ([1 .. Max_Feed + 1 => ' ']), "too large");
+      declare
+         One : constant String := "<entry xmlns=""http://www.w3.org/2005/Atom""><title>One</title><link rel="""
+           & "http://opds-spec.org/acquisition"" type=""application/epub+zip"" href=""one.epub""/></entry>";
+      begin
+         Assert (Read (One & [1 .. Max_Feed - One'Length => ' '], "https://h/", F), "a feed of the largest size");
+         Assert (Refused (One & [1 .. Max_Feed + 1 - One'Length => ' ']), "a feed one byte larger");
+      end;
+      --  A section's link: subsection first, else one with no rel, else
+      --  another catalogue link; never the entry's own (self).
+      declare
+         Cat : constant String := " type=""application/atom+xml;profile=opds-catalog;kind=navigation""";
+         function Section_Of (Links : String) return String is
+            G : Feed;
+         begin
+            Assert (Read ("<feed xmlns=""http://www.w3.org/2005/Atom""><title>T</title><entry><title>S</title>"
+                          & Links & "</entry></feed>", "https://h/", G), "a feed of one section");
+            return (if G.Items.Is_Empty then "none" else To_String (G.Items (1).Address));
+         end Section_Of;
+      begin
+         Same (Section_Of ("<link" & Cat & " href=""plain.xml""/><link rel=""subsection""" & Cat
+               & " href=""sub.xml""/>"), "https://h/sub.xml", "a subsection before a link with no rel");
+         Same (Section_Of ("<link rel=""related""" & Cat & " href=""rel.xml""/><link" & Cat & " href=""plain.xml""/>"),
+               "https://h/plain.xml", "a link with no rel before another");
+         Same (Section_Of ("<link rel=""self""" & Cat & " href=""self.xml""/><link rel=""related""" & Cat
+               & " href=""rel.xml""/>"), "https://h/rel.xml", "never its own link");
+         Same (Section_Of ("<link rel=""self""" & Cat & " href=""self.xml""/>"), "none", "an entry only of itself");
+      end;
+      Assert (Read ("<entry xmlns=""http://www.w3.org/2005/Atom""><title>One</title><link rel="""
+                    & "http://opds-spec.org/acquisition"" type=""application/epub+zip"" href=""one.epub""/></entry>",
+                    "https://h/e/", F) and then Natural (F.Items.Length) = 1
+              and then To_String (F.Items (1).Address) = "https://h/e/one.epub", "an entry document alone");
+   end;
+
+   --  Past Max_Items.
+   declare
+      Text : Unbounded_String := To_Unbounded_String ("<feed xmlns=""http://www.w3.org/2005/Atom"">");
+      F : Feed;
+   begin
+      for I in 1 .. Max_Items + 3 loop
+         Append (Text, "<entry><title>T</title><link rel=""subsection"" type=""application/atom+xml"" href=""s""/>"
+                 & "</entry>");
+      end loop;
+      Append (Text, "</feed>");
+      Assert (Read (To_String (Text), "https://h/", F) and then Natural (F.Items.Length) = Max_Items
+              and then F.Truncated, "entries past the limit left out and said so");
+   end;
+   declare
+      Text : Unbounded_String := To_Unbounded_String ("{""metadata"": {""title"": ""T""}, ""navigation"": [");
+      F : Feed;
+   begin
+      for I in 1 .. Max_Items + 3 loop
+         Append (Text, (if I > 1 then ", " else "") & "{""href"": ""s"", ""title"": ""S""}");
+      end loop;
+      Append (Text, "]}");
+      Assert (Read (To_String (Text), "https://h/", F) and then Natural (F.Items.Length) = Max_Items
+              and then F.Truncated, "OPDS 2 entries past the limit left out and said so");
+   end;
+
+   --  Free names in the downloads folder.
+   declare
+      Folder : constant String := "obj/opds-downloads";
+   begin
+      if Ada.Directories.Exists (Folder) then
+         Ada.Directories.Delete_Tree (Folder);
+      end if;
+      Ada.Directories.Create_Path (Folder);
+      Same (Books.Catalogs.Free_Path (Folder, "a.epub"), Folder & "/a.epub", "a free name");
+      Fixtures.Write (Folder & "/a.epub", "x");
+      Fixtures.Write (Folder & "/a (2).epub", "x");
+      Same (Books.Catalogs.Free_Path (Folder, "a.epub"), Folder & "/a (3).epub", "the number before the extension");
+      Fixtures.Write (Folder & "/plain", "x");
+      Same (Books.Catalogs.Free_Path (Folder, "plain"), Folder & "/plain (2)", "a name with no extension");
+      Same (Books.Catalogs.Free_Path ("", "a.epub"), "", "no folder");
+      for N in 3 .. 99 loop
+         Fixtures.Write (Folder & "/a (" & Ada.Strings.Unbounded.To_String
+                           (Trim (To_Unbounded_String (N'Image), Ada.Strings.Left)) & ").epub", "x");
+      end loop;
+      Same (Books.Catalogs.Free_Path (Folder, "a.epub"), "", "every name taken");
+   end;
+
+   --  The browser's rows, and the answers it takes in.
+   declare
+      use type Books.Rendering.Mode;
+      package R renames Books.Rendering;
+      V : R.View;
+      Opened : Unbounded_String;
+      Got : Books.Catalogs.Answer;
+      function Text (Key : String) return String renames Books.Localization.Text;
+      Arrow : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#BA#);
+      Dash : constant String := Character'Val (16#E2#) & Character'Val (16#80#) & Character'Val (16#94#);
+   begin
+      V.Input := R.Catalog;
+      Assert (R.Catalog_Listing (V) and then R.Catalog_Rows (V) = Books.Catalogs.Presets, "Books' own catalogues");
+      V.Preferences.Catalogs.Append ("https://x.example/opds");
+      Assert (R.Catalog_Rows (V) = Books.Catalogs.Presets + 1, "and one added");
+      Same (R.Catalog_Caption (V, 1), "Project Gutenberg", "a catalogue of Books' own by its name");
+      Same (R.Catalog_Caption (V, Books.Catalogs.Presets + 1), "https://x.example/opds", "one added by its address");
+      Assert (Books.Catalogs.Preset_Address (2) /= "" and then Books.Catalogs.Preset_Search (2) = ""
+              and then Books.Catalogs.Preset_Name (2) /= "", "the second catalogue has no search of its own");
+
+      --  A page: shown, its search description kept, nothing opened.
+      Assert (Read (Read_File ("fixtures/opds/root.xml"), "https://cat.example.org/opds/root.xml", Got.Feed), "read");
+      Got.Kind := Books.Catalogs.Page;
+      Got.Result := Books.Catalogs.Done;
+      Got.Address := To_Unbounded_String ("https://cat.example.org/opds/root.xml");
+      V.Selected := 3;
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (not R.Catalog_Listing (V) and then Length (Opened) = 0 and then V.Selected = 1
+              and then V.Catalog_Back.Is_Empty and then not V.Catalog_Failed, "a page shown");
+      Same (To_String (V.Catalog_Description), "https://search.example.org/osd.xml", "its search description");
+      Assert (R.Catalog_Rows (V) = 5, "its entries");
+      Same (R.Catalog_Caption (V, 1), Arrow & " Popular", "a section");
+      Same (R.Catalog_Caption (V, 2), "The Lighthouse Keeper  " & Dash & " Ada Harbour  "
+            & Books.Localization.Text ("status.size", "kb", "2"), "a publication, its author and size");
+      Same (R.Catalog_Caption (V, 3), "A Paid Book  (" & Text ("catalog.no_format") & ")", "one Books cannot fetch");
+
+      --  Forward: the page before kept for Backspace, at most 100.
+      for I in 1 .. 102 loop
+         V.Catalog_Forward := True;
+         R.Catalog_Answer (V, Got, Opened);
+      end loop;
+      Assert (V.Catalog_Back.Last_Index = 100 and then not V.Catalog_Forward, "the pages before, at most 100");
+
+      --  A page with a search template of its own: that one is used.
+      Assert (Read (Read_File ("fixtures/opds/home.json"), "https://cat.example.org/home.json", Got.Feed), "read");
+      R.Catalog_Answer (V, Got, Opened);
+      Same (To_String (V.Catalog_Template), "https://cat.example.org/search{?query}", "the page's own search");
+      Assert (Length (V.Catalog_Description) = 0, "no description then");
+      Same (R.Catalog_Caption (V, 4), "Old Sails  " & Dash & " C. Mast  (" & Text ("catalog.no_format") & ")",
+            "a publication without a size");
+      --  A description later does not replace a template.
+      Assert (Read (Read_File ("fixtures/opds/root.xml"), "https://cat.example.org/opds/root.xml", Got.Feed), "read");
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (Length (V.Catalog_Template) > 0 and then Length (V.Catalog_Description) = 0, "the template kept");
+
+      --  What went wrong, said.
+      declare
+         procedure Says (Result : Books.Catalogs.Outcome; Kind : Books.Catalogs.Request_Kind; Expected : String) is
+         begin
+            Got.Result := Result;
+            Got.Kind := Kind;
+            Got.HTTP_Status := 404;
+            V.Announcement := Null_Unbounded_String;
+            R.Catalog_Answer (V, Got, Opened);
+            Same (To_String (V.Catalog_Status), Expected, Result'Image & " " & Kind'Image);
+            Assert (V.Catalog_Failed = (Expected /= ""), "failed when something is said");
+            Assert (To_String (V.Announcement) = Expected, "told a screen reader too");
+            Assert (Length (Opened) = 0, "nothing opened");
+         end Says;
+      begin
+         Says (Books.Catalogs.Refused, Books.Catalogs.Page, Books.Localization.Text ("catalog.refused", "code", "404"));
+         Says (Books.Catalogs.Network_Failed, Books.Catalogs.Page, Text ("catalog.network"));
+         Says (Books.Catalogs.Too_Large, Books.Catalogs.Page, Text ("catalog.too_large"));
+         Says (Books.Catalogs.Not_A_Catalog, Books.Catalogs.Page, Text ("catalog.not_catalog"));
+         Says (Books.Catalogs.Not_A_Catalog, Books.Catalogs.Search, Text ("catalog.no_search"));
+         Says (Books.Catalogs.Cancelled, Books.Catalogs.Page, "");
+         Got.Result := Books.Catalogs.Write_Failed;
+         Got.Kind := Books.Catalogs.Download;
+         R.Catalog_Answer (V, Got, Opened);
+         Assert (V.Catalog_Failed and then Length (V.Catalog_Status) > 0, "a book not written");
+      end;
+
+      --  A book downloaded: opened, the browser left, where it went said.
+      Got.Result := Books.Catalogs.Done;
+      Got.Kind := Books.Catalogs.Download;
+      Got.Path := To_Unbounded_String ("/tmp/x/Keeper.epub");
+      V.Input := R.Catalog_Search;
+      R.Catalog_Answer (V, Got, Opened);
+      Same (To_String (Opened), "/tmp/x/Keeper.epub", "the book to open");
+      Assert (V.Input = R.Reading and then not V.Catalog_Failed, "back to reading");
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.saved", "path", "/tmp/x/Keeper.epub"),
+            "where it went");
+      V.Input := R.Recents;
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (V.Input = R.Recents, "another prompt is left as it is");
+
+      --  The rows shown keep the selected one in view.
+      V.Height := 600;
+      V.Selected := 1;
+      Assert (R.Catalog_First (V) = 1, "from the top");
+      V.Selected := 400;
+      Assert (R.Catalog_First (V) > 1 and then R.Catalog_First (V) <= 400, "scrolled to the selected one");
+   end;
+
+   --  The real network, only when BOOKS_NETWORK_TESTS is 1: the catalogues
+   --  Books offers read, Project Gutenberg's searched and a book fetched.
+   if Ada.Environment_Variables.Value ("BOOKS_NETWORK_TESTS", "") = "1" then
+      declare
+         Text, Final : Unbounded_String;
+         Status : Natural;
+         Result : Books.Catalogs.Outcome;
+         F : Feed;
+         Folder : constant String := "obj/opds-network";
+      begin
+         Books.Catalogs.Fetch (Books.Catalogs.Preset_Address (1), Text, Final, Status, Result);
+         Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
+                 and then not F.Items.Is_Empty, "Gutenberg's catalogue read, status" & Status'Image);
+         Books.Catalogs.Fetch (Books.Catalogs.Preset_Address (2), Text, Final, Status, Result);
+         Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
+                 and then not F.Items.Is_Empty, "Unglue.it's catalogue read, status" & Status'Image
+                 & Result'Image & Length (Text)'Image);
+         Books.Catalogs.Fetch (Search_Address (Books.Catalogs.Preset_Search (1), "austen pride"), Text, Final, Status,
+                               Result);
+         Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
+                 and then not F.Items.Is_Empty, "searched");
+         Books.Catalogs.Fetch (To_String (F.Items (1).Address), Text, Final, Status, Result);
+         Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F), "a book's page");
+         for It of F.Items loop
+            if It.Kind = Publication and then Length (It.Address) > 0 then
+               if Ada.Directories.Exists (Folder) then
+                  Ada.Directories.Delete_Tree (Folder);
+               end if;
+               Ada.Directories.Create_Path (Folder);
+               declare
+                  Path : constant String := Books.Catalogs.Free_Path
+                    (Folder, File_Name (To_String (It.Title), To_String (It.Address), To_String (It.Media)));
+               begin
+                  Books.Catalogs.Save (To_String (It.Address), Path, Status, Result);
+                  Assert (Result = Books.Catalogs.Done and then Natural (Ada.Directories.Size (Path)) > 1000,
+                          "the book downloaded to " & Path & ", status" & Status'Image);
+               end;
+               exit;
+            end if;
+         end loop;
+         Books.Catalogs.Save ("https://www.gutenberg.org/no-such-book.epub", Folder & "/none.epub", Status, Result);
+         Assert (Result = Books.Catalogs.Refused and then Status = 404
+                 and then not Ada.Directories.Exists (Folder & "/none.epub"), "a missing book leaves nothing");
+      end;
+   end if;
+
+   --  The worker, through a network that is only data.
+   declare
+      procedure Fetch (Address : String; Text, Final : out Unbounded_String; Status : out Natural;
+                       Result : out Books.Catalogs.Outcome) is
+      begin
+         Final := To_Unbounded_String (Address);
+         Text := Null_Unbounded_String;
+         Status := 200;
+         Result := Books.Catalogs.Done;
+         if Address = "https://cat.example.org/opds/root.xml" then
+            Text := To_Unbounded_String (Read_File ("fixtures/opds/root.xml"));
+         elsif Address = "https://cat.example.org/moved" then
+            --  Redirected: its links are relative to where it ended.
+            Final := To_Unbounded_String ("https://cat.example.org/opds/root.xml");
+            Text := To_Unbounded_String (Read_File ("fixtures/opds/root.xml"));
+         elsif Address = "https://search.example.org/osd.xml" then
+            Text := To_Unbounded_String (Read_File ("fixtures/opds/osd.xml"));
+         elsif Address = "https://search.example.org/find?q=sea%20sky&page=" then
+            Text := To_Unbounded_String (Read_File ("fixtures/opds/home.json"));
+         elsif Address in "https://cat.example.org/slow-a" | "https://cat.example.org/slow-b" then
+            --  Slow, to be overtaken: each its own title.
+            delay 0.4;
+            Text := To_Unbounded_String
+              ("<feed xmlns=""http://www.w3.org/2005/Atom""><title>" & Address (Address'Last) & "</title></feed>");
+         elsif Address = "https://cat.example.org/page.html" then
+            Text := To_Unbounded_String (Read_File ("fixtures/opds/page.html"));
+         else
+            Status := 404;
+            Result := Books.Catalogs.Refused;
+         end if;
+      end Fetch;
+      procedure Save (Address, Path : String; Status : out Natural; Result : out Books.Catalogs.Outcome) is
+      begin
+         Status := 200;
+         Result := Books.Catalogs.Done;
+         if Address = "https://cat.example.org/get/keeper.epub" then
+            Fixtures.Write (Path, "EPUB bytes");
+         else
+            Status := 404;
+            Result := Books.Catalogs.Refused;
+         end if;
+      end Save;
+      Folder : constant String := "obj/opds-downloads";
+      A : Books.Catalogs.Answer;
+      procedure Wait (Because : String) is
+      begin
+         for I in 1 .. 500 loop
+            exit when Books.Catalogs.Take (1, A);
+            delay 0.01;
+            Assert (I < 500, Because & ": no answer");
+         end loop;
+      end Wait;
+      Written, Total : Interfaces.Unsigned_64;
+   begin
+      Books.Catalogs.Use_Network (Fetch'Unrestricted_Access, Save'Unrestricted_Access);
+      Books.Catalogs.Open (1, "https://cat.example.org/moved");
+      Assert (not Books.Catalogs.Waiting (2), "no other window waits");
+      Wait ("a page");
+      Assert (not Books.Catalogs.Waiting (1), "answered");
+      Assert (A.Kind = Books.Catalogs.Page and then A.Result = Books.Catalogs.Done, "the page read");
+      Same (To_String (A.Address), "https://cat.example.org/opds/root.xml", "the address it came from");
+      Same (To_String (A.Feed.Items (1).Address), "https://cat.example.org/opds/popular.xml",
+            "relative to where it ended");
+      Books.Catalogs.Open (1, "https://cat.example.org/page.html");
+      Wait ("not a catalogue");
+      Assert (A.Result = Books.Catalogs.Not_A_Catalog, "an HTML page is no catalogue");
+      Books.Catalogs.Open (1, "https://cat.example.org/gone");
+      Wait ("refused");
+      Assert (A.Result = Books.Catalogs.Refused and then A.HTTP_Status = 404, "the server's error kept");
+      Books.Catalogs.Search (1, "", "https://search.example.org/osd.xml", "sea sky");
+      Wait ("a search");
+      Assert (A.Kind = Books.Catalogs.Search and then A.Result = Books.Catalogs.Done
+              and then To_String (A.Feed.Title) = "Harbour Catalog", "searched through the description");
+      Books.Catalogs.Search (1, "", "https://cat.example.org/page.html", "x");
+      Wait ("a search with no template");
+      Assert (A.Result = Books.Catalogs.Not_A_Catalog, "no template in what the description was");
+      Books.Catalogs.Search (1, "", "https://cat.example.org/gone", "x");
+      Wait ("a search whose description is gone");
+      Assert (A.Result = Books.Catalogs.Refused, "the description refused");
+      Books.Catalogs.Search (1, "https://search.example.org/find?q={searchTerms}&page={startPage?}", "", "sea sky");
+      Wait ("a search by its template");
+      Assert (A.Result = Books.Catalogs.Done, "searched by the template given");
+      Books.Catalogs.Download (1, "https://cat.example.org/get/keeper.epub", Folder, "Keeper.epub");
+      Wait ("a download");
+      Assert (A.Kind = Books.Catalogs.Download and then A.Result = Books.Catalogs.Done, "downloaded");
+      Same (To_String (A.Path), Folder & "/Keeper.epub", "where it went");
+      Same (Read_File (Folder & "/Keeper.epub"), "EPUB bytes", "what was written");
+      Books.Catalogs.Download (1, "https://cat.example.org/get/keeper.epub", Folder, "Keeper.epub");
+      Wait ("a second download");
+      Same (To_String (A.Path), Folder & "/Keeper (2).epub", "the first copy kept");
+      Books.Catalogs.Download (1, "https://cat.example.org/get/keeper.epub", Folder, "a.epub");
+      Wait ("a download with no name free");
+      Assert (A.Result = Books.Catalogs.Write_Failed, "no name free");
+      Books.Catalogs.Download (1, "https://cat.example.org/get/missing.epub", Folder, "Missing.epub");
+      Wait ("a missing download");
+      Assert (A.Result = Books.Catalogs.Refused, "a missing file refused");
+      --  Another window's request is not this one's to take or cancel.
+      Books.Catalogs.Open (2, "https://cat.example.org/opds/root.xml");
+      Books.Catalogs.Cancel (1);
+      for I in 1 .. 500 loop
+         exit when not Books.Catalogs.Busy;
+         delay 0.01;
+      end loop;
+      Assert (not Books.Catalogs.Take (1, A), "not the other window's answer");
+      Assert (Books.Catalogs.Take (2, A) and then A.Result = Books.Catalogs.Done, "its own, not cancelled by another");
+      Assert (Books.Catalogs.Waiting_Kind = Books.Catalogs.Page, "what was asked");
+      --  Overtaken: the answer to the first never comes, only the second's.
+      Books.Catalogs.Open (1, "https://cat.example.org/slow-a");
+      delay 0.05;
+      Books.Catalogs.Open (1, "https://cat.example.org/slow-b");
+      delay 0.6;
+      Assert (not Books.Catalogs.Take (1, A), "the overtaken request not answered");
+      Wait ("the one after it");
+      Same (To_String (A.Feed.Title), "b", "the later request answered");
+      --  Cancelled: the answer never comes.
+      Books.Catalogs.Open (1, "https://cat.example.org/opds/root.xml");
+      Books.Catalogs.Cancel;
+      for I in 1 .. 100 loop
+         exit when not Books.Catalogs.Busy;
+         delay 0.01;
+      end loop;
+      Assert (not Books.Catalogs.Busy and then not Books.Catalogs.Take (1, A), "a cancelled request not answered");
+      Books.Catalogs.Progress (Written, Total);
+      Books.Catalogs.Use_Network (Books.Catalogs.Fetch'Access, Books.Catalogs.Save'Access);
+   end;
+end Test_OPDS;

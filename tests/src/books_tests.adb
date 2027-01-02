@@ -10,6 +10,7 @@ with Test_Exchange;
 with Test_Vocabulary;
 with Test_Vertical;
 with Test_Comics;
+with Test_OPDS;
 with Test_Statistics;
 with Test_Turns;
 with Test_Narration;
@@ -477,6 +478,7 @@ procedure Books_Tests is
       Test_Search;
       Test_Regexp;
       Test_Lookups;
+      Test_OPDS;
    end Search;
 
    procedure Printing (T : in out Context) is

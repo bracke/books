@@ -133,6 +133,18 @@ Repeated key events cannot trigger the action. The desktop checks the address ag
 and passes it as one argument to Hostkit.Process.Open_Native. Smoke tests and headless
 runs never launch an external application. A browser may follow redirects after handoff.
 
+## Online catalogues
+
+Catalogues are fetched only when the reader opens one, through Httpclient with its
+certificate checks, a bounded number of redirects and a 512 KiB page limit. No
+cookie or login is sent, and a book being read never causes a request.
+Feeds are parsed as data by Books.XML (no entities, at most 20,000 nodes) and
+Jsonlib (depth 32). A book downloads into the Downloads folder, under a name cut
+from its title (no path separators, control characters or leading dots, at most
+100 bytes), never over an existing file; it is written to a temporary file and
+renamed when complete, at most 1 GiB, and a failed or stopped download leaves
+nothing. It is then opened like any other local book.
+
 ## Publication fonts and file chooser
 
 Only the document loader can request publication fonts. The CSS source must resolve

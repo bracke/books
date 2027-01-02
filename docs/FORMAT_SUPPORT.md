@@ -26,6 +26,13 @@ The executable checks packages and displays a subset of EPUB, reflowable and fix
 The checker accepts a restricted subset of valid books. Script execution and remote resource
 retrieval are disabled. HTTP(S) hyperlinks require confirmation. English and German diagnostic catalogues are included.
 
+OPDS catalogues (Books.OPDS, Books.Catalogs): OPDS 1.x Atom feeds and entries, and OPDS 2.0 JSON feeds
+(navigation, publications, groups), up to 512 KiB and 500 entries a page, with next, previous and start links,
+OpenSearch descriptions and search templates ({searchTerms}, {?query}). Relative addresses are resolved as RFC 3986
+says, against the address the page was served from after redirects. Acquisition links other than buy, borrow and
+subscribe are taken, in EPUB, then CBZ, then CBR/CB7/CBT. Not supported: logins (HTTP authentication, OPDS
+authentication documents), facets, indirect acquisition, prices, and feeds larger than 512 KiB.
+
 ## Reading support
 
 - XHTML mixed content, headings, paragraphs, links, notes, preformatted text, lists and
