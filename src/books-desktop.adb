@@ -3085,6 +3085,8 @@ package body Books.Desktop is
             elsif Key = K.Delete and then Catalog_Listing (V) and then V.Selected > Catalogs.Presets
               and then V.Selected <= Rows
             then
+               --  Its login too, if one was kept.
+               Catalogs.Forget_Login (OPDS.Origin (V.Preferences.Catalogs.Element (V.Selected - Catalogs.Presets)));
                V.Preferences.Catalogs.Delete (V.Selected - Catalogs.Presets);
                V.Selected := Integer'Max (1, Integer'Min (V.Selected, Catalog_Rows (V)));
             end if;
@@ -3126,7 +3128,11 @@ package body Books.Desktop is
                   --  A page on its way is not wanted; a book is still fetched.
                   Catalogs.Cancel (V.Catalog_Owner);
                end if;
-               V.Input := (if V.Input in Catalog_Address | Catalog_Search then Catalog else Reading);
+               if V.Input = Catalog_Password then
+                  V.Buffer := Null_Unbounded_String;
+               end if;
+               V.Input := (if V.Input in Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then Catalog
+                           else Reading);
             elsif V.Input = Viewing then
                Viewer_Input (E);
             elsif V.Input = Context_Menu then
@@ -3606,6 +3612,26 @@ package body Books.Desktop is
                         V.Input := Catalog;
                      end if;
                   end;
+               elsif V.Input = Catalog_User then
+                  if Catalogs.Valid_Login (To_String (V.Buffer), "x") then
+                     V.Catalog_User_Name := V.Buffer;
+                     Prompt (Catalog_Password);
+                  else
+                     V.Miss := True;
+                  end if;
+               elsif V.Input = Catalog_Password then
+                  if Catalogs.Valid_Login (To_String (V.Catalog_User_Name), To_String (V.Buffer)) then
+                     V.Catalog_Status := Null_Unbounded_String;
+                     V.Catalog_Failed := False;
+                     Catalogs.Log_In (V.Catalog_Owner, To_String (V.Catalog_Login.Origin),
+                                      To_String (V.Catalog_User_Name), To_String (V.Buffer));
+                     V.Buffer := Null_Unbounded_String;
+                     V.Caret := 0;
+                     V.Origin := 0;
+                     V.Input := Catalog;
+                  else
+                     V.Miss := True;
+                  end if;
                elsif V.Input = Catalog_Search then
                   if Length (V.Buffer) > 0 then
                      V.Catalog_Status := Null_Unbounded_String;
@@ -3757,7 +3783,9 @@ package body Books.Desktop is
             elsif E.Primary and then Key = K.A then
                V.Origin := 0;
                V.Caret := Length (V.Buffer);
-            elsif E.Primary and then Key in K.C | K.X and then V.Caret /= V.Origin and then not Headless then
+            elsif E.Primary and then Key in K.C | K.X and then V.Caret /= V.Origin and then not Headless
+              and then V.Input /= Catalog_Password
+            then
                W.Clipboard.Set (Win, Slice (V.Buffer, Natural'Min (V.Caret, V.Origin) + 1,
                                              Natural'Max (V.Caret, V.Origin)));
                if Key = K.X then

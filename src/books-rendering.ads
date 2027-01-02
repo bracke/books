@@ -35,7 +35,7 @@ package Books.Rendering is
                  Save_Card, Confirm_Replace,
                  Confirm_Clear, Recents, Results_List, Unsaved_Close, Unsaved_Quit, Commands, Page_Number,
                  Confirm_Web, Viewing, Settings_Form, Filter_Notes, Context_Menu, Print_Setup, Regexp_Helper,
-                 Catalog, Catalog_Address, Catalog_Search);
+                 Catalog, Catalog_Address, Catalog_Search, Catalog_User, Catalog_Password);
    package Address_Lists is new Ada.Containers.Vectors (Positive, Ada.Strings.Unbounded.Unbounded_String,
                                                         Ada.Strings.Unbounded."=");
    type Display_Mode is (Single, Spread, Continuous);
@@ -150,6 +150,9 @@ package Books.Rendering is
       --  The page asked for is to be pushed onto Catalog_Back when it comes.
       Catalog_Forward : Boolean := False;
       Catalog_Owner : Natural := 0;
+      --  The login a catalogue asks for, and the user name entered for it.
+      Catalog_Login : Catalogs.Login_Need;
+      Catalog_User_Name : Ada.Strings.Unbounded.Unbounded_String;
       --  The prompt a Confirm_Replace answers: Save_JSON or Save_MD (the
       --  marks), Save_Words or Save_Card.
       Replacing : Mode := Save_JSON;
@@ -237,6 +240,8 @@ package Books.Rendering is
    function Catalog_Caption (V : View; I : Positive) return String;
    --  The first row the browser shows, the selected one in view.
    function Catalog_First (V : View) return Positive;
+   --  What the catalogue asking for a login calls itself, else its server.
+   function Catalog_Realm (V : View) return String;
    --  An answer of Books.Catalogs taken in: a page shown (pushing the one
    --  before when it was asked for going forward), a book downloaded
    --  given in Opened to be opened in a tab of its own, else what went

@@ -58,4 +58,23 @@ package Books.OPDS is
    --  hold replaced, cut to 100 bytes, else the address's last segment,
    --  and the media type's extension.
    function File_Name (Title, Address, Media : String) return String;
+
+   --  Where an address's server is: its scheme, host and port, in lower
+   --  case, without a user name or path ("" for no http or https address).
+   --  A login is kept and sent for one origin only.
+   function Origin (Address : String) return String;
+   --  What a request for Address asks for: its path and query, "/" for none.
+   function Target (Address : String) return String;
+
+   --  What an OPDS authentication document asks for.
+   type Login_Form is record
+      Title, User_Label, Password_Label : Unbounded_String;
+      --  It offers HTTP Basic (http://opds-spec.org/auth/basic).
+      Basic : Boolean := False;
+   end record;
+   Authentication_Media : constant String := "application/opds-authentication+json";
+   --  Whether Media (parameters ignored) is an authentication document's.
+   function Is_Authentication (Media : String) return Boolean;
+   --  Text read as an authentication document; False for anything else.
+   function Read_Authentication (Text : String; Result : out Login_Form) return Boolean;
 end Books.OPDS;

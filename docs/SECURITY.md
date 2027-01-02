@@ -137,7 +137,16 @@ runs never launch an external application. A browser may follow redirects after 
 
 Catalogues are fetched only when the reader opens one, through Httpclient with its
 certificate checks, a bounded number of redirects and a 512 KiB page limit. No
-cookie or login is sent, and a book being read never causes a request.
+cookie is sent, and a book being read never causes a request.
+
+A catalogue's login is sent only to its own origin (scheme, host and port);
+Httpclient strips it from a redirect to another. HTTP Basic is sent over https
+only: where plain http offers nothing else, Books says so and sends nothing.
+Digest never sends the password. A login is kept in memory for the session
+and, once the server accepts it, in the system's keyring (Hostkit.Secrets), not
+in settings.toml; one refused is dropped, and removing the catalogue removes it
+from the keyring. The password prompt shows asterisks, gives screen readers the
+same, and cannot be copied from.
 Feeds are parsed as data by Books.XML (no entities, at most 20,000 nodes) and
 Jsonlib (depth 32). A book downloads into the Downloads folder, under a name cut
 from its title (no path separators, control characters or leading dots, at most

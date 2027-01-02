@@ -662,4 +662,111 @@ package body Books.OPDS is
          Result := (others => <>);
          return False;
    end Read;
+
+   function Origin (Address : String) return String is
+      Scheme_End : constant Natural := Ada.Strings.Fixed.Index (Address, "://");
+   begin
+      if Scheme_End = 0 or else Lower (Address (Address'First .. Scheme_End - 1)) not in "http" | "https" then
+         return "";
+      end if;
+      declare
+         Rest : constant String := Address (Scheme_End + 3 .. Address'Last);
+         Stop : Natural := Rest'Last + 1;
+         At_Sign : Natural;
+      begin
+         for I in Rest'Range loop
+            if Rest (I) in '/' | '?' | '#' then
+               Stop := I;
+               exit;
+            end if;
+         end loop;
+         At_Sign := Ada.Strings.Fixed.Index (Rest (Rest'First .. Stop - 1), "@", Ada.Strings.Backward);
+         declare
+            Host : constant String := Rest ((if At_Sign = 0 then Rest'First else At_Sign + 1) .. Stop - 1);
+         begin
+            return (if Host = "" then "" else Lower (Address (Address'First .. Scheme_End + 2) & Host));
+         end;
+      end;
+   end Origin;
+
+   function Target (Address : String) return String is
+      Scheme_End : constant Natural := Ada.Strings.Fixed.Index (Address, "://");
+      First : Natural := 0;
+      Last : Natural := Address'Last;
+   begin
+      if Scheme_End = 0 then
+         return "/";
+      end if;
+      for I in Scheme_End + 3 .. Address'Last loop
+         if Address (I) in '/' | '?' then
+            First := I;
+            exit;
+         elsif Address (I) = '#' then
+            return "/";
+         end if;
+      end loop;
+      if First = 0 then
+         return "/";
+      end if;
+      for I in First .. Address'Last loop
+         if Address (I) = '#' then
+            Last := I - 1;
+            exit;
+         end if;
+      end loop;
+      return (if Address (First) = '?' then "/" else "") & Address (First .. Last);
+   end Target;
+
+   function Is_Authentication (Media : String) return Boolean is
+     (Bare (Media) in Authentication_Media | "application/vnd.opds.authentication.v1.0+json");
+
+   function Read_Authentication (Text : String; Result : out Login_Form) return Boolean is
+      D : Document;
+      Error : Jsonlib.Errors.Error_Info;
+      Basic_Type : constant String := "http://opds-spec.org/auth/basic";
+      function Has (Obj : Node; Name : String) return Boolean is
+        (Is_Present (Obj) and then D.Kind (Obj) = Object_Value and then D.Has_Member (Obj, Name));
+      function Text_Of (Obj : Node; Name : String) return String is
+        (if Has (Obj, Name) and then D.Kind (D.Member (Obj, Name)) = String_Value
+         then D.As_String (D.Member (Obj, Name)) else "");
+      Root, Ways : Node;
+   begin
+      Result := (others => <>);
+      if Text'Length = 0 or else Text'Length > 64 * 1_024 then
+         return False;
+      end if;
+      Jsonlib.Parsers.Parse (Text, D, Error, (Max_Depth => 16, Max_Length => 64 * 1_024, others => <>));
+      if Jsonlib.Errors.Failed (Error) then
+         return False;
+      end if;
+      Root := D.Root;
+      if not Is_Present (Root) or else not Has (Root, "authentication")
+        or else D.Kind (D.Member (Root, "authentication")) /= Array_Value
+      then
+         return False;
+      end if;
+      Result.Title := To_Unbounded_String (Squeeze (Text_Of (Root, "title")));
+      Ways := D.Member (Root, "authentication");
+      for I in 1 .. D.Length (Ways) loop
+         declare
+            Way : constant Node := D.Element (Ways, I);
+         begin
+            if Text_Of (Way, "type") = Basic_Type then
+               Result.Basic := True;
+               if Has (Way, "labels") then
+                  Result.User_Label := To_Unbounded_String (Squeeze (Text_Of (D.Member (Way, "labels"), "login")));
+                  Result.Password_Label := To_Unbounded_String
+                    (Squeeze (Text_Of (D.Member (Way, "labels"), "password")));
+               end if;
+               exit;
+            end if;
+         end;
+      end loop;
+      return True;
+   exception
+      when Constraint_Error | Kind_Error =>
+         Result := (others => <>);
+         return False;
+   end Read_Authentication;
+
 end Books.OPDS;

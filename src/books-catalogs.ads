@@ -1,5 +1,6 @@
 with Ada.Strings.Unbounded;
 with Interfaces;
+with Hostkit.Secrets;
 with Books.OPDS;
 
 --  OPDS catalogue pages fetched, and publications downloaded, on a task of
@@ -21,7 +22,23 @@ package Books.Catalogs is
       Too_Large,
       --  The file could not be written, or every name for it was taken.
       Write_Failed,
+      --  The server wants a login (Answer.Login says for what).
+      Needs_Login,
       Cancelled);
+
+   --  A login asked for: the server (origin) it is for and what it calls
+   --  itself, and the names the catalogue gives its fields ("" for none).
+   type Login_Need is record
+      Origin, Realm, User_Label, Password_Label : Unbounded_String;
+      --  A login was sent and refused.
+      Tried : Boolean := False;
+      --  Only HTTP Basic is offered, over plain http: a password would be
+      --  sent readable, so none is.
+      Insecure : Boolean := False;
+   end record;
+
+   --  Whether a login just entered was kept in the system's keyring.
+   type Remembering is (Not_Asked, Remembered, Not_Remembered);
 
    Max_Download : constant := 1_073_741_824;
 
@@ -38,6 +55,8 @@ package Books.Catalogs is
       Feed : OPDS.Feed;
       --  Where a download was written.
       Path : Unbounded_String;
+      Login : Login_Need;
+      Remembered : Remembering := Not_Asked;
    end record;
 
    --  The catalogues Books offers before any is added: free books whose
@@ -61,6 +80,24 @@ package Books.Catalogs is
    --  Download the publication at Address into Folder, as Name or, when that
    --  is taken, Name (2), Name (3) and so on.
    procedure Download (By : Owner; Address, Folder, Name : String);
+   --  A login for Origin (OPDS.Origin), sent to it from now on: HTTP Basic
+   --  over https, Digest where the server asks for it. The request of By's
+   --  that needed it is made again, and once the login works it is kept
+   --  in the system's keyring, where the next Books finds it.
+   procedure Log_In (By : Owner; Origin, User, Password : String);
+   --  The user name known for Origin, "" for none.
+   function Known_User (Origin : String) return String;
+   --  The login for Origin no longer sent, and removed from the keyring.
+   procedure Forget_Login (Origin : String);
+   --  Whether User and Password may be sent: not empty, at most 256 bytes,
+   --  no control characters, and no colon in User (HTTP Basic joins them
+   --  with one).
+   function Valid_Login (User, Password : String) return Boolean is
+     (User'Length in 1 .. 256 and then Password'Length in 1 .. 256
+      and then (for all C of User => C >= ' ' and then C /= ':' and then C /= Character'Val (127))
+      and then (for all C of Password => C >= ' ' and then C /= Character'Val (127)));
+   Keyring_Service : constant String := "Books OPDS catalogue";
+
    --  Stop the request running, and forget the one waiting; with By, only
    --  when By made them.
    procedure Cancel;
@@ -79,12 +116,33 @@ package Books.Catalogs is
    --  the number before the extension; "" when none is.
    function Free_Path (Folder, Name : String) return String;
 
-   --  The network, replaceable for tests: a page's text and the address it
-   --  came from after redirects, and a file written to Path.
-   type Fetch_Access is access procedure
-     (Address : String; Text, Final : out Unbounded_String; Status : out Natural; Result : out Outcome);
-   type Save_Access is access procedure (Address, Path : String; Status : out Natural; Result : out Outcome);
+   --  What one request brought back: the HTTP status and what it means
+   --  here (Done only for a 2xx), a page's text (also an error's, when it
+   --  is an authentication document) and the address it came from after
+   --  redirects, its media type, and the WWW-Authenticate challenges of a
+   --  401, one a line.
+   type Exchange is record
+      Status : Natural := 0;
+      Result : Outcome := Network_Failed;
+      Text, Final, Media, Challenges : Unbounded_String;
+   end record;
+
+   --  The network, replaceable for tests: a page fetched, and a file written
+   --  to Path, each with an Authorization value ("" for none).
+   type Fetch_Access is access procedure (Address, Authorization : String; Reply : out Exchange);
+   type Save_Access is access procedure (Address, Authorization, Path : String; Reply : out Exchange);
    procedure Use_Network (Fetch : Fetch_Access; Save : Save_Access);
-   procedure Fetch (Address : String; Text, Final : out Unbounded_String; Status : out Natural; Result : out Outcome);
-   procedure Save (Address, Path : String; Status : out Natural; Result : out Outcome);
+   procedure Fetch (Address, Authorization : String; Reply : out Exchange);
+   procedure Save (Address, Authorization, Path : String; Reply : out Exchange);
+
+   --  The keyring, replaceable for tests: a login kept, found and removed
+   --  under an origin (Hostkit.Secrets under Keyring_Service).
+   type Keep_Access is access function (Origin, Secret : String) return Hostkit.Secrets.Outcome;
+   type Find_Access is access procedure
+     (Origin : String; Secret : out Unbounded_String; Result : out Hostkit.Secrets.Outcome);
+   type Drop_Access is access function (Origin : String) return Hostkit.Secrets.Outcome;
+   procedure Use_Keyring (Keep : Keep_Access; Find : Find_Access; Drop : Drop_Access);
+   function Keep (Origin, Secret : String) return Hostkit.Secrets.Outcome;
+   procedure Find (Origin : String; Secret : out Unbounded_String; Result : out Hostkit.Secrets.Outcome);
+   function Drop (Origin : String) return Hostkit.Secrets.Outcome;
 end Books.Catalogs;

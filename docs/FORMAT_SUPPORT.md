@@ -30,8 +30,9 @@ OPDS catalogues (Books.OPDS, Books.Catalogs): OPDS 1.x Atom feeds and entries, a
 (navigation, publications, groups), up to 512 KiB and 500 entries a page, with next, previous and start links,
 OpenSearch descriptions and search templates ({searchTerms}, {?query}). Relative addresses are resolved as RFC 3986
 says, against the address the page was served from after redirects. Acquisition links other than buy, borrow and
-subscribe are taken, in EPUB, then CBZ, then CBR/CB7/CBT. Not supported: logins (HTTP authentication, OPDS
-authentication documents), facets, indirect acquisition, prices, and feeds larger than 512 KiB.
+subscribe are taken, in EPUB, then CBZ, then CBR/CB7/CBT. Logins: HTTP Basic over https only, HTTP Digest (MD5
+and SHA-256, qop=auth) over http or https, and OPDS 1 authentication documents offering Basic (their title and field
+names shown). Not supported: OAuth and SAML logins, facets, indirect acquisition, prices, and feeds larger than 512 KiB.
 
 ## Reading support
 

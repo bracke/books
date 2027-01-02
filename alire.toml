@@ -25,6 +25,7 @@ httpclient = "*"
 audiolib = "*"
 videolib = "*"
 regexp = "*"
+markdownlib = "*"
 tarlib = "*"
 
 [[pins]]
@@ -49,6 +50,7 @@ truststores = { path = "../truststores" }
 audiolib = { path = "../audiolib" }
 videolib = { path = "../videolib" }
 regexp = { path = "../regexp" }
+markdownlib = { path = "../markdownlib" }
 tarlib = { path = "../tarlib" }
 
 [build-profiles]

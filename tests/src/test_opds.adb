@@ -3,6 +3,8 @@ with Ada.Environment_Variables;
 with Ada.Streams.Stream_IO;
 with Ada.Strings.Unbounded; use Ada.Strings.Unbounded;
 with Interfaces;
+with Hostkit.Secrets;
+with Http_Client.Auth;
 with AUnit.Assertions; use AUnit.Assertions;
 with Books.Catalogs;
 with Books.OPDS; use Books.OPDS;
@@ -14,7 +16,8 @@ with Fixtures;
 --  addresses in them made absolute, search templates filled in, file names
 --  made, and the worker answering through a network that is only data.
 procedure Test_OPDS is
-   use type Books.Catalogs.Outcome, Books.Catalogs.Request_Kind;
+   use type Books.Catalogs.Outcome, Books.Catalogs.Request_Kind, Books.Catalogs.Remembering;
+   use type Hostkit.Secrets.Outcome;
 
    function Read_File (Path : String) return String is
       use Ada.Streams.Stream_IO;
@@ -367,19 +370,35 @@ begin
          Result : Books.Catalogs.Outcome;
          F : Feed;
          Folder : constant String := "obj/opds-network";
+         procedure Get (Address : String; Text, Final : out Unbounded_String; Status : out Natural;
+                        Result : out Books.Catalogs.Outcome) is
+            Reply : Books.Catalogs.Exchange;
+         begin
+            Books.Catalogs.Fetch (Address, "", Reply);
+            Text := Reply.Text;
+            Final := Reply.Final;
+            Status := Reply.Status;
+            Result := Reply.Result;
+         end Get;
+         procedure Put (Address, Path : String; Status : out Natural; Result : out Books.Catalogs.Outcome) is
+            Reply : Books.Catalogs.Exchange;
+         begin
+            Books.Catalogs.Save (Address, "", Path, Reply);
+            Status := Reply.Status;
+            Result := Reply.Result;
+         end Put;
       begin
-         Books.Catalogs.Fetch (Books.Catalogs.Preset_Address (1), Text, Final, Status, Result);
+         Get (Books.Catalogs.Preset_Address (1), Text, Final, Status, Result);
          Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
                  and then not F.Items.Is_Empty, "Gutenberg's catalogue read, status" & Status'Image);
-         Books.Catalogs.Fetch (Books.Catalogs.Preset_Address (2), Text, Final, Status, Result);
+         Get (Books.Catalogs.Preset_Address (2), Text, Final, Status, Result);
          Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
                  and then not F.Items.Is_Empty, "Unglue.it's catalogue read, status" & Status'Image
                  & Result'Image & Length (Text)'Image);
-         Books.Catalogs.Fetch (Search_Address (Books.Catalogs.Preset_Search (1), "austen pride"), Text, Final, Status,
-                               Result);
+         Get (Search_Address (Books.Catalogs.Preset_Search (1), "austen pride"), Text, Final, Status, Result);
          Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F)
                  and then not F.Items.Is_Empty, "searched");
-         Books.Catalogs.Fetch (To_String (F.Items (1).Address), Text, Final, Status, Result);
+         Get (To_String (F.Items (1).Address), Text, Final, Status, Result);
          Assert (Result = Books.Catalogs.Done and then Read (To_String (Text), To_String (Final), F), "a book's page");
          for It of F.Items loop
             if It.Kind = Publication and then Length (It.Address) > 0 then
@@ -391,14 +410,14 @@ begin
                   Path : constant String := Books.Catalogs.Free_Path
                     (Folder, File_Name (To_String (It.Title), To_String (It.Address), To_String (It.Media)));
                begin
-                  Books.Catalogs.Save (To_String (It.Address), Path, Status, Result);
+                  Put (To_String (It.Address), Path, Status, Result);
                   Assert (Result = Books.Catalogs.Done and then Natural (Ada.Directories.Size (Path)) > 1000,
                           "the book downloaded to " & Path & ", status" & Status'Image);
                end;
                exit;
             end if;
          end loop;
-         Books.Catalogs.Save ("https://www.gutenberg.org/no-such-book.epub", Folder & "/none.epub", Status, Result);
+         Put ("https://www.gutenberg.org/no-such-book.epub", Folder & "/none.epub", Status, Result);
          Assert (Result = Books.Catalogs.Refused and then Status = 404
                  and then not Ada.Directories.Exists (Folder & "/none.epub"), "a missing book leaves nothing");
       end;
@@ -406,8 +425,8 @@ begin
 
    --  The worker, through a network that is only data.
    declare
-      procedure Fetch (Address : String; Text, Final : out Unbounded_String; Status : out Natural;
-                       Result : out Books.Catalogs.Outcome) is
+      procedure Old_Fetch (Address : String; Text, Final : out Unbounded_String; Status : out Natural;
+                           Result : out Books.Catalogs.Outcome) is
       begin
          Final := To_Unbounded_String (Address);
          Text := Null_Unbounded_String;
@@ -434,8 +453,14 @@ begin
             Status := 404;
             Result := Books.Catalogs.Refused;
          end if;
+      end Old_Fetch;
+      procedure Fetch (Address, Authorization : String; Reply : out Books.Catalogs.Exchange) is
+         pragma Unreferenced (Authorization);
+      begin
+         Reply := (others => <>);
+         Old_Fetch (Address, Reply.Text, Reply.Final, Reply.Status, Reply.Result);
       end Fetch;
-      procedure Save (Address, Path : String; Status : out Natural; Result : out Books.Catalogs.Outcome) is
+      procedure Old_Save (Address, Path : String; Status : out Natural; Result : out Books.Catalogs.Outcome) is
       begin
          Status := 200;
          Result := Books.Catalogs.Done;
@@ -445,6 +470,12 @@ begin
             Status := 404;
             Result := Books.Catalogs.Refused;
          end if;
+      end Old_Save;
+      procedure Save (Address, Authorization, Path : String; Reply : out Books.Catalogs.Exchange) is
+         pragma Unreferenced (Authorization);
+      begin
+         Reply := (others => <>);
+         Old_Save (Address, Path, Reply.Status, Reply.Result);
       end Save;
       Folder : constant String := "obj/opds-downloads";
       A : Books.Catalogs.Answer;
@@ -528,5 +559,300 @@ begin
       Assert (not Books.Catalogs.Busy and then not Books.Catalogs.Take (1, A), "a cancelled request not answered");
       Books.Catalogs.Progress (Written, Total);
       Books.Catalogs.Use_Network (Books.Catalogs.Fetch'Access, Books.Catalogs.Save'Access);
+   end;
+
+   --  Where a login goes: the origin of an address, and what a request asks.
+   Same (Origin ("https://Cat.Example.org:8443/opds/root.xml?x=1#y"), "https://cat.example.org:8443", "an origin");
+   Same (Origin ("http://reader:pw@lib.example/feed"), "http://lib.example", "no user name in it");
+   Same (Origin ("HTTPS://lib.example"), "https://lib.example", "a server alone");
+   Same (Origin ("ftp://lib.example/x"), "", "no web address");
+   Same (Origin ("https://"), "", "no server");
+   Same (Target ("https://lib.example/opds/a b?x=1&y=2#frag"), "/opds/a b?x=1&y=2", "path and query");
+   Same (Target ("https://lib.example"), "/", "the root");
+   Same (Target ("https://lib.example?q=1"), "/?q=1", "a query alone");
+   Same (Target ("https://lib.example#top"), "/", "a fragment is not asked for");
+   Same (Target ("no address"), "/", "nothing");
+   Assert (Is_Authentication ("application/opds-authentication+json; charset=utf-8")
+           and then Is_Authentication ("application/vnd.opds.authentication.v1.0+json")
+           and then not Is_Authentication ("application/json"), "authentication documents");
+   declare
+      Form : Login_Form;
+   begin
+      Assert (Read_Authentication ("{""title"": ""  Harbour   Library "", ""authentication"": [{""type"": "
+              & """http://opds-spec.org/auth/oauth/implicit""}, {""type"": ""http://opds-spec.org/auth/basic"", "
+              & """labels"": {""login"": ""Card number"", ""password"": ""PIN""}}]}", Form)
+              and then Form.Basic, "an authentication document with Basic");
+      Same (To_String (Form.Title), "Harbour Library", "its title");
+      Same (To_String (Form.User_Label), "Card number", "its name for the user name");
+      Same (To_String (Form.Password_Label), "PIN", "and for the password");
+      Assert (Read_Authentication ("{""authentication"": [{""type"": ""http://opds-spec.org/auth/oauth/implicit""}]}",
+              Form) and then not Form.Basic, "one with only another way");
+      Assert (not Read_Authentication ("{""title"": ""x""}", Form) and then not Read_Authentication ("[", Form)
+              and then not Read_Authentication ("", Form)
+              and then not Read_Authentication ("{""authentication"": 3}", Form), "no authentication document");
+   end;
+
+   --  Logins, through a network and a keyring that are only data.
+   declare
+      Good_Basic : constant String := Http_Client.Auth.Basic_Authorization_Value ("reader", "secret");
+      Feed_Text : constant String := "<feed xmlns=""http://www.w3.org/2005/Atom""><title>Shelf</title></feed>";
+      Last_Authorization : Unbounded_String;
+      Kept_Origin, Kept_Secret : Unbounded_String;
+      Kept_Count, Dropped_Count, Stale_Count : Natural := 0;
+      Keyring_Works : Boolean := True;
+      procedure Fetch (Address, Authorization : String; Reply : out Books.Catalogs.Exchange) is
+      begin
+         Last_Authorization := To_Unbounded_String (Authorization);
+         Reply := (Final => To_Unbounded_String (Address), others => <>);
+         if Origin (Address) = "https://locked.example" or else Origin (Address) = "https://kept.example" then
+            if Authorization = Good_Basic then
+               Reply.Status := 200;
+               Reply.Result := Books.Catalogs.Done;
+               Reply.Text := To_Unbounded_String (Feed_Text);
+            else
+               Reply.Status := 401;
+               Reply.Result := Books.Catalogs.Refused;
+               Reply.Challenges := To_Unbounded_String ("Basic realm=""Shelf""" & ASCII.LF);
+            end if;
+         elsif Origin (Address) = "http://plain.example" then
+            Reply.Status := 401;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Challenges := To_Unbounded_String ("Basic realm=""Plain""" & ASCII.LF);
+         elsif Origin (Address) = "http://calibre.example" then
+            declare
+               A : constant String := Authorization;
+               function Has (Part : String) return Boolean is (Index (To_Unbounded_String (A), Part) > 0);
+            begin
+               if A'Length > 7 and then A (A'First .. A'First + 6) = "Digest " and then Has ("username=""reader""")
+                 and then Has ("realm=""calibre""") and then Has ("nonce=""n1""") and then Has ("uri=""/opds?x=1""")
+               then
+                  Reply.Status := 200;
+                  Reply.Result := Books.Catalogs.Done;
+                  Reply.Text := To_Unbounded_String (Feed_Text);
+               else
+                  Reply.Status := 401;
+                  Reply.Result := Books.Catalogs.Refused;
+                  Reply.Challenges := To_Unbounded_String
+                    ("Basic realm=""calibre""" & ASCII.LF
+                     & "Digest realm=""calibre"", nonce=""n1"", qop=""auth"", algorithm=""MD5""" & ASCII.LF);
+               end if;
+            end;
+         elsif Origin (Address) = "https://stale.example" then
+            --  Every answer a stale nonce: asked again, but not for ever.
+            Stale_Count := Stale_Count + 1;
+            Reply.Status := 401;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Challenges := To_Unbounded_String
+              ("Digest realm=""stale"", nonce=""n" & Stale_Count'Image (2 .. Stale_Count'Image'Last)
+               & """, qop=""auth"", stale=true" & ASCII.LF);
+         elsif Origin (Address) = "https://library.example" then
+            Reply.Status := 401;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Media := To_Unbounded_String (Authentication_Media);
+            Reply.Text := To_Unbounded_String
+              ("{""title"": ""Harbour Library"", ""authentication"": [{""type"": ""http://opds-spec.org/auth/basic"","
+               & " ""labels"": {""login"": ""Card"", ""password"": ""PIN""}}]}");
+         else
+            Reply.Status := 404;
+            Reply.Result := Books.Catalogs.Refused;
+         end if;
+      end Fetch;
+      procedure Save (Address, Authorization, Path : String; Reply : out Books.Catalogs.Exchange) is
+      begin
+         Reply := (Final => To_Unbounded_String (Address), others => <>);
+         if Authorization = Good_Basic then
+            Fixtures.Write (Path, "EPUB bytes");
+            Reply.Status := 200;
+            Reply.Result := Books.Catalogs.Done;
+         else
+            Reply.Status := 401;
+            Reply.Result := Books.Catalogs.Refused;
+            Reply.Challenges := To_Unbounded_String ("Basic realm=""Shelf""" & ASCII.LF);
+         end if;
+      end Save;
+      function Keep (Server, Secret : String) return Hostkit.Secrets.Outcome is
+      begin
+         Kept_Count := Kept_Count + 1;
+         if not Keyring_Works then
+            return Hostkit.Secrets.Unavailable;
+         end if;
+         Kept_Origin := To_Unbounded_String (Server);
+         Kept_Secret := To_Unbounded_String (Secret);
+         return Hostkit.Secrets.Done;
+      end Keep;
+      procedure Find (Server : String; Secret : out Unbounded_String; Result : out Hostkit.Secrets.Outcome) is
+      begin
+         if Server = "https://kept.example" then
+            Secret := To_Unbounded_String ("reader" & ASCII.LF & "secret");
+            Result := Hostkit.Secrets.Done;
+         else
+            Secret := Null_Unbounded_String;
+            Result := Hostkit.Secrets.Not_Found;
+         end if;
+      end Find;
+      function Drop (Server : String) return Hostkit.Secrets.Outcome is
+      begin
+         Dropped_Count := Dropped_Count + 1;
+         Kept_Origin := To_Unbounded_String ("dropped " & Server);
+         return Hostkit.Secrets.Done;
+      end Drop;
+      A : Books.Catalogs.Answer;
+      procedure Wait (By : Books.Catalogs.Owner; Because : String) is
+      begin
+         for I in 1 .. 500 loop
+            exit when Books.Catalogs.Take (By, A);
+            delay 0.01;
+            Assert (I < 500, Because & ": no answer");
+         end loop;
+      end Wait;
+      Folder : constant String := "obj/opds-downloads";
+   begin
+      Books.Catalogs.Use_Network (Fetch'Unrestricted_Access, Save'Unrestricted_Access);
+      Books.Catalogs.Use_Keyring (Keep'Unrestricted_Access, Find'Unrestricted_Access, Drop'Unrestricted_Access);
+      --  Basic over https: asked for, refused, then logged in and kept.
+      Books.Catalogs.Open (1, "https://locked.example/opds");
+      Wait (1, "a locked catalogue");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then not A.Login.Tried and then not A.Login.Insecure,
+              "a login asked for:" & A.Result'Image);
+      Same (To_String (A.Login.Origin), "https://locked.example", "for its server");
+      Same (To_String (A.Login.Realm), "Shelf", "by the name it gives");
+      Same (To_String (Last_Authorization), "", "nothing sent before one is given");
+      Books.Catalogs.Log_In (1, "https://locked.example", "rea:der", "secret");
+      Books.Catalogs.Log_In (1, "https://locked.example", "reader", "");
+      delay 0.1;
+      Assert (not Books.Catalogs.Take (1, A) and then not Books.Catalogs.Busy, "a login that cannot be is not sent");
+      Books.Catalogs.Log_In (2, "https://locked.example", "reader", "secret");
+      delay 0.1;
+      Assert (not Books.Catalogs.Take (2, A) and then not Books.Catalogs.Busy, "another window's login asks nothing");
+      Books.Catalogs.Log_In (1, "https://locked.example", "reader", "wrong");
+      Wait (1, "a wrong password");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Tried, "refused, and said so");
+      Assert (Kept_Count = 0, "a login that does not work is not kept");
+      Same (Books.Catalogs.Known_User ("https://locked.example"), "", "nor sent again");
+      Books.Catalogs.Log_In (1, "https://locked.example", "reader", "secret");
+      Wait (1, "the right password");
+      Assert (A.Result = Books.Catalogs.Done and then A.Kind = Books.Catalogs.Page
+              and then To_String (A.Feed.Title) = "Shelf", "the page, once logged in");
+      Assert (A.Remembered = Books.Catalogs.Remembered and then Kept_Count = 1, "the login kept");
+      Same (To_String (Kept_Origin), "https://locked.example", "under its server");
+      Same (To_String (Kept_Secret), "reader" & ASCII.LF & "secret", "its user name and password");
+      Same (Books.Catalogs.Known_User ("https://locked.example"), "reader", "the user name known");
+      Books.Catalogs.Open (1, "https://locked.example/opds/next");
+      Wait (1, "the next page");
+      Assert (A.Result = Books.Catalogs.Done and then A.Remembered = Books.Catalogs.Not_Asked and then Kept_Count = 1,
+              "sent again without asking, and not kept twice");
+      --  A book downloaded with the login.
+      if not Ada.Directories.Exists (Folder) then
+         Ada.Directories.Create_Path (Folder);
+      end if;
+      Books.Catalogs.Download (1, "https://locked.example/get/locked.epub", Folder, "Locked.epub");
+      Wait (1, "a download that needs the login");
+      Assert (A.Result = Books.Catalogs.Done, "downloaded with the login:" & A.Result'Image);
+      Same (Read_File (To_String (A.Path)), "EPUB bytes", "what was written");
+      --  Never sent to another server.
+      Books.Catalogs.Open (1, "https://elsewhere.example/opds");
+      Wait (1, "another server");
+      Same (To_String (Last_Authorization), "", "the login is for its own server only");
+      --  Forgotten: not sent again, and removed from the keyring.
+      Books.Catalogs.Forget_Login ("https://locked.example");
+      for I in 1 .. 200 loop
+         exit when Dropped_Count > 0;
+         delay 0.01;
+      end loop;
+      Assert (Dropped_Count = 1, "removed from the keyring");
+      Same (To_String (Kept_Origin), "dropped https://locked.example", "under its server");
+      Same (Books.Catalogs.Known_User ("https://locked.example"), "", "and not known");
+      Books.Catalogs.Open (1, "https://locked.example/opds");
+      Wait (1, "a forgotten login");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then not A.Login.Tried, "asked for again");
+      --  One an earlier Books kept is found and sent.
+      Books.Catalogs.Open (1, "https://kept.example/opds");
+      Wait (1, "a login kept before");
+      Assert (A.Result = Books.Catalogs.Done and then A.Remembered = Books.Catalogs.Not_Asked,
+              "logged in with what the keyring had:" & A.Result'Image);
+      --  Basic over plain http: never sent.
+      Books.Catalogs.Open (1, "http://plain.example/opds");
+      Wait (1, "Basic over http");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Insecure, "said to be unsafe");
+      Books.Catalogs.Log_In (1, "http://plain.example", "reader", "secret");
+      Wait (1, "Basic over http, with a login");
+      Same (To_String (Last_Authorization), "", "the password not sent readable");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then A.Login.Insecure, "still unsafe");
+      --  Digest, over http, as a Calibre server asks; a keyring that does
+      --  not answer keeps nothing.
+      Keyring_Works := False;
+      Books.Catalogs.Open (1, "http://calibre.example/opds?x=1");
+      Wait (1, "Digest");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then not A.Login.Insecure, "Digest is safe to ask for");
+      Same (To_String (A.Login.Realm), "calibre", "its realm");
+      Books.Catalogs.Log_In (1, "http://calibre.example", "reader", "secret");
+      Wait (1, "Digest with a login");
+      Assert (A.Result = Books.Catalogs.Done, "answered with Digest:" & A.Result'Image);
+      Assert (Index (Last_Authorization, "nc=00000001") > 0, "the first use of its nonce: "
+              & To_String (Last_Authorization));
+      Assert (A.Remembered = Books.Catalogs.Not_Remembered, "no keyring kept it");
+      Books.Catalogs.Open (1, "http://calibre.example/opds?x=1");
+      Wait (1, "Digest again");
+      Assert (A.Result = Books.Catalogs.Done and then Index (Last_Authorization, "nc=00000002") > 0,
+              "its nonce used again, counted: " & To_String (Last_Authorization));
+      --  A server that never takes the login: given up after three requests.
+      Books.Catalogs.Open (1, "https://stale.example/opds");
+      Wait (1, "a stale nonce");
+      Books.Catalogs.Log_In (1, "https://stale.example", "reader", "secret");
+      Wait (1, "a stale nonce, with a login");
+      Assert (A.Result = Books.Catalogs.Needs_Login, "asked for again:" & A.Result'Image);
+      Assert (Stale_Count = 4, "three requests with the login, not more:" & Stale_Count'Image);
+      --  An OPDS authentication document: what the catalogue calls itself.
+      Books.Catalogs.Open (1, "https://library.example/opds");
+      Wait (1, "an authentication document");
+      Assert (A.Result = Books.Catalogs.Needs_Login and then not A.Login.Insecure, "a login asked for");
+      Same (To_String (A.Login.Realm), "Harbour Library", "its title");
+      Same (To_String (A.Login.User_Label), "Card", "its name for the user name");
+      Books.Catalogs.Use_Network (Books.Catalogs.Fetch'Access, Books.Catalogs.Save'Access);
+      Books.Catalogs.Use_Keyring (Books.Catalogs.Keep'Access, Books.Catalogs.Find'Access, Books.Catalogs.Drop'Access);
+   end;
+   Assert (Books.Catalogs.Valid_Login ("reader", "pass word") and then not Books.Catalogs.Valid_Login ("", "x")
+           and then not Books.Catalogs.Valid_Login ("a:b", "x") and then not Books.Catalogs.Valid_Login ("a", "")
+           and then not Books.Catalogs.Valid_Login ("a", "x" & ASCII.LF)
+           and then not Books.Catalogs.Valid_Login ([1 .. 257 => 'a'], "x"), "what a login may be");
+
+   --  The browser asks for the login, and says what came of it.
+   declare
+      use type Books.Rendering.Mode;
+      package R renames Books.Rendering;
+      V : R.View;
+      Opened : Unbounded_String;
+      Got : Books.Catalogs.Answer;
+   begin
+      V.Input := R.Catalog;
+      V.Catalog_User_Name := To_Unbounded_String ("reader");
+      Got.Result := Books.Catalogs.Needs_Login;
+      Got.Login.Origin := To_Unbounded_String ("https://locked.example");
+      V.Catalog_Forward := True;
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (V.Input = R.Catalog_User and then To_String (V.Buffer) = "reader" and then V.Caret = 6
+              and then V.Origin = 6 and then not V.Catalog_Failed and then V.Catalog_Forward,
+              "the user name asked for, the last one offered");
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.login", "realm", "https://locked.example"),
+            "for the server, when it has no name");
+      Got.Login.Realm := To_Unbounded_String ("Shelf");
+      Got.Login.Tried := True;
+      R.Catalog_Answer (V, Got, Opened);
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.login_refused", "realm", "Shelf"),
+            "a login refused");
+      Assert (V.Catalog_Failed and then To_String (V.Announcement) = To_String (V.Catalog_Status), "said as failed");
+      Same (R.Catalog_Realm (V), "Shelf", "the name it gives");
+      V.Input := R.Catalog;
+      Got.Login.Insecure := True;
+      R.Catalog_Answer (V, Got, Opened);
+      Assert (V.Input = R.Catalog and then V.Catalog_Failed, "an unsafe login not asked for");
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.insecure_login"), "and why");
+      Got := (Result => Books.Catalogs.Done, Remembered => Books.Catalogs.Remembered, others => <>);
+      R.Catalog_Answer (V, Got, Opened);
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.remembered"), "a login kept");
+      Assert (not V.Catalog_Failed, "which is no failure");
+      Got.Remembered := Books.Catalogs.Not_Remembered;
+      R.Catalog_Answer (V, Got, Opened);
+      Same (To_String (V.Catalog_Status), Books.Localization.Text ("catalog.not_remembered"), "one not kept");
    end;
 end Test_OPDS;

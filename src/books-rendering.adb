@@ -235,7 +235,7 @@ package body Books.Rendering is
    end Catalog_Caption;
 
    procedure Catalog_Answer (V : in out View; Got : Catalogs.Answer; Opened : out Unbounded_String) is
-      use type Catalogs.Outcome, Catalogs.Request_Kind;
+      use type Catalogs.Outcome, Catalogs.Request_Kind, Catalogs.Remembering;
    begin
       Opened := Null_Unbounded_String;
       V.Catalog_Failed := Got.Result not in Catalogs.Done | Catalogs.Cancelled;
@@ -244,7 +244,7 @@ package body Books.Rendering is
          when Catalogs.Done =>
             if Got.Kind = Catalogs.Download then
                V.Catalog_Status := To_Unbounded_String (Text ("catalog.saved", "path", To_String (Got.Path)));
-               if V.Input in Catalog | Catalog_Address | Catalog_Search then
+               if V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then
                   V.Input := Reading;
                end if;
                Opened := Got.Path;
@@ -279,14 +279,42 @@ package body Books.Rendering is
          when Catalogs.Write_Failed =>
             V.Catalog_Status := To_Unbounded_String (Text ("catalog.write_failed", "folder",
                                                            Hostkit.Fs.Downloads_Directory));
+         when Catalogs.Needs_Login =>
+            V.Catalog_Login := Got.Login;
+            if Got.Login.Insecure then
+               V.Catalog_Status := To_Unbounded_String (Text ("catalog.insecure_login"));
+            else
+               V.Catalog_Failed := Got.Login.Tried;
+               V.Catalog_Status := To_Unbounded_String
+                 (Text ((if Got.Login.Tried then "catalog.login_refused" else "catalog.login"), "realm",
+                        Catalog_Realm (V)));
+               V.Input := Catalog_User;
+               V.Buffer := V.Catalog_User_Name;
+               V.Caret := Length (V.Buffer);
+               V.Origin := V.Caret;
+               V.Miss := False;
+               --  Made again once logged in, forward as it was asked.
+               if Length (V.Catalog_Status) > 0 then
+                  V.Announcement := V.Catalog_Status;
+               end if;
+               return;
+            end if;
          when Catalogs.Cancelled =>
             null;
       end case;
+      if Got.Result = Catalogs.Done and then Got.Remembered /= Catalogs.Not_Asked then
+         V.Catalog_Status := To_Unbounded_String
+           (Text (if Got.Remembered = Catalogs.Remembered then "catalog.remembered" else "catalog.not_remembered"));
+      end if;
       V.Catalog_Forward := False;
       if Length (V.Catalog_Status) > 0 then
          V.Announcement := V.Catalog_Status;
       end if;
    end Catalog_Answer;
+
+   function Catalog_Realm (V : View) return String is
+     (if Length (V.Catalog_Login.Realm) > 0 then To_String (V.Catalog_Login.Realm)
+      else To_String (V.Catalog_Login.Origin));
 
    function Catalog_First (V : View) return Positive is
       Shown : constant Positive := Integer'Max (1, (V.Height - Px (V, 230) - Toolbar_Top (V)) / Px (V, 28));
@@ -3688,7 +3716,7 @@ package body Books.Rendering is
          end if;
       else
          declare
-            Prompt : constant String := Text (case V.Input is
+            Prompt : constant String := Text ((case V.Input is
                          when Opening => "open", when Searching => "find", when New_Note | Edit_Note => "note",
                          when Save_JSON => "json", when Save_MD => "markdown", when Load_Marks => "import",
                          when Save_Words => "words_export", when Save_Card => "card",
@@ -3702,7 +3730,9 @@ package body Books.Rendering is
                          when Confirm_Web => "web",
                          when Confirm_Clear => "reset", when Viewing => "viewer.keys",
                          when Catalog => "catalog.keys", when Catalog_Address => "catalog.add",
-                         when Catalog_Search => "catalog.search", when others => "recent")
+                         when Catalog_Search => "catalog.search", when Catalog_User => "catalog.user",
+                         when Catalog_Password => "catalog.password", when others => "recent"),
+                         "realm", Catalog_Realm (V))
               & (if V.Input = Page_Number and then S /= null and then not S.Page_Totals.Is_Empty then
                    " (1 -" & S.Page_Totals.Last_Element'Image & ")"
                  elsif V.Input = Searching and then S /= null then
@@ -3712,7 +3742,7 @@ package body Books.Rendering is
                    & "   F7 " & Text (if S.Search_Settings.Regular then "pattern" else "plain")
                  elsif V.Input in New_Note | Edit_Note then "   " & Text ("ink." & V.Ink'Image)
                  else "")
-              & "  " & To_String (V.Buffer);
+              & "  " & (if V.Input = Catalog_Password then [1 .. Length (V.Buffer) => '*'] else To_String (V.Buffer));
          begin
             Describe ((if V.Input in Viewing | Settings_Form | Print_Setup | Regexp_Helper then Role_Static_Text
                        else Role_Text_Input),
@@ -3867,7 +3897,7 @@ package body Books.Rendering is
                end;
             end loop;
          end;
-      elsif V.Input in Catalog | Catalog_Address | Catalog_Search then
+      elsif V.Input in Catalog | Catalog_Address | Catalog_Search | Catalog_User | Catalog_Password then
          --  The catalogue browser: the page's title, what the last request
          --  came to or how far it has got, the rows, and the selected
          --  entry's description at the foot.
